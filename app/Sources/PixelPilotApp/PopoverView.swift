@@ -293,22 +293,32 @@ struct PopoverView: View {
             : state.mode.note
     }
 
-    /// Live: always-on voice + screen session (README: Live mode).
+    private var voiceHint: String {
+        if state.offersHandsFree {
+            if state.handsFree && !state.liveRan { return "Starting on-device speech…" }
+            return state.handsFree
+                ? "Listening on this Mac. Say “Pilot, …” or “stop”."
+                : "Say “Pilot, …” for each command. On-device speech · ChatGPT plan"
+        }
+        return state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts"
+    }
+
     var liveToggle: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Live")
+                Text(state.offersHandsFree ? "Hands-free" : "Live")
                 if !state.live, let error = state.liveError {
                     // Why Live did not start or stopped (a missing key, a dead proxy, a closed session), kept after it switched off.
                     Text(error).font(.caption).foregroundStyle(P.cutaway)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 } else {
-                    Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(voiceHint)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()
-            Toggle("Live mode", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
+            Toggle(state.offersHandsFree ? "Hands-free Drive" : "Live mode", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
                 .toggleStyle(.switch).controlSize(.small).labelsHidden()
         }
     }

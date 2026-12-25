@@ -347,3 +347,113 @@ private func runOverlayErrorReset(_ state: AppState) {
     #expect(state.overlay.model.state == .waiting && state.overlay.model.confirm != nil)
     state.endLive(notify: false)
 }
+
+// MARK: - Hands-free Drive
+
+@MainActor
+private func handsFreeState(_ mic: FakeMic, owned: Bool = true) -> (AppState, ClientSession) {
+    let state = watchState(mic)
+    state.session = nil
+    state.liveError = "Live needs a Gemini API key"
+    state.provider = ChatGPTPlan.providerName
+    state.model = "gpt-6.1-terra"
+    state.driveConsent = true
+    state.mode = .drive
+    state.consent = Disclosure.Consent(accepted: Set(state.recipients(includeLive: false)))
+    var cfg = SessionConfig()
+    cfg.mode = .drive
+    cfg.driveConsent = true
+    cfg.ownerToken = owned ? "local-test" : nil
+    let s = ClientSession(config: cfg)
+    state.session = s
+    state.wire(s)
+    return (state, s)
+}
+
+private func handsFreeReply(_ s: ClientSession, on: Bool = true, provider: String = ClientSession.handsFreeProvider) throws {
+    let data = try JSONSerialization.data(withJSONObject: ["provider": provider, "on": on])
+    s.events.liveState(try JSONDecoder().decode(LiveState.self, from: data))
+}
+
+@MainActor
+@Test func handsFreeRequiresLocalAcknowledgementAndStopsImmediately() throws {
+    let mic = FakeMic()
+    let (state, s) = handsFreeState(mic)
+    #expect(state.offersHandsFree && state.liveError == nil)
+    #expect(state.recipients(includeLive: true) == state.recipients(includeLive: false))
+    state.setLive(true)
+    #expect(state.handsFree && state.live)
+    #expect(mic.starts == 0)
+    try handsFreeReply(s)
+    #expect(mic.starts == 1 && state.liveRan)
+    mic.emit()
+    state.stop()
+    #expect(!state.live && !state.handsFree)
+    #expect(mic.stops == 1)
+    try handsFreeReply(s)
+    #expect(mic.starts == 1)
+}
+
+@MainActor
+@Test func handsFreeRefusesRemoteOrWrongProvider() throws {
+    let mic = FakeMic()
+    let (external, _) = handsFreeState(mic, owned: false)
+    external.setLive(true)
+    #expect(!external.live && external.liveError != nil)
+    let (state, s) = handsFreeState(mic)
+    state.setLive(true)
+    try handsFreeReply(s, provider: "gemini:live")
+    #expect(!state.live && !state.handsFree && state.liveError != nil)
+    #expect(mic.starts == 0)
+}
+
+@MainActor
+@Test func handsFreeRejectsDeniedMicBeforeOpening() {
+    let mic = FakeMic()
+    let (state, _) = handsFreeState(mic)
+    state.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .denied) }
+    state.setLive(true)
+    #expect(!state.live && state.liveError != nil)
+    #expect(mic.starts == 0)
+}
+
+@MainActor
+@Test func handsFreeClosesOnVoiceStopDisconnectionOrChange() throws {
+    for reason in ["spoken", "disconnect", "provider", "session", "switch"] {
+        let mic = FakeMic()
+        let (state, s) = handsFreeState(mic)
+        state.setLive(true)
+        try handsFreeReply(s)
+        #expect(state.live && mic.starts == 1)
+        switch reason {
+        case "spoken": try handsFreeReply(s, on: false)
+        case "disconnect":
+            state.consent = Disclosure.Consent(accepted: nil)
+            s.events.disconnected("disconnected")
+        case "provider": state.provider = "OpenAI"
+        case "session": state.session = nil
+        default: state.setLive(false)
+        }
+        #expect(!state.live && !state.handsFree)
+        #expect(mic.stops == 1)
+    }
+}
+
+@MainActor
+@Test func handsFreeIndicatorShowsLocalMicWhileWaitingForAnAddress() throws {
+    let (state, s) = handsFreeState(FakeMic())
+    state.brainReportsSpeech = "off"
+    #expect(state.sendingText.contains("voice stays on this Mac"))
+    state.brainReportsSpeech = "openai:whisper-1"
+    #expect(!state.sendingText.contains("voice stays on this Mac"))
+    state.setLive(true)
+    try handsFreeReply(s)
+    state.label = .listening
+    #expect(state.sendingText.contains("voice stays on this Mac"))
+    #expect(state.menuBarTitle.contains("when you ask"))
+    state.label = .thinking
+    #expect(state.menuBarTitle == "Screen → OpenAI")
+    #expect(!state.sendingText.contains("screen, voice"))
+    state.setLive(false)
+    #expect(!state.sendingText.contains("voice stays on this Mac"))
+}

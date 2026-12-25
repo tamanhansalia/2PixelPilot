@@ -18,7 +18,7 @@ from PIL import Image
 from .. import draw, instant
 from ..act.events import sync_held
 from ..app_notes import AppNotes
-from ..audio import local_speech
+from ..audio import hands_free, local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import (
@@ -663,6 +663,16 @@ class Session:
         if not math.isfinite(ts) or ts < 0:
             raise ValueError("invalid timestamp")
         payload = msg[HEADER.size :]
+        # Late hands-free packets must never enter a push-to-talk buffer
+        # or a cloud Live session, even after the local recognizer stopped.
+        if kind == 4:
+            if len(payload) % 2:
+                raise ValueError("invalid PCM16")
+            if isinstance(self.live, hands_free.HandsFree):
+                self.live.feed_audio(payload)
+            return
+        if kind == 2 and isinstance(self.live, hands_free.HandsFree):
+            return
         if kind == 2 and self.live is not None:
             if len(payload) % 2:
                 raise ValueError("invalid PCM16")
@@ -1005,6 +1015,8 @@ class Session:
                     if not self.consent and self.mode == "drive":
                         await self.stop()
                         self.mode = "dry-run"
+                        if isinstance(self.live, hands_free.HandsFree):
+                            await self.live_stop()
             case "computer.command.results":
                 for r in d["results"]:
                     # A result without a command id answers nothing this
@@ -1320,6 +1332,8 @@ class Session:
         if key is None and (listed := queue.split(text)) is not None:
             return await self.start_list(listed, mode, provider, decider, user)
         self.validate_mode(mode or self.mode)
+        if mode and mode != "drive" and isinstance(self.live, hands_free.HandsFree):
+            await self.live_stop()
         routine = None
         if user and key is None and provider is None:
             routine = routines.match(self.routines, text)
@@ -1904,6 +1918,14 @@ class Session:
         if provider is not None and not isinstance(provider, str):
             raise ValueError("invalid live provider")
         spec = provider or cfg.live_provider
+        if spec == hands_free.PROVIDER:
+            try:
+                agent = hands_free.HandsFree(self)
+            except ValueError as exc:
+                await self.emit("live.state", on=False, provider=spec, error=str(exc))
+                raise LiveStartError(str(exc)) from None
+            await self.activate_live(agent, spec, 0)
+            return
         # The app that started the brain sends the user's Live choice; any
         # other client picks only what the brain's config allows (#957/#958).
         if provider and not self.owner:
@@ -1974,10 +1996,13 @@ class Session:
                 raise LiveStartError(first_reason) from None
         if n:
             log(f"Live: {redact(spec)} did not connect; using {backend.name} (same company)")
+        await self.activate_live(agent, backend.name, backend.max_fps)
+
+    async def activate_live(self, agent, name, fps):
         self.live = agent
         self.drop_audio()
         self.audio_overflow = False
-        await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
+        await self.emit("live.state", on=True, provider=name, fps=fps, audio_rate=24000)
         # Listening tells clients to drop pending commands and release held input.
         if not self.turn_busy():
             await self.label("Listening")
@@ -2244,6 +2269,8 @@ class Session:
             case "set_mode":
                 self.idle()
                 self.validate_mode(args["mode"])
+                if args["mode"] != "drive" and isinstance(self.live, hands_free.HandsFree):
+                    await self.live_stop()
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":

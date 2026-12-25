@@ -198,6 +198,14 @@ pixelpilot memory remove 4                                               # or: p
 
 `memory = false` in the config turns all of it off. On Windows and Linux, `--no-memory` leaves one run out. A brain on another computer never keeps any.
 
+## Hands-free Drive with a ChatGPT plan
+
+Select **ChatGPT plan**, sign in to Codex and enable **Drive**. Under **Settings > Voice**, download an on-device speech model such as Parakeet v3. In the command box, turn on **Hands-free**. This requires the local brain started by the Mac app and microphone permission. No Gemini or OpenAI voice API key is needed.
+
+Say **“Pilot, read the title of this window”** in one phrase, then pause. Wait for the task to finish and start the next request with **“Pilot”** again. To stop the task and close the mic, say **“stop”**, use **Stop** or press **Esc twice**. The Hands-free switch closes the mic. Listening also ends on disconnect and when leaving Drive.
+
+The Mac transcribes speech locally and ignores unaddressed conversation except for stop words. Recognized requests follow the usual Drive rules, including confirmations. Codex receives task text and the screen context shared for the task. Anyone within earshot can say the wake word, so turn the mic off when you leave. Cloud Live is a separate option in other modes.
+
 ## Live mode (preview)
 
 Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.

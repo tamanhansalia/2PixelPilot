@@ -140,6 +140,7 @@ final class AppState: ObservableObject {
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
+            if mode != oldValue { resetVoiceRoute() }
             if mode != oldValue, let active = session {
                 active.close()
                 session = nil
@@ -156,6 +157,7 @@ final class AppState: ObservableObject {
     @Published var provider: String {
         didSet {
             defaults.set(provider, forKey: "provider")
+            if provider != oldValue { resetVoiceRoute() }
             if !pickingFirstModel { providerPickedForMe = false }  // the user chose: never picked again
         }
     }
@@ -363,6 +365,15 @@ final class AppState: ObservableObject {
     @Published var draft = ""
     @Published var listening = false
     @Published var live = false
+    @Published private(set) var handsFree = false
+    private var handsFreeAttempt: UUID?
+    var offersHandsFree: Bool { useChatGPTPlan && effectiveMode == .drive }
+
+    private func resetVoiceRoute() {
+        liveError = nil
+        wantsLive = false
+        if handsFree || (live && offersHandsFree) { endLive(notify: true) }
+    }
     @Published var liveDetail: String?
     /// Why the last Live start failed, from the brain's live.state; shown
     /// under the Live switch until Live is turned on again.
@@ -469,7 +480,11 @@ final class AppState: ObservableObject {
     var quietSessions = false
     var pendingText: [PendingText] = []
     var forcedMode: InputMode?
-    var session: ClientSession?
+    var session: ClientSession? {
+        willSet {
+            if let current = session, current !== newValue, handsFree { endLive(notify: false) }
+        }
+    }
     let mic: any MicrophoneStreaming
     var audioSeq: UInt32 = 0
     /// Monotonic clock for the microphone arrival watchdog; replaced in tests.
@@ -646,7 +661,7 @@ final class AppState: ObservableObject {
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? liveSpec : nil,
+        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive && !offersHandsFree ? liveSpec : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
@@ -656,7 +671,7 @@ final class AppState: ObservableObject {
     /// The indicator names the voice alone (`Disclosure.onlyVoiceLeaves`).
     var onlyVoiceLeaves: Bool {
         Disclosure.onlyVoiceLeaves(recipients: recipients(includeLive: live), stt: brainReportsSpeech,
-                                   screenLocal: brainReportsScreenLocal, live: live,
+                                   screenLocal: brainReportsScreenLocal, live: live && !handsFree,
                                    cloudReplies: speechSettings.enabled && speechSettings.engine == .openai,
                                    baseURL: { self.brainBaseURL(vendor: $0) })
     }
@@ -703,10 +718,22 @@ final class AppState: ObservableObject {
         MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
     }
 
+    /// Listening for an address on this Mac does not itself send a frame.
+    private var sharingTaskContext: Bool {
+        let activity = menuBarActivity
+        return handsFree ? MenuBarActivity(label: activity.label, microphoneOpen: false).isActive : activity.isActive
+    }
+
+    /// A separate cloud push-to-talk setting still applies outside Hands-free.
+    private var microphoneStaysLocal: Bool {
+        handsFree || voiceStaysLocal ||
+            (offersHandsFree && session?.config.ownerToken != nil && brainReportsSpeech == "off")
+    }
+
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal, voiceOnly: onlyVoiceLeaves)
+                             active: sharingTaskContext, voiceLocal: microphoneStaysLocal, voiceOnly: !handsFree && onlyVoiceLeaves)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not 2PixelPilot.
@@ -745,7 +772,7 @@ final class AppState: ObservableObject {
 
     var menuBarTitle: String {
         Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                                active: menuBarActivity.isActive, voiceOnly: onlyVoiceLeaves)
+                                active: sharingTaskContext, voiceOnly: !handsFree && onlyVoiceLeaves)
     }
 
     /// What the session gets: Demo forces dry run whatever the mode switch says.
@@ -1109,12 +1136,18 @@ final class AppState: ObservableObject {
                 self.notify(.reconnected, state: .done)
             }
             // A reconnect keeps Live on, unless the voice now stays on this Mac.
-            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal {
+            if self.handsFree {
+                self.requestHandsFree(s)
+            } else if self.live && !self.offersHandsFree && !self.voiceKeptLocal && !self.voiceStaysLocal {
                 self.liveRan = false
                 s.startLive(provider: self.liveSpec)
             } else if self.live {
                 self.endLive(notify: false)
             }
+        }
+        s.events.inputStopped = { [weak self, weak s] in
+            guard let self, let s, self.session === s else { return }
+            if self.handsFree { self.endLive(notify: false) }
         }
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
@@ -1131,6 +1164,11 @@ final class AppState: ObservableObject {
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
+            if self.handsFree {
+                self.handleHandsFree(l)
+                return
+            }
+            if l.provider == ClientSession.handsFreeProvider { return }
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if l.on { self.liveError = nil; self.liveRan = true }
             if !l.on && self.live {
@@ -1353,13 +1391,15 @@ final class AppState: ObservableObject {
         let gen = audioGeneration
         audioWatch.start(now: audioClock())
         audioWatchLock.unlock()
+        let localAudio = requiresLive && handsFree
+        let localSession = localAudio ? session : nil
         mic.onLevel = { [weak self] lv in
             DispatchQueue.main.async {
                 guard let self, self.audioGeneration == gen else { return }
                 self.overlay.model.setMicLevel(lv)
             }
         }
-        mic.onChunk = { [weak self] c in
+        mic.onChunk = { [weak self, weak localSession] c in
             guard let self else { return }
             self.audioWatchLock.lock()
             let current = self.audioGeneration
@@ -1367,7 +1407,11 @@ final class AppState: ObservableObject {
             guard current == gen else { return }
             if requiresLive && !self.live { return }
             self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+            if localAudio {
+                localSession?.sendHandsFreeAudio(c, seq: self.audioSeq)
+            } else {
+                self.session?.sendAudio(c, seq: self.audioSeq)
+            }
             self.noteAudio(gen, at: self.audioClock())
         }
         stopAudioWatch?()
@@ -1450,14 +1494,87 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - Hands-free Drive
+
+    /// The local brain must acknowledge the local-only route before opening the microphone.
+    private func startHandsFree() {
+        guard disclosureAccepted else {
+            wantsLive = true
+            needsDisclosure = true
+            showDisclosure()
+            return
+        }
+        guard !listening else {
+            liveError = "Release the talk shortcut before starting Hands-free."
+            return
+        }
+        if let problem = checkReadiness(for: .spoken) {
+            liveError = problem.full
+            notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
+            return
+        }
+        if status != .connected && status != .connecting { connect() }
+        guard status == .connected || status == .connecting else {
+            liveError = "Connect to the local brain to start Hands-free."
+            return
+        }
+        handsFree = true
+        live = true
+        liveRan = false
+        liveDetail = "Starting on-device speech…"
+        let attempt = UUID()
+        handsFreeAttempt = attempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, self.handsFreeAttempt == attempt else { return }
+            self.endLive(notify: true)
+            self.liveError = "No response from on-device speech. Reconnect and try again."
+        }
+        if status == .connected, let session { requestHandsFree(session) }
+    }
+
+    private func requestHandsFree(_ s: ClientSession) {
+        guard offersHandsFree, disclosureAccepted, s.config.mode == .drive, s.config.driveConsent,
+              s.config.ownerToken != nil, BrainLaunch.localEndpoint(s.config.brainURL.absoluteString) != nil else {
+            endLive(notify: false)
+            liveError = "Hands-free needs Drive and the local brain started by this app."
+            return
+        }
+        s.stopSpeaking()
+        s.startLive(provider: ClientSession.handsFreeProvider)
+    }
+
+    private func handleHandsFree(_ state: LiveState) {
+        guard state.on, state.provider == ClientSession.handsFreeProvider, offersHandsFree else {
+            endLive(notify: state.on)
+            liveError = state.error ?? (state.on ? "The local speech service did not start." : nil)
+            if liveError != nil { overlay.model.showError("Hands-free unavailable") }
+            return
+        }
+        guard !liveRan else { return }
+        handsFreeAttempt = nil
+        mic.deviceID = chosenMicrophone
+        beginAudioCapture(requiresLive: true)
+        do {
+            try mic.start()
+            liveRan = true
+            liveDetail = "Listening on this Mac"
+            overlay.model.set(state: .listening)
+        } catch {
+            endLive(notify: true)
+            liveError = "Microphone unavailable. Check Settings > Voice."
+            overlay.model.showError("Microphone unavailable")
+        }
+    }
+
     // MARK: - Live
 
-    /// Live on: the mic streams continuously to the live model, which watches
+    /// Hands-free uses on-device speech. Cloud Live streams to its model, which watches
     /// the screen and acts through the same safety gate and modes.
     func setLive(_ on: Bool) {
         if on == live { return }
         liveError = nil
         if !on { wantsLive = false; endLive(notify: true); return }
+        if offersHandsFree { startHandsFree(); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
         if voiceKeptLocal || voiceStaysLocal {
@@ -1491,6 +1608,8 @@ final class AppState: ObservableObject {
     func endLive(notify: Bool) {
         guard live else { return }
         live = false
+        handsFree = false
+        handsFreeAttempt = nil
         liveDetail = nil
         mic.stop()
         endAudioCapture()

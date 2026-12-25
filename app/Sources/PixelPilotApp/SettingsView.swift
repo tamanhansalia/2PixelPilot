@@ -455,7 +455,15 @@ struct SettingsView: View {
                         : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            liveSection
+            if state.offersHandsFree {
+                Section("Hands-free Drive") {
+                    Text("Turn on Hands-free in the command box and say “Pilot” before each request. Say “stop” to stop the task and close the microphone.")
+                    Text("Speech is recognized on this Mac. Your ChatGPT plan handles commands and screen context. No voice API key is needed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                liveSection
+            }
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
     }
@@ -473,13 +481,13 @@ struct SettingsView: View {
                 ForEach(LiveProviders.choices, id: \.spec) { c in Text(c.name).tag(c.spec) }
             } label: {
                 Text("Live voice")
-                Text("Live talks with you hands-free. It uses its own voice model, not the model that plans each step.")
+                Text("Cloud Live streams audio to the voice model you select here.")
             }
             keyRow(choice.company, account: choice.keyAccount)
         } header: {
             Text("Live Mode")
         } footer: {
-            Text("While Live is on, your voice and screen stream to \(choice.company == "Gemini" ? "Google" : "OpenAI"). A ChatGPT plan cannot run Live: it needs a Gemini or OpenAI API key.")
+            Text("While Live is on, your voice and screen stream to \(choice.company == "Gemini" ? "Google" : "OpenAI"). Cloud Live requires its own API key. For Drive with your ChatGPT plan, use Hands-free in the command box. Speech stays on this Mac.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

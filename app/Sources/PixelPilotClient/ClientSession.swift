@@ -100,6 +100,7 @@ public struct SessionEvents {
     public var log: (String) -> Void = { _ in }
     public var connected: (SessionCreated) -> Void = { _ in }
     public var disconnected: (String) -> Void = { _ in }
+    public var inputStopped: () -> Void = {}
     public var label: (LabelUpdated) -> Void = { _ in }
     public var task: (TaskUpdated) -> Void = { _ in }
     public var clock: (ClockReport) -> Void = { _ in }
@@ -683,6 +684,14 @@ public final class ClientSession {
     public func sendText(_ text: String, replay: Bool = false) {
         resumeInput()
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+    }
+
+    public static let handsFreeProvider = "local-speech:drive"
+
+    /// A separate media kind keeps trailing PCM out of push-to-talk and cloud Live.
+    public func sendHandsFreeAudio(_ chunk: Data, seq: UInt32) {
+        guard brainVerified, config.ownerToken != nil, config.mode == .drive, config.driveConsent else { return }
+        connection.send(media: MediaFrame(kind: .handsFree, ts: clock.now(), seq: seq, payload: chunk))
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
@@ -1550,6 +1559,7 @@ public final class ClientSession {
         queue.removeAll()
         insertPending = false
         if scope == .escape {
+            events.inputStopped()
             voice.flush()
             escapePressed()
         }
