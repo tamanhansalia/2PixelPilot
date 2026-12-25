@@ -117,10 +117,10 @@ struct OverlayRootView: View {
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
-                    // The pill or the question hangs below the companion, kept on
-                    // screen: above it near the bottom edge, pulled in at the sides.
+                    // The pill or the question hangs below the companion. The question
+                    // is kept on screen: above it near the bottom edge, pulled in at the sides.
                     .frame(width: 600, height: Self.pillBox, alignment: below ? .top : .bottom)
-                    .position(x: min(max(center.x, 186), max(186, size.width - 186)),
+                    .position(x: model.confirm == nil ? center.x : min(max(center.x, 186), max(186, size.width - 186)),
                               y: below ? center.y + Theme.Buddy.pillGap + 2 + Self.pillBox / 2
                                   : center.y - Theme.Buddy.pillGap - 2 - Self.pillBox / 2)
             }
