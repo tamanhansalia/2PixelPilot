@@ -76,7 +76,7 @@ struct MemorySection: View {
         } else {
             Text("Loading.").font(T.callout).foregroundStyle(P.ink3)
         }
-        if let why = memories.error { Text(why).font(T.callout).foregroundStyle(.red) }
+        if let why = memories.error { Text(why).font(T.callout).foregroundStyle(P.cutaway) }
     }
 
     private func add() {

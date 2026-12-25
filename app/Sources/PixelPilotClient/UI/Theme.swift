@@ -12,47 +12,56 @@ public enum Theme {
         })
     }
 
+    /// Warm paper neutrals, near-black ink and one clay accent. Light is
+    /// ivory, dark is charcoal; every text colour passes WCAG AA (4.5:1) on
+    /// both surfaces (OnboardingAccessibilityTests checks the exact values).
     public enum Palette {
-        public static let canopy = dynamic(0xFF6233, 0xFF7246)
-        public static let canopyHi = dynamic(0xFF8F61, 0xFF9C73)
-        public static let canopyDeep = dynamic(0xE34A1C, 0xF0582B)
-        public static let canopySoft = dynamic(0xFF6233, 0xFF7246, la: 0.12, da: 0.16)
-        public static let sky = dynamic(0x5E9BFF, 0x7EAFFF)
-        public static let hold = dynamic(0xF2A600, 0xFFBB2E)
-        public static let holdDeep = dynamic(0xD48A00, 0xE8A010)
-        public static let cutaway = dynamic(0xE3365A, 0xFF5577)
-        public static let landed = dynamic(0x1FA971, 0x38C98B)
-        public static let ink = dynamic(0x15171C, 0xF3F4F7)
-        public static let ink2 = dynamic(0x5A606C, 0xA4A9B5)
-        public static let ink3 = dynamic(0x8C919C, 0x6D7380)
-        public static let hairline = dynamic(0x15171C, 0xFFFFFF, la: 0.10, da: 0.09)
-        public static let hairlineStrong = dynamic(0x15171C, 0xFFFFFF, la: 0.16, da: 0.16)
-        public static let surface = dynamic(0xFFFFFF, 0x1D1F26)
-        public static let surfaceSunken = dynamic(0xF2F3F5, 0x15171C)
-        public static let materialTint = dynamic(0xFFFFFF, 0x1E2028, la: 0.72, da: 0.78)
-        public static let stratos = Color(nsColor: NSColor(hex: 0x0E1222))
+        /// The one accent: the companion, focus, selection, small marks. Not for text.
+        public static let canopy = dynamic(0xD97757, 0xD97757)
+        public static let canopyHi = dynamic(0xE08B6F, 0xE39A80)
+        public static let canopyDeep = dynamic(0xC0603F, 0xC96A48)
+        public static let canopySoft = dynamic(0xD97757, 0xD97757, la: 0.12, da: 0.18)
+        /// Filled buttons (white text, 4.95:1) and accent text on paper.
+        public static let action = dynamic(0xB5532F, 0xB5532F)
+        public static let accentText = dynamic(0x9C4829, 0xE59A7C)
+        public static let sky = dynamic(0x5F7E9F, 0x8FA9C6)
+        public static let hold = dynamic(0xC99A3C, 0xE0B060)
+        public static let holdDeep = dynamic(0xA87A22, 0xC8962E)
+        public static let cutaway = dynamic(0xB9443E, 0xF08A80)
+        public static let landed = dynamic(0x4F8A4F, 0x8FC28A)
+        public static let ink = dynamic(0x1F1E1D, 0xFAF9F5)
+        public static let ink2 = dynamic(0x5E5D59, 0xC2C0B6)
+        public static let ink3 = dynamic(0x6A6963, 0xA3A198)
+        public static let hairline = dynamic(0x1F1E1D, 0xFFFFFF, la: 0.10, da: 0.10)
+        public static let hairlineStrong = dynamic(0x1F1E1D, 0xFFFFFF, la: 0.18, da: 0.18)
+        public static let surface = dynamic(0xFAF9F5, 0x262624)
+        public static let surfaceSunken = dynamic(0xF0EEE6, 0x1F1E1D)
+        public static let materialTint = dynamic(0xFAF9F5, 0x262624, la: 0.80, da: 0.82)
+        public static let stratos = Color(nsColor: NSColor(hex: 0x1F1E1D))
     }
 
+    /// Flat fills: one colour per state, no glow and no sky.
     public enum Gradient {
-        public static func colors(for s: BuddyState) -> [Color] {
+        public static func color(for s: BuddyState) -> Color {
             switch s {
-            case .waiting, .paused: return [Palette.hold.opacity(0.85), Palette.hold, Palette.holdDeep]
-            case .error: return [Palette.cutaway.opacity(0.85), Palette.cutaway, Palette.cutaway]
-            default: return [Palette.canopyHi, Palette.canopy, Palette.canopyDeep]
+            case .waiting, .paused: return Palette.hold
+            case .error: return Palette.cutaway
+            default: return Palette.canopy
             }
         }
+        public static func colors(for s: BuddyState) -> [Color] { [color(for: s), color(for: s)] }
         public static func body(for s: BuddyState) -> LinearGradient {
             LinearGradient(colors: colors(for: s), startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        /// Altitude: high (cool) to horizon (warm), for onboarding art.
-        public static let altitude = LinearGradient(
-            colors: [Color(nsColor: NSColor(hex: 0x8DB3EC)), Color(nsColor: NSColor(hex: 0xC9D3EA)), Color(nsColor: NSColor(hex: 0xF6C9A8)), Color(nsColor: NSColor(hex: 0xF4A27C))],
-            startPoint: .top, endPoint: .bottom)
+        /// The practice stage's backdrop: plain paper.
+        public static let altitude = LinearGradient(colors: [Palette.surfaceSunken, Palette.surfaceSunken],
+                                                    startPoint: .top, endPoint: .bottom)
     }
 
     public enum Typography {
-        public static let display = Font.system(size: 26, weight: .semibold)
-        public static let title = Font.system(size: 15, weight: .semibold)
+        /// Headings are set in the system serif (New York); everything else in SF.
+        public static let display = Font.system(size: 28, weight: .medium, design: .serif)
+        public static let title = Font.system(size: 17, weight: .semibold, design: .serif)
         public static let headline = Font.system(size: 13, weight: .semibold)
         public static let body = Font.system(size: 13)
         public static let bubble = Font.system(size: 13.5, weight: .medium)
@@ -92,7 +101,9 @@ public enum Theme {
     public enum Buddy {
         public static let size: CGFloat = 28
         public static let tip = CGPoint(x: 3, y: 3)
-        public static let tipToCenter = CGSize(width: 13, height: 13)
+        /// Where the mark's body sits in its 28 x 28 box: state glyphs and rings centre here.
+        public static let center = CGPoint(x: 12, y: 12)
+        public static let tipToCenter = CGSize(width: center.x - tip.x, height: center.y - tip.y)
         public static let restOffset = CGSize(width: 24, height: 20)
         public static let breathPeriod: Double = 3.6
         public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) / speed.factor }

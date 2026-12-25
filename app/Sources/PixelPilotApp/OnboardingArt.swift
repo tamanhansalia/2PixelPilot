@@ -6,11 +6,11 @@ import SwiftUI
 // Decorative art for the onboarding sky band.
 // All of it is hidden from VoiceOver; every fact it shows is also in text.
 
-private let paper = Color(nsColor: NSColor(hex: 0xFFFFFF))
-private let paperInk = Color(nsColor: NSColor(hex: 0x15171C))
-private let paperInk2 = Color(nsColor: NSColor(hex: 0x50555F))
-private let paperLine = Color(nsColor: NSColor(hex: 0xD5D8DE))
-private let orange = Color(nsColor: NSColor(hex: 0xC93C12))
+private let paper = Color(nsColor: NSColor(hex: 0xFFFFFF))  // the practice window stays white, like a real app
+private let paperInk = Color(nsColor: NSColor(hex: 0x1F1E1D))
+private let paperInk2 = Color(nsColor: NSColor(hex: 0x5E5D59))
+private let paperLine = Color(nsColor: NSColor(hex: 0xDEDCD1))
+private let orange = Color(nsColor: NSColor(hex: 0xB5532F))
 
 /// White chip on the sky, with an optional selected ring and check.
 private struct SkyChip: View {
@@ -120,7 +120,7 @@ struct PermissionsArt: View {
                 .overlay(alignment: .topTrailing) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle.dashed")
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(on ? Color(nsColor: NSColor(hex: 0x137A50)) : paperInk2)
+                        .foregroundStyle(on ? Color(nsColor: NSColor(hex: 0x3B6E3F)) : paperInk2)
                         .background(Circle().fill(paper))
                         .offset(x: 7, y: -7)
                 }
@@ -186,13 +186,13 @@ struct PracticeStage: View {
                                                                       lineWidth: phase == .clickField || phase == .typing ? 2 : 1))
                     Text("Search").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
                         .frame(width: 76, height: 28)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xEEF0F3))))
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xF0EEE6))))
                         .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? orange : paperLine,
                                                                           lineWidth: phase == .pressSearch ? 2 : 1))
                 }
                 HStack(spacing: 6) {
                     if phase == .done {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: NSColor(hex: 0x137A50)))
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: NSColor(hex: 0x3B6E3F)))
                     }
                     Text(result).font(.system(size: 12, design: .monospaced)).foregroundStyle(paperInk2)
                 }

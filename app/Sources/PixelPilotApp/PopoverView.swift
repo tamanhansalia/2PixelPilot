@@ -195,7 +195,7 @@ struct PopoverView: View {
 
     var header: some View {
         HStack(spacing: 8) {
-            DropMark(size: 16)
+            PilotMark(size: 16)
             Text(asksForPermissions ? AppIdentity.current.name : "2PixelPilot").font(T.headline).foregroundStyle(P.ink)
             Spacer()
             HStack(spacing: 5) {

@@ -3,18 +3,25 @@ import SwiftUI
 
 /// The Drop: a circle (r 9, centre 16,16 in a 28 pt box) with a tangent point
 /// at (3, 3), which is the hotspot.
-public struct DropShape: Shape {
+/// The 2PixelPilot mark: a pointer with softened corners, tip at (3, 3) of a
+/// 28 x 28 box. The companion, the menu-bar mark and the app icon all use it.
+public struct PilotShape: Shape {
     public init() {}
+    /// Corners in the 28 x 28 box, with the radius each one is rounded by.
+    static let corners: [(x: CGFloat, y: CGFloat, r: CGFloat)] = [
+        (3, 3, 0.8), (25.5, 11.5, 2.6), (15.2, 15.2, 1.6), (11.5, 25.5, 2.6),
+    ]
     public func path(in rect: CGRect) -> Path {
         let k = rect.width / 28
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        let c = Self.corners
         var path = Path()
-        path.move(to: p(3, 3))
-        path.addLine(to: p(18.43, 7.34))
-        let c = p(16, 16)
-        let a0 = atan2(7.34 - 16, 18.43 - 16)
-        let a1 = atan2(18.43 - 16, 7.34 - 16)
-        path.addArc(center: c, radius: 9 * k, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
+        let last = c[c.count - 1]
+        path.move(to: p((last.x + c[0].x) / 2, (last.y + c[0].y) / 2))
+        for i in c.indices {
+            let here = c[i], next = c[(i + 1) % c.count]
+            path.addArc(tangent1End: p(here.x, here.y), tangent2End: p(next.x, next.y), radius: here.r * k)
+        }
         path.closeSubpath()
         return path
     }
@@ -40,7 +47,7 @@ struct BuddyGlyph: View {
             }
         }
         .foregroundStyle(.white)
-        .position(x: 16, y: 16)
+        .position(Theme.Buddy.center)
         .transition(.scale.combined(with: .opacity))
     }
 }
@@ -63,10 +70,8 @@ public struct BuddyView: View {
 
     var glow: (Color, CGFloat, CGFloat) {
         switch state {
-        case .waiting, .paused: return (Theme.Palette.hold.opacity(0.45), 7, 4)
-        case .error: return (Theme.Palette.cutaway.opacity(0.4), 6, 4)
-        case .working: return (Theme.Palette.canopy.opacity(0.55), 10, 6)
-        default: return (Theme.Palette.canopy.opacity(0.40), 6, 4)
+        // A plain drop shadow, the same in every state: no coloured glow.
+        default: return (Color.black.opacity(0.22), 2.5, 1.5)
         }
     }
 
@@ -79,13 +84,13 @@ public struct BuddyView: View {
                     .frame(width: 22, height: 22)
                     .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
                     .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
-                    .position(x: 16, y: 16)
+                    .position(Theme.Buddy.center)
                 if !reduce {
                     Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
                         .frame(width: 22, height: 22)
                         .scaleEffect(1.3 + lv * 1.3)
                         .opacity(0.22)
-                        .position(x: 16, y: 16)
+                        .position(Theme.Buddy.center)
                 }
             }
             if let b = burst, b < 0.6 {
@@ -93,26 +98,24 @@ public struct BuddyView: View {
                     .frame(width: 22, height: 22)
                     .scaleEffect(0.6 + 1.6 * (b / 0.6))
                     .opacity(0.5 * (1 - b / 0.6))
-                    .position(x: 16, y: 16)
+                    .position(Theme.Buddy.center)
             }
             // Two stacked fills so state colour crossfades instead of interpolating gradients.
-            DropShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
-            DropShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
+            PilotShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
+            PilotShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
             if state == .thinking {
-                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
+                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(PilotShape())
             }
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 9, height: 6)
-                .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
             if Theme.Accessibility.increaseContrast {
-                DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
+                PilotShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
             }
-            DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
+            PilotShape().stroke(.white.opacity(0.95), lineWidth: 1.4)
             BuddyGlyph(state: state)
         }
         .frame(width: 28, height: 28)
         .compositingGroup()
         .shadow(color: glow.0, radius: glow.1, y: glow.2)
-        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: Theme.Buddy.center.x / 28, y: Theme.Buddy.center.y / 28))
         .offset(y: -1.5 * breath)
         .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
         .accessibilityHidden(true)
@@ -128,7 +131,7 @@ struct ShimmerBand: View {
     let time: Double
     var body: some View {
         let phase: Double = time.truncatingRemainder(dividingBy: 1.1) / 1.1
-        let colors: [Color] = [Color.clear, Color.white.opacity(0.8), Theme.Palette.sky.opacity(0.5), Color.clear]
+        let colors: [Color] = [Color.clear, Color.white.opacity(0.55), Color.clear]
         let x: CGFloat = -24 + 48 * CGFloat(phase)
         return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
             .frame(width: 14, height: 48)

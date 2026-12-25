@@ -2,28 +2,28 @@ import AppKit
 import PixelPilotClient
 import SwiftUI
 
-/// Onboarding look: big type, few colours, every text pair at least WCAG AA
-/// (4.5:1) in light and dark. The colours are hex pairs so the contrast test
-/// can check the exact values drawn.
+/// Onboarding look: the app's paper, ink and clay (Theme.Palette), big type,
+/// every text pair at least WCAG AA (4.5:1) in light and dark. The colours are
+/// hex pairs so the contrast test can check the exact values drawn.
 enum OB {
     struct Pair: Equatable { let light: UInt32, dark: UInt32 }
 
     // Text and surfaces
-    static let inkHex = Pair(light: 0x15171C, dark: 0xF3F4F7)
-    static let ink2Hex = Pair(light: 0x50555F, dark: 0xB4B9C4)
-    static let surfaceHex = Pair(light: 0xFFFFFF, dark: 0x17191F)
-    static let cardHex = Pair(light: 0xF6F7F9, dark: 0x22252D)
-    static let cardOnHex = Pair(light: 0xFFF3EE, dark: 0x3A2620)
+    static let inkHex = Pair(light: 0x1F1E1D, dark: 0xFAF9F5)
+    static let ink2Hex = Pair(light: 0x5E5D59, dark: 0xC2C0B6)
+    static let surfaceHex = Pair(light: 0xFAF9F5, dark: 0x262624)
+    static let cardHex = Pair(light: 0xF0EEE6, dark: 0x30302E)
+    static let cardOnHex = Pair(light: 0xF7EBE4, dark: 0x3D2C25)
     /// Buttons and the selected border. White text on it passes AA in both modes.
-    static let actionHex = Pair(light: 0xC93C12, dark: 0xC93C12)
+    static let actionHex = Pair(light: 0xB5532F, dark: 0xB5532F)
     static let actionTextHex = Pair(light: 0xFFFFFF, dark: 0xFFFFFF)
     /// Accent text (links, "Selected"): on surface and card.
-    static let accentTextHex = Pair(light: 0xB33A10, dark: 0xFF9A78)
+    static let accentTextHex = Pair(light: 0x9C4829, dark: 0xE59A7C)
     /// Granted.
-    static let okHex = Pair(light: 0x137A50, dark: 0x4FD39A)
-    static let lineHex = Pair(light: 0xD5D8DE, dark: 0x3A3E48)
-    /// Hero text on the sky band.
-    static let heroInkHex = Pair(light: 0x15171C, dark: 0xFFFFFF)
+    static let okHex = Pair(light: 0x3B6E3F, dark: 0x8FC28A)
+    static let lineHex = Pair(light: 0xDEDCD1, dark: 0x45443F)
+    /// Hero text on the top band.
+    static let heroInkHex = Pair(light: 0x1F1E1D, dark: 0xFAF9F5)
 
     static func color(_ p: Pair) -> Color {
         Color(nsColor: NSColor(name: nil) { app in
@@ -55,10 +55,10 @@ enum OB {
         ("button text", actionTextHex, actionHex),
     ]
 
-    /// The sky band: day in light mode, dusk in dark mode. Hero text sits on
-    /// its lightest (light) or darkest (dark) stop; both are checked.
-    static let skyLight: [UInt32] = [0xA9C6F2, 0xD3DCEF, 0xF8D9C2, 0xF6BE9E]
-    static let skyDark: [UInt32] = [0x121A33, 0x1E2747, 0x3B2E4A, 0x5A3542]
+    /// The top band: plain paper, a shade darker than the page. Hero text sits
+    /// on it; every stop is checked.
+    static let skyLight: [UInt32] = [0xF0EEE6, 0xF0EEE6]
+    static let skyDark: [UInt32] = [0x1F1E1D, 0x1F1E1D]
 
     static func sky(_ scheme: ColorScheme) -> LinearGradient {
         LinearGradient(colors: (scheme == .dark ? skyDark : skyLight).map { Color(nsColor: NSColor(hex: $0)) },
@@ -121,13 +121,13 @@ struct OBPrimaryButton: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.body, weight: .bold))
+            .font(.system(.body, weight: .semibold))
             .foregroundStyle(OB.actionText)
-            .padding(.horizontal, 20)
-            .frame(minHeight: 38)
-            .background(RoundedRectangle(cornerRadius: 10).fill(OB.action))
+            .padding(.horizontal, 18)
+            .frame(minHeight: 36)
+            .background(RoundedRectangle(cornerRadius: 8).fill(OB.action))
             .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -135,14 +135,14 @@ struct OBSecondaryButton: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.body, weight: .semibold))
+            .font(.system(.body, weight: .medium))
             .foregroundStyle(OB.ink)
             .padding(.horizontal, 16)
             .frame(minHeight: 36)
-            .background(RoundedRectangle(cornerRadius: 10).fill(OB.card))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(OB.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 8).fill(OB.surface))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(OB.line, lineWidth: 1))
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -178,9 +178,9 @@ struct OBChoiceCard: View {
                     Image(systemName: icon).font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(selected ? OB.actionText : OB.ink)
                         .frame(width: 30, height: 30)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? OB.action : OB.surface))
+                        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? OB.action : OB.card))
                         .accessibilityHidden(true)
-                    Text(title).font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                    Text(title).font(.system(.title3, design: .serif, weight: .semibold)).foregroundStyle(OB.ink)
                     Spacer(minLength: 4)
                     if selected {
                         Label("Selected", systemImage: "checkmark.circle.fill")
@@ -196,9 +196,9 @@ struct OBChoiceCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(selected ? OB.cardOn : OB.card))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(selected ? OB.action : OB.line, lineWidth: selected ? 2.5 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .background(RoundedRectangle(cornerRadius: 10).fill(selected ? OB.cardOn : OB.surface))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? OB.action : OB.line, lineWidth: selected ? 2 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
             .opacity(enabled ? 1 : 0.6)
         }
         .buttonStyle(.plain)
@@ -301,6 +301,6 @@ struct OBKeycap: View {
             .padding(.horizontal, small ? 7 : 12).frame(minWidth: small ? 32 : 44, minHeight: small ? 26 : 40)
             .background(RoundedRectangle(cornerRadius: 9).fill(OB.surface))
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(OB.line, lineWidth: 1))
-            .shadow(color: .black.opacity(0.08), radius: 0, y: 2)
+            .shadow(color: .black.opacity(0.06), radius: 0, y: 1)
     }
 }
