@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from freefall import instant
-from freefall.commands import Command, Rejected, parse_line, quote
-from freefall.open_links import REFUSED, link_error
-from freefall.safety.gate import SafetyGate
+from pixelpilot import instant
+from pixelpilot.commands import Command, Rejected, parse_line, quote
+from pixelpilot.open_links import REFUSED, link_error
+from pixelpilot.safety.gate import SafetyGate
 from test_brain import make
 from test_instant import ack, client, send, until
 from brain_host import as_brain_host
@@ -109,7 +109,7 @@ def test_open_with_a_full_stop_follows_the_lead_rule():
 
 
 def test_tld_list_is_the_iana_root_zone():
-    from freefall.tlds import TLDS
+    from pixelpilot.tlds import TLDS
 
     assert {"com", "org", "io", "uk", "de", "dev", "app"} <= TLDS
     assert not {"csv", "notatld", "heic", "local", "localhost"} & TLDS
@@ -148,7 +148,7 @@ def test_wire_opens_without_planner_and_refuses_unknown_scheme():
         r"C:\Projects\me",
         "D:/data",
         r"c:\temp",
-        r"C:\Program Files\Freefall",
+        r"C:\Program Files\2PixelPilot",
         r"C:\sites\exe",
         r"C:\Windows\System32\cmd.exe",
         r"C:\x\SETUP.EXE",

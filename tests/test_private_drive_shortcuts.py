@@ -10,8 +10,8 @@ from brain_host import as_brain_host
 from test_brain import make
 from test_server import client
 
-from freefall.brain.loop import global_shortcut, private_drive_shortcut
-from freefall.commands import parse_line
+from pixelpilot.brain.loop import global_shortcut, private_drive_shortcut
+from pixelpilot.commands import parse_line
 
 
 def press(keys):
@@ -391,7 +391,7 @@ def test_direct_act_refuses_split_private_drive_shortcut_and_releases_cmd(monkey
 # refused in one press, and split across hold lines with its last key pressed
 # or typed. The lists are the brain's own, not a copy.
 def _main_chords():
-    from freefall.brain.loop import GLOBAL_COMBOS, SCREENSHOT_COMBOS
+    from pixelpilot.brain.loop import GLOBAL_COMBOS, SCREENSHOT_COMBOS
 
     out = [(os_name, c) for os_name, combos in GLOBAL_COMBOS.items() for c in combos]
     out += [(os_name, c) for os_name, combos in SCREENSHOT_COMBOS.items() for c in combos]
@@ -404,7 +404,7 @@ MODS = ("control", "cmd", "option", "shift")
 
 @pytest.mark.parametrize("platform, chord", _main_chords())
 def test_every_listed_chord_is_refused_whole_and_split(platform, chord):
-    from freefall.brain.loop import EXACT_COMBOS
+    from pixelpilot.brain.loop import EXACT_COMBOS
 
     mods = [k for k in MODS if k in chord]
     main = [k for k in chord if k not in MODS]
@@ -419,7 +419,7 @@ def test_every_listed_chord_is_refused_whole_and_split(platform, chord):
 
 
 def test_exact_entries_are_entries_of_the_one_list():
-    from freefall.brain.loop import EXACT_COMBOS, GLOBAL_COMBOS
+    from pixelpilot.brain.loop import EXACT_COMBOS, GLOBAL_COMBOS
 
     for os_name, exact in EXACT_COMBOS.items():
         for c in exact:

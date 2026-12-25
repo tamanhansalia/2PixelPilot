@@ -23,8 +23,8 @@ from pathlib import Path
 
 import pytest
 
-from freefall.safety import gate
-from freefall.safety.gate import (
+from pixelpilot.safety import gate
+from pixelpilot.safety.gate import (
     READINGS_SEP,
     SafetyGate,
     ansi_c_strings,

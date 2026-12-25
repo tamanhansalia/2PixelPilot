@@ -3,7 +3,7 @@ use std::process::Command;
 #[test]
 fn help_explains_the_simulated_desktop_without_contacting_a_brain() {
     for flag in ["-h", "--help"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_freefall-linux"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pixelpilot-linux"))
             .arg(flag)
             .output()
             .unwrap();
@@ -15,7 +15,7 @@ fn help_explains_the_simulated_desktop_without_contacting_a_brain() {
         assert!(help.contains("model"));
         assert!(help.contains("--max-width"));
     }
-    let bad = Command::new(env!("CARGO_BIN_EXE_freefall-linux"))
+    let bad = Command::new(env!("CARGO_BIN_EXE_pixelpilot-linux"))
         .arg("--unknown")
         .output()
         .unwrap();

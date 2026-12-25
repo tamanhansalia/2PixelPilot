@@ -14,8 +14,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.config import Config
-from freefall.server.session import Session
+from pixelpilot.config import Config
+from pixelpilot.server.session import Session
 
 
 @pytest.fixture

@@ -59,7 +59,7 @@ issue, never the whole job.
 A test that runs over 2 minutes stops pytest with every thread's traceback
 (`tests/hang_guard.py`), so a hang fails its job fast instead of at the job's
 time limit. A test that needs longer says so with
-`@pytest.mark.timeout_s(seconds)`; `FREEFALL_TEST_TIMEOUT_S=0` turns the limit
+`@pytest.mark.timeout_s(seconds)`; `PIXELPILOT_TEST_TIMEOUT_S=0` turns the limit
 off for a debugger. Coverage (`make ci-python`) makes tests slower and CI
 runners are slower still, so mark any test that takes over 40 s under
 `make ci-python` (`--durations=40` lists them). On Windows each asyncio event loop opens
@@ -72,16 +72,11 @@ in a test that makes many calls, share one loop (`asyncio.Runner`, as in
 
 ## How we review contributions
 
-Freefall can see your screen and act in your apps, and many people send
-changes, so every change goes through the same steps:
+2PixelPilot can see your screen and act in your apps, so every change goes
+through the same steps:
 
 - **Read by the maintainer.** Every change is reviewed by the maintainer
   before it lands (`.github/CODEOWNERS`).
-- **Outside pull requests are ported, not merged as they are** (since 15
-  December 2026; the first 16 were merged directly). When we take a change
-  from an outside pull request, we write it into our own tree with its
-  tests, name the pull request in the commit and add its author as a
-  co-author (`Co-authored-by`), so you keep the credit.
 - **The merge gate.** `make ci` must pass: lint, every test (offline, no
   real screen or input), and the security checks above (secret scan on the
   full history, known-vulnerability audit of every pinned dependency,
@@ -89,7 +84,7 @@ changes, so every change goes through the same steps:
 - **The safety gate holds.** It asks before sending a
   message or email, deleting, purchases and payments, and entering
   credentials. No answer within 60 s means no, a client with no screen
-  answers no unless told otherwise, and Space or Return asks when Freefall
+  answers no unless told otherwise, and Space or Return asks when 2PixelPilot
   cannot tell what it would press. Quitting an app or closing a window or
   tab asks even with confirmations off. Details: [SECURITY.md](SECURITY.md).
 
@@ -104,7 +99,7 @@ changes, so every change goes through the same steps:
 
 ## Adding a provider
 
-1. Add `src/freefall/providers/<vendor>.py` with `create(model, config) -> Provider`.
+1. Add `src/pixelpilot/providers/<vendor>.py` with `create(model, config) -> Provider`.
 2. Register the vendor alias in `providers/__init__.py` (`VENDORS`).
 3. Add a key env var default in `config.py` (`DEFAULT_KEY_ENVS`) and a base URL if needed.
 4. Add a mocked streaming test in `tests/test_providers.py`.
@@ -117,7 +112,7 @@ Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `crea
 
 The Windows and Linux clients are Rust, in `clients/` (shared core plus one
 crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/freefall-protocol.v1.json`;
+`make test-clients`. The wire protocol is `protocol/pixelpilot-protocol.v1.json`;
 change it first, then the brain and the clients (`make test-protocol`). Layout,
 technology choice and the first tasks per OS: `clients/MONOREPO.md`.
 

@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from freefall.server.dispatch import MAX_RECOVERIES, recoverable
+from pixelpilot.server.dispatch import MAX_RECOVERIES, recoverable
 from brain_host import as_brain_host
 from test_background_recovery import planner, refuse
 from test_elements import client, payload

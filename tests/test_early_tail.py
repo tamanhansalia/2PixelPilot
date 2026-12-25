@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from freefall.audio.early import EarlyTranscriber
+from pixelpilot.audio.early import EarlyTranscriber
 from test_early_stt import RATE, CountingSTT, quiet, tone, voiced
 
 PIECE = RATE * 2 // 50  # 20 ms, the way a microphone delivers audio

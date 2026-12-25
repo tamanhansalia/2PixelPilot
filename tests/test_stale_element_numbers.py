@@ -1,6 +1,6 @@
 """Element numbers after a layout change: never pressed blindly.
 
-A public review (Freefall on a local model): opening an adjustments panel
+A public review (2PixelPilot on a local model): opening an adjustments panel
 renumbered the app's elements, and the model kept writing the number the
 Exposure slider had before (now the histogram), 68 commands, exposure still 0.
 
@@ -20,8 +20,8 @@ What stops that on main, end to end with the fake planner:
 
 import asyncio
 
-from freefall.brain.loop import SAME_LINE_LIMIT
-from freefall.providers.fake import FakeProvider
+from pixelpilot.brain.loop import SAME_LINE_LIMIT
+from pixelpilot.providers.fake import FakeProvider
 
 from test_elements import H, W, client, payload
 from test_server import frame, send, until
@@ -50,7 +50,7 @@ async def open_panel(ws):
 
 def test_a_number_written_after_the_layout_change_acts_on_this_turns_element(monkeypatch):
     planner = FakeProvider(script=["press #1\n", "press #2\n", 'done "stopped"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("pixelpilot.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client(decider="fake") as (ws, s):
@@ -83,7 +83,7 @@ def test_a_number_planned_before_the_layout_change_keeps_its_table_and_replans(m
     still names t1's #2 (Exposure), so the client re-reads that slider and
     refuses if it moved. The brain replans on the new frame and table."""
     planner = FakeProvider(script=["press #1\npress #2\n", 'done "replanned"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("pixelpilot.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client(decider="fake") as (ws, s):
@@ -108,7 +108,7 @@ def test_a_number_planned_before_the_layout_change_keeps_its_table_and_replans(m
 
 def test_one_reply_pressing_the_same_number_stops_at_the_cap(monkeypatch):
     planner = FakeProvider(script=["press #2\n" * 30, 'done "stopped"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("pixelpilot.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client(decider="fake") as (ws, s):
@@ -135,7 +135,7 @@ def test_a_turn_whose_table_read_is_late_still_names_the_older_table(monkeypatch
     against t1, so the client re-reads t1's #2 (Exposure, which moved) and
     refuses it; nothing is resolved against a table the model never saw."""
     planner = FakeProvider(script=["press #1\n", "press #2\n", 'done "replanned"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("pixelpilot.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client(decider="fake") as (ws, s):

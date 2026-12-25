@@ -16,9 +16,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall.capture import displays
-from freefall.capture.errors import CaptureError
-from freefall.types import DisplayGeometry
+from pixelpilot.capture import displays
+from pixelpilot.capture.errors import CaptureError
+from pixelpilot.types import DisplayGeometry
 
 
 # ------------------------------------------------------------------- Quartz
@@ -193,17 +193,17 @@ def fake_user32(monkeypatch):
     # wintypes are defined on every platform.
     monkeypatch.setattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
     monkeypatch.setattr(ctypes, "get_last_error", lambda: 87, raising=False)
-    monkeypatch.delitem(sys.modules, "freefall.capture.displays_win", raising=False)
+    monkeypatch.delitem(sys.modules, "pixelpilot.capture.displays_win", raising=False)
     monkeypatch.setattr(sys, "platform", "win32")
     global displays_win
-    import freefall.capture.displays_win as displays_win
+    import pixelpilot.capture.displays_win as displays_win
 
     # A ctypes callback instance does not call the Python function when it is
     # called from Python, so the enumeration calls the plain function here.
     monkeypatch.setattr(displays_win, "_MONITORENUMPROC", lambda fn: fn)
 
     yield state, displays_win
-    sys.modules.pop("freefall.capture.displays_win", None)
+    sys.modules.pop("pixelpilot.capture.displays_win", None)
 
 
 def two_monitors():

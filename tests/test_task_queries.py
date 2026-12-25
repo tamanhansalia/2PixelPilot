@@ -5,7 +5,7 @@ from contextlib import closing
 
 import pytest
 
-from freefall.tasks import TaskStore
+from pixelpilot.tasks import TaskStore
 
 
 def test_session_notes_skip_unrelated_tasks():

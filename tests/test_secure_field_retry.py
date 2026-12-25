@@ -13,21 +13,21 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from freefall import typed_text
-from freefall.act.executor import ExecResult, Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.brain.loop import Brain, BrainConfig, Printer
-from freefall.capture.ring import FrameRing
-from freefall.clock import ActionTiming, SessionClock
-from freefall.commands import parse_line
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.server import Hub
-from freefall.telemetry import Telemetry
-from freefall.types import Frame
+from pixelpilot import typed_text
+from pixelpilot.act.executor import ExecResult, Executor
+from pixelpilot.act.quartz import DryRunBackend
+from pixelpilot.brain.loop import Brain, BrainConfig, Printer
+from pixelpilot.capture.ring import FrameRing
+from pixelpilot.clock import ActionTiming, SessionClock
+from pixelpilot.commands import parse_line
+from pixelpilot.config import Config
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.providers.fake import FakeProvider
+from pixelpilot.safety.gate import SafetyGate
+from pixelpilot.safety.killswitch import KillSwitch
+from pixelpilot.server import Hub
+from pixelpilot.telemetry import Telemetry
+from pixelpilot.types import Frame
 
 from brain_host import as_brain_host
 from test_server import ack, frame, send, until
@@ -85,7 +85,7 @@ async def _recv_until(ws, target_type: str, seen: list[dict]) -> dict:
 
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_secure_field_retry_allocates_fresh_cmd_id_and_works_with_seen_commands(monkeypatch, platform):
-    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
+    monkeypatch.setenv("PIXELPILOT_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
 
     async def go():
         async with _client(platform, monkeypatch) as (ws, s):
@@ -122,7 +122,7 @@ def test_secure_field_retry_allocates_fresh_cmd_id_and_works_with_seen_commands(
 
 
 def test_secure_field_decline_restores_typed_line_and_withdraws_retry_preview(monkeypatch):
-    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
+    monkeypatch.setenv("PIXELPILOT_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
 
     async def go():
         # (a) Plain type declined after secure_field restores previous typed_line.
@@ -200,7 +200,7 @@ def test_secure_field_decline_restores_typed_line_and_withdraws_retry_preview(mo
 
 
 def test_fast_path_ax_focus_failed_then_secure_field_asks_and_succeeds(monkeypatch):
-    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
+    monkeypatch.setenv("PIXELPILOT_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
     secret = "Tr0ub4dor&3-horse"
 
     async def go():
@@ -332,7 +332,7 @@ def test_secure_field_retry_ignores_stale_approvals_and_asks_again(monkeypatch):
     """A yes sent under the refused command's id, or under the retry's own
     command id, is not an answer: only the retry's fresh confirm id is, and
     while it is open nothing goes to the client."""
-    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
+    monkeypatch.setenv("PIXELPILOT_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
 
     async def go():
         async with _client("macos", monkeypatch) as (ws, s):
@@ -363,7 +363,7 @@ def test_secure_field_retry_ignores_stale_approvals_and_asks_again(monkeypatch):
 
 def test_each_secure_field_retry_asks_its_own_question(monkeypatch):
     """A yes for one password line is not kept for the next one."""
-    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
+    monkeypatch.setenv("PIXELPILOT_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
 
     async def go():
         async with _client("macos", monkeypatch) as (ws, s):
@@ -400,7 +400,7 @@ def test_ax_focus_failed_into_password_field_types_nothing_on_decline(monkeypatc
     """The fast path's focus fails, the normal retry finds a password field:
     the user is asked, and on a no nothing more is sent and the typed line is
     the one from before."""
-    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
+    monkeypatch.setenv("PIXELPILOT_FAKE_ANSWERS", '{"risk": 0, "step_done": 1.0}')
     secret = "Tr0ub4dor&3-horse"
 
     async def go():

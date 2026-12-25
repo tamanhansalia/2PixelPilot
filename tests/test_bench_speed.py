@@ -130,7 +130,7 @@ def test_trace_runs_offline_through_the_real_wire(bench, tmp_path, monkeypatch, 
     # The bench drops API keys and sets the fake provider's timings for its
     # process: give it a copy so the rest of the suite sees the old values.
     monkeypatch.setattr(os, "environ", os.environ.copy())
-    from freefall.server import dispatch, session
+    from pixelpilot.server import dispatch, session
 
     monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set(dispatch.SCRIPTED_VENDORS))
     monkeypatch.setattr(session, "make_stt", session.make_stt)
@@ -156,7 +156,7 @@ def test_codex_stub_planner_runs_a_task_with_its_start_up_delay(bench, tmp_path,
     """--planner codex-stub: the chatgpt: provider on tests/codex_stub.py, a
     fresh app-server per run that takes --codex-start-ms to answer."""
     monkeypatch.setattr(os, "environ", os.environ.copy())
-    from freefall.server import dispatch, session
+    from pixelpilot.server import dispatch, session
 
     monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set(dispatch.SCRIPTED_VENDORS))
     monkeypatch.setattr(session, "make_stt", session.make_stt)
@@ -171,9 +171,9 @@ def test_a_busy_screen_counts_frames_and_skips_uploads_the_table_answers(bench, 
     Frames to the model are counted, the element table answers the stale-plan
     check, and the counting is undone afterwards."""
     monkeypatch.setattr(os, "environ", os.environ.copy())
-    from freefall.decide.fake import FakeDecider
-    from freefall.providers.fake import FakeProvider
-    from freefall.server import dispatch, session
+    from pixelpilot.decide.fake import FakeDecider
+    from pixelpilot.providers.fake import FakeProvider
+    from pixelpilot.server import dispatch, session
 
     monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set(dispatch.SCRIPTED_VENDORS))
     monkeypatch.setattr(session, "make_stt", session.make_stt)
@@ -218,7 +218,7 @@ def test_the_loop_tasks_take_their_steps_through_the_real_wire(bench, tmp_path, 
     one step for the search and two for the tasks that need a second look,
     with every step's clocks taken from the brain's own log."""
     monkeypatch.setattr(os, "environ", os.environ.copy())
-    from freefall.server import dispatch, session
+    from pixelpilot.server import dispatch, session
 
     monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set(dispatch.SCRIPTED_VENDORS))
     monkeypatch.setattr(session, "make_stt", session.make_stt)
@@ -248,20 +248,20 @@ def test_a_loop_run_never_touches_the_real_acting_lock_or_settings(bench, tmp_pa
     bench's tasks). No user config or shell setting reaches it, and the
     environment is back as it was afterwards."""
     monkeypatch.setattr(os, "environ", os.environ.copy())
-    from freefall import config
-    from freefall.safety import acting
-    from freefall.server import dispatch, session
+    from pixelpilot import config
+    from pixelpilot.safety import acting
+    from pixelpilot.server import dispatch, session
 
     monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set(dispatch.SCRIPTED_VENDORS))
     monkeypatch.setattr(session, "make_stt", session.make_stt)
-    real_lock = Path.home() / ".freefall" / acting.FILE_NAME
+    real_lock = Path.home() / ".pixelpilot" / acting.FILE_NAME
     used: list[Path] = []
 
     def lock_path():
         # The module's own rule (conftest points every test at a temp lock;
         # this test checks what the bench itself does), refusing the real
         # lock before anything opens it.
-        p = Path.home() / ".freefall" / acting.FILE_NAME
+        p = Path.home() / ".pixelpilot" / acting.FILE_NAME
         used.append(p)
         if p == real_lock:
             raise AssertionError("the bench reached the real acting lock")
@@ -276,7 +276,7 @@ def test_a_loop_run_never_touches_the_real_acting_lock_or_settings(bench, tmp_pa
         return orig_load(path, overrides)
 
     monkeypatch.setattr(config, "load_config", load_config)
-    os.environ.update(FREEFALL_PROVIDER="openai:gpt-6-luna", FREEFALL_EXIT_WITH_APP="1", HOME=str(Path.home()))
+    os.environ.update(PIXELPILOT_PROVIDER="openai:gpt-6-luna", PIXELPILOT_EXIT_WITH_APP="1", HOME=str(Path.home()))
     before = dict(os.environ)
     a = args(tmp_path, loop=True, scenario="loop-search", endpoint="release:0", stt_ms=0, jitter=0)
     (r,) = asyncio.run(bench.main_async(a))["loop-search"]
@@ -369,7 +369,7 @@ def test_loop_steps_split_a_log_into_steps_idle_and_cancelled_turns(bench):
 @pytest.mark.skipif(sys.platform == "win32", reason="the brain's control socket is POSIX; Windows uses a file")
 def test_launch_to_ready_starts_a_fresh_brain_in_a_scratch_home(bench, tmp_path):
     """--launch: a brain process per run, reached over its real port, with
-    HOME in the scratch folder (no user config, nothing in the real ~/.freefall)."""
+    HOME in the scratch folder (no user config, nothing in the real ~/.pixelpilot)."""
     import shutil
     import tempfile
 
@@ -380,8 +380,8 @@ def test_launch_to_ready_starts_a_fresh_brain_in_a_scratch_home(bench, tmp_path)
         assert len(runs) == 2
         for r in runs:
             assert 0 < r["listening_ms"] <= r["session_ms"] <= r["ready_ms"], r
-        assert (short / "h" / ".freefall").is_dir()
-        assert not (Path.home() / ".freefall" / f"control-{a.port}.sock").exists()
+        assert (short / "h" / ".pixelpilot").is_dir()
+        assert not (Path.home() / ".pixelpilot" / f"control-{a.port}.sock").exists()
         table = bench.launch_table({"launch": runs}).splitlines()
         assert len(table) == 5 and table[-1].endswith("| 2/2 |")
     finally:
@@ -409,7 +409,7 @@ def test_launch_runs_from_a_checkout_path_too_long_for_the_control_socket(bench,
     assert len(runs) == 1 and 0 < runs[0]["listening_ms"] <= runs[0]["session_ms"] <= runs[0]["ready_ms"], runs
     assert {p.name for p in Path(tempfile.gettempdir()).glob("ffb-*")} == before  # removed after the runs
     assert not (long / "h").exists()
-    assert not (Path.home() / ".freefall" / f"control-{a.port}.sock").exists()
+    assert not (Path.home() / ".pixelpilot" / f"control-{a.port}.sock").exists()
 
 
 def test_launch_refuses_a_port_another_server_already_answers_on(bench, tmp_path):

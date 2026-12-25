@@ -2,13 +2,13 @@
 
 The Live `act` tool refused more than 12 lines per call, but that number lived
 in the Live agent alone: `SessionBrain.raw` - the one place every caller's
-lines end up - took any number of them, so an MCP `freefall_act` call, or a
+lines end up - took any number of them, so an MCP `pixelpilot_act` call, or a
 Live call that grew its own list, could queue hundreds of input actions at
 once. Every other model-facing input in the brain is bounded (2000-char type
 text, 200-char point instructions, 32 draw ids, 2000-char memory); the act
 batch was not.
 
-The cap now lives in `freefall.commands.MAX_ACT_LINES`, `raw` refuses a bigger
+The cap now lives in `pixelpilot.commands.MAX_ACT_LINES`, `raw` refuses a bigger
 batch before parsing or posting a single line, and the Live tool reads the same
 constant. Nothing runs in a refused batch, so a caller is never asked to retry
 a partly-run one.
@@ -23,7 +23,7 @@ import pytest
 from brain_host import as_brain_host
 from test_server import client, send
 
-from freefall import commands
+from pixelpilot import commands
 
 # Read this way so the file fails on the old brain's behaviour, not on an import.
 MAX_ACT_LINES = getattr(commands, "MAX_ACT_LINES", 12)
@@ -92,7 +92,7 @@ def test_a_batch_at_the_cap_still_runs(monkeypatch):
 
 
 def test_the_live_tool_and_the_brain_use_the_same_cap():
-    from freefall.live.agent import ACT_LINE_LIMIT
+    from pixelpilot.live.agent import ACT_LINE_LIMIT
 
     assert ACT_LINE_LIMIT == MAX_ACT_LINES
 
@@ -108,11 +108,11 @@ class IdleBridge:
 def test_the_mcp_tool_description_names_the_cap():
     from mcp.shared.memory import create_connected_server_and_client_session
 
-    from freefall.mcp import build
+    from pixelpilot.mcp import build
 
     async def run():
         async with create_connected_server_and_client_session(build(IdleBridge())) as c:
-            act = next(tool for tool in (await c.list_tools()).tools if tool.name == "freefall_act")
+            act = next(tool for tool in (await c.list_tools()).tools if tool.name == "pixelpilot_act")
             assert f"At most {MAX_ACT_LINES} lines" in act.description
 
     asyncio.run(run())

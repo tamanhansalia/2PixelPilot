@@ -14,13 +14,13 @@ from pathlib import Path
 
 import pytest
 
-from freefall.brain import settle
-from freefall.brain.settle import ActOrWait, DecisionJudge, LocalJudge, Signals, StepPlan, View
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
+from pixelpilot.brain import settle
+from pixelpilot.brain.settle import ActOrWait, DecisionJudge, LocalJudge, Signals, StepPlan, View
+from pixelpilot.capture.ring import FrameRing
+from pixelpilot.clock import SessionClock
 
-from freefall.decide.fake import FakeDecider
-from freefall.types import Frame
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.types import Frame
 from test_brain import make
 
 W, H = 1280, 800
@@ -397,7 +397,7 @@ def test_the_decision_judge_plugs_into_a_run():
 
 def test_the_three_questions_are_predicates():
     # One probability each (a Noul), so code holds the decision table.
-    from freefall.decide import base as dq
+    from pixelpilot.decide import base as dq
 
     qs = [dq.page_loading(), dq.sheet_opening(), dq.agent_acting()]
     assert [q.kind for q in qs] == ["predicate"] * 3
@@ -421,7 +421,7 @@ def test_a_wait_line_may_end_early_only_before_element_lines_and_lines_that_post
 
 
 def test_wait_reason_maps_the_three_questions_at_the_threshold():
-    from freefall.decide.base import Answer
+    from pixelpilot.decide.base import Answer
 
     def ans(**p):
         return [

@@ -16,11 +16,11 @@ def launcher(tmp_path, monkeypatch):
     shutil.copy2(Path(__file__).resolve().parents[1] / "clients/linux/packaging/AppRun", path)
     for name, body in {
         "python/bin/python3": """
-case "$*" in *freefall.cli*) touch started; exit 1 ;; esac
+case "$*" in *pixelpilot.cli*) touch started; exit 1 ;; esac
 echo probe >> probes
 [ "$(wc -l < probes)" -ge "${READY_AFTER:-999}" ]
 """,
-        "usr/bin/freefall-linux": 'echo "$@" > client.args',
+        "usr/bin/pixelpilot-linux": 'echo "$@" > client.args',
         "sleep": "exit 0",
     }.items():
         exe = tmp_path / name
@@ -60,7 +60,7 @@ def test_client_waits_when_the_line_still_means_the_default_brain(launcher, monk
 def test_client_timeout_gives_recovery_without_starting_a_brain(launcher):
     result = subprocess.run([launcher, "client", "--fake"], capture_output=True, text=True, timeout=10)
     assert result.returncode == 1
-    assert "127.0.0.1:8765" in result.stderr and "freefall brain" in result.stderr
+    assert "127.0.0.1:8765" in result.stderr and "pixelpilot brain" in result.stderr
     assert not Path("client.args").exists() and not Path("started").exists()
 
 

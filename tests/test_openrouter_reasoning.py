@@ -16,8 +16,8 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from freefall.providers.base import Message, ProviderError
-from freefall.providers.openrouter import REASONING_HEADROOM, OpenRouterProvider
+from pixelpilot.providers.base import Message, ProviderError
+from pixelpilot.providers.openrouter import REASONING_HEADROOM, OpenRouterProvider
 
 MANDATORY = {"error": {"message": "Reasoning is mandatory for this endpoint and cannot be disabled.", "code": 400}}
 
@@ -46,7 +46,7 @@ def run(provider, replies, max_tokens=600):
             out += chunk
         return out
 
-    with patch("freefall.providers._http.client", return_value=client):
+    with patch("pixelpilot.providers._http.client", return_value=client):
         return asyncio.run(go()), seen
 
 
@@ -93,9 +93,9 @@ def test_a_500_mentioning_reasoning_is_not_retried():
 
 
 def test_the_retry_is_logged_without_the_key(caplog):
-    with caplog.at_level("WARNING", logger="freefall.providers.openrouter"):
+    with caplog.at_level("WARNING", logger="pixelpilot.providers.openrouter"):
         run(provider("test/model"), [httpx.Response(400, json=MANDATORY), sse("done")])
-    lines = [r.getMessage() for r in caplog.records if r.name == "freefall.providers.openrouter"]
+    lines = [r.getMessage() for r in caplog.records if r.name == "pixelpilot.providers.openrouter"]
     assert lines == ["openrouter: test/model refused reasoning off; asking once more with low reasoning effort"]
     assert "sk-or-test" not in caplog.text
 

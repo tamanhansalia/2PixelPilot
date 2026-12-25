@@ -14,8 +14,8 @@ import json
 import brain_host
 import pytest
 
-from freefall.providers.fake import FakeProvider
-from freefall.safety import acting
+from pixelpilot.providers.fake import FakeProvider
+from pixelpilot.safety import acting
 from test_frame_hold_recovery import clear, hold
 from test_server import ack, client, frame
 
@@ -46,7 +46,7 @@ class Planner(FakeProvider):
 async def run_task(ws, s, model, monkeypatch, **cfg):
     """Start a typed task and acknowledge what the client gets, with a new
     screen after each action. Returns the lines sent and the task's row."""
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: model)
+    monkeypatch.setattr("pixelpilot.server.session.get_provider", lambda *_: model)
     s.cfg.provider = "ollama:recorded"  # a real planner to the session; get_provider above returns `model`
     brain = s.brain
 

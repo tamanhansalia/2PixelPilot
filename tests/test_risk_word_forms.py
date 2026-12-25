@@ -14,13 +14,13 @@ import re
 
 import pytest
 
-from freefall.commands import parse_line
-from freefall.decide import base as q
-from freefall.decide.fake import FakeDecider
-from freefall.decide import local
-from freefall.decide.local import LocalDecider, risky
-from freefall.elements import parse_table
-from freefall.safety.gate import SafetyGate
+from pixelpilot.commands import parse_line
+from pixelpilot.decide import base as q
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.decide import local
+from pixelpilot.decide.local import LocalDecider, risky
+from pixelpilot.elements import parse_table
+from pixelpilot.safety.gate import SafetyGate
 
 from test_elements import payload
 from brain_host import as_brain_host
@@ -152,7 +152,7 @@ def test_word_forms_trigger_the_name_floor(name):
 
 
 # Longer words that only start like a risk word, and labels that name a
-# folder or a state rather than an action. A false match here makes Freefall
+# folder or a state rather than an action. A false match here makes 2PixelPilot
 # ask for ordinary clicks.
 @pytest.mark.parametrize(
     "text",

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from freefall import mcp
+from pixelpilot import mcp
 
 
 @pytest.mark.parametrize("op", ["observe", "tasks", "task_status"])

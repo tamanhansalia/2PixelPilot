@@ -65,7 +65,7 @@ fn handshake_error<R: tungstenite::handshake::HandshakeRole>(
 ) -> String {
     match error {
         tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)) => format!(
-            "something other than a Freefall brain answered on {addr} (HTTP {}). \
+            "something other than a 2PixelPilot brain answered on {addr} (HTTP {}). \
              Another program may own that port: start the brain with --port and pass --brain with the same port.",
             response.status().as_u16()
         ),
@@ -389,7 +389,7 @@ mod tests {
             Err(e) => e,
         };
         server.join().unwrap();
-        assert!(error.contains("something other than a Freefall brain"), "{error}");
+        assert!(error.contains("something other than a 2PixelPilot brain"), "{error}");
         assert!(error.contains("404"), "{error}");
         assert!(error.contains("--port"), "{error}");
     }

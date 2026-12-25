@@ -11,11 +11,11 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from freefall.live.gemini import GeminiLiveBackend
-from freefall.providers import _http
-from freefall.providers.base import Frame, Message, ProviderError
-from freefall.providers.gemini import GeminiProvider, is_thinking_rejection, stream_error_text
-from freefall.providers.gemini_computer_use import GeminiComputerUseProvider
+from pixelpilot.live.gemini import GeminiLiveBackend
+from pixelpilot.providers import _http
+from pixelpilot.providers.base import Frame, Message, ProviderError
+from pixelpilot.providers.gemini import GeminiProvider, is_thinking_rejection, stream_error_text
+from pixelpilot.providers.gemini_computer_use import GeminiComputerUseProvider
 
 KEY = "AIzaFAKEfakeFAKEfakeFAKEfakeFAKEfake1234"
 BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -258,7 +258,7 @@ OR_BASE = "https://openrouter.ai/api/v1"
 
 
 def openrouter(model: str = "google/gemini-3.1-flash-lite"):
-    from freefall.providers.openrouter import OpenRouterProvider
+    from pixelpilot.providers.openrouter import OpenRouterProvider
 
     return OpenRouterProvider(model, "sk-or-v1-" + "f" * 64, OR_BASE)
 

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from freefall.config import Config
-from freefall.safety.egress import check, screen_stays_local
-from freefall.server.session import Session
+from pixelpilot.config import Config
+from pixelpilot.safety.egress import check, screen_stays_local
+from pixelpilot.server.session import Session
 
 STT = "openai:gpt-4o-mini-transcribe"
 
@@ -21,7 +21,7 @@ STT = "openai:gpt-4o-mini-transcribe"
 @pytest.fixture(autouse=True)
 def no_server_addresses(monkeypatch):
     for vendor in ("OLLAMA", "LMSTUDIO", "VLLM", "NEMOTRON", "OPENAI_COMPATIBLE", "DEXTER"):
-        for prefix in ("FREEFALL", "FREEFALL"):
+        for prefix in ("PIXELPILOT", "PIXELPILOT"):
             for name in (f"{prefix}_{vendor}_BASE_URL", f"{prefix}_{vendor}_URL"):
                 monkeypatch.delenv(name, raising=False)
 
@@ -136,14 +136,14 @@ def test_the_probe_from_pr_572(kind):
 
 def test_a_server_address_from_the_shell_counts(monkeypatch):
     """The app cannot see this variable of a brain started by hand; the brain can."""
-    monkeypatch.setenv("FREEFALL_OLLAMA_BASE_URL", "http://gpu-box.lan:11434/v1")
+    monkeypatch.setenv("PIXELPILOT_OLLAMA_BASE_URL", "http://gpu-box.lan:11434/v1")
     assert screen_stays_local(cfg()) is False
 
 
 def test_an_unexpected_error_reads_as_remote(monkeypatch):
     """A pointer or spec the check cannot read says "may leave", and
     session.created is still sent."""
-    import freefall.point as point
+    import pixelpilot.point as point
 
     def boom(spec, cfg):
         raise RuntimeError("unreadable")
@@ -166,7 +166,7 @@ def test_it_only_reports():
 def test_session_created_reports_it_and_fits_the_protocol(decider, want):
     from jsonschema import Draft202012Validator
 
-    spec = Path(__file__).resolve().parents[1] / "protocol" / "freefall-protocol.v1.json"
+    spec = Path(__file__).resolve().parents[1] / "protocol" / "pixelpilot-protocol.v1.json"
     validator = Draft202012Validator(json.loads(spec.read_text(encoding="utf-8")))
     sent = []
 

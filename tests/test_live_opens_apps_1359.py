@@ -20,11 +20,11 @@ import pytest
 from brain_host import as_brain_host
 from test_server import ack, client, until
 
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.live.agent import LIVE_PROMPT, TOOLS, LiveAgent
-from freefall.live.base import LiveEvent
-from freefall.live.fake import FakeLiveBackend
+from pixelpilot.capture.ring import FrameRing
+from pixelpilot.clock import SessionClock
+from pixelpilot.live.agent import LIVE_PROMPT, TOOLS, LiveAgent
+from pixelpilot.live.base import LiveEvent
+from pixelpilot.live.fake import FakeLiveBackend
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the Mac prompt")

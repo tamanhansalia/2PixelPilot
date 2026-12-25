@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use freefall_client_core::privacy::TargetBinding;
+use pixelpilot_client_core::privacy::TargetBinding;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {

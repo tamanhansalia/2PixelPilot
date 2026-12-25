@@ -9,13 +9,13 @@ import json
 import httpx
 import pytest
 
-from freefall.config import Config
-from freefall.decide.base import Question
-from freefall.decide.jev import JevDecider
-from freefall.providers import _http
-from freefall.providers.base import Message
-from freefall.providers.openai_responses import OpenAIResponses
-from freefall.server.session import HEADER, Session
+from pixelpilot.config import Config
+from pixelpilot.decide.base import Question
+from pixelpilot.decide.jev import JevDecider
+from pixelpilot.providers import _http
+from pixelpilot.providers.base import Message
+from pixelpilot.providers.openai_responses import OpenAIResponses
+from pixelpilot.server.session import HEADER, Session
 
 import conftest
 
@@ -139,8 +139,8 @@ async def _sse_server(accepted: list, hold: float = 0.05, closed: list | None = 
 
 
 def _providers(base):
-    from freefall.providers.anthropic import AnthropicProvider
-    from freefall.providers.openai_compatible import OpenAICompatibleProvider
+    from pixelpilot.providers.anthropic import AnthropicProvider
+    from pixelpilot.providers.openai_compatible import OpenAICompatibleProvider
 
     return (
         OpenAICompatibleProvider("m", "k", base),
@@ -367,7 +367,7 @@ async def _over_the_wire(cfg, work):
     from websockets.asyncio.client import unix_connect
     from websockets.asyncio.server import unix_serve
 
-    from freefall.server import Hub
+    from pixelpilot.server import Hub
 
     hub = Hub(cfg)
     with TemporaryDirectory(dir="/tmp" if sys.platform != "win32" else None) as tmp:

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=2PixelPilot
+Comment=Open-source computer-use agent: full screen by default, Private mode for one app
+Exec=pixelpilot
+Icon=pixelpilot
+Terminal=true
+Categories=Utility;

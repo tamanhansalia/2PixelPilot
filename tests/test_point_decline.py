@@ -10,10 +10,10 @@ import asyncio
 
 import pytest
 
-from freefall.act.executor import ExecResult
-from freefall.config import Config
-from freefall.decide import get_decider
-from freefall.point.dexter import PointResult
+from pixelpilot.act.executor import ExecResult
+from pixelpilot.config import Config
+from pixelpilot.decide import get_decider
+from pixelpilot.point.dexter import PointResult
 
 from test_brain import make
 

@@ -367,7 +367,7 @@ impl PipeWireFrames {
         let proc_slot = slot.clone();
         let exit_slot = slot.clone();
         std::thread::Builder::new()
-            .name("freefall-pipewire".into())
+            .name("pixelpilot-pipewire".into())
             .spawn(move || {
                 let fail = |tx: &std::sync::mpsc::Sender<Result<(), String>>, e: pw::Error| {
                     let _ = tx.send(Err(format!("pipewire: {e}")));
@@ -414,7 +414,7 @@ impl PipeWireFrames {
                     }
                     Link::Node(node) => Some(node),
                 };
-                let stream = match pw::stream::StreamBox::new(&core, "freefall-capture", props) {
+                let stream = match pw::stream::StreamBox::new(&core, "pixelpilot-capture", props) {
                     Ok(s) => s,
                     Err(e) => return fail(&ready_tx, e),
                 };
@@ -620,7 +620,7 @@ mod tests {
 
     #[test]
     fn copies_fd_ranges_safely_without_closing_descriptor() {
-        let path = std::env::temp_dir().join(format!("freefall-pw-test-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("pixelpilot-pw-test-{}", std::process::id()));
         std::fs::File::create(&path)
             .unwrap()
             .write_all(&(0u8..100).collect::<Vec<_>>())
@@ -741,7 +741,7 @@ mod tests {
         // A plain file maps like a DMA-BUF; the sync ioctl fails on it and
         // is ignored, as on a buffer that needs no sync.
         use std::os::fd::AsRawFd;
-        let path = std::env::temp_dir().join(format!("freefall-dmabuf-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("pixelpilot-dmabuf-{}", std::process::id()));
         let mut file = std::fs::File::create(&path).unwrap();
         let bytes: Vec<u8> = (0..=255).cycle().take(8192).collect();
         file.write_all(&bytes).unwrap();

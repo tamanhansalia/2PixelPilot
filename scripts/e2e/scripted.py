@@ -1,5 +1,5 @@
 """The scripted planner (`--agent scripted`): model replies built from a
-case's oracle steps, so Freefall's real loop, task list and waits can be run
+case's oracle steps, so 2PixelPilot's real loop, task list and waits can be run
 end to end on the sim with no model.
 
 Each oracle step becomes planner lines:
@@ -62,7 +62,7 @@ def lines_for(steps: list[dict]) -> list[str]:
         if name == "open_app":
             cur.append(f"open {_quote(vocab.app_name(p['app']))}")
         elif name == "open_url" and p["url"].startswith(vocab.SETTINGS_URL):
-            # Freefall opens only web links: open the app, then go to the pane.
+            # 2PixelPilot opens only web links: open the app, then go to the pane.
             cur.append('open "System Settings"')
             cur.append(f"type {_quote(encode(step))}")
         elif name == "open_url":

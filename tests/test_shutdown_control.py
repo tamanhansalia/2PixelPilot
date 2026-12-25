@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 
-import freefall.server as server
-from freefall.config import Config
+import pixelpilot.server as server
+from pixelpilot.config import Config
 
 from ws_test_server import socket_dir
 

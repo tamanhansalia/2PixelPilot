@@ -86,7 +86,7 @@ def test_an_event_pump_left_behind_never_acts_after_the_close():
     # The bound lets close() return while a deaf event pump still runs. A tool
     # call it delivers afterwards must not reach the session: nothing acts
     # once Live is off.
-    from freefall.live.base import LiveEvent
+    from pixelpilot.live.base import LiveEvent
 
     async def run():
         s, _ = local_session()

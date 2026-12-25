@@ -18,7 +18,7 @@ real Hub, Session, Brain and safety gate in this process. The speech-to-text,
 the planner (fake:scripted) and the decider (fake) are stand-ins with fixed,
 seeded latencies, and the client is a simulated FixtureApp (a search
 field, a Search button and a result label, rendered with PIL), so every number
-is a property of Freefall's own pipeline under those stated latencies, not of
+is a property of 2PixelPilot's own pipeline under those stated latencies, not of
 any model or Mac.
 
 Clocks, all on the client, measured from the end of speech (the last voiced
@@ -104,9 +104,9 @@ def _image_ids(images) -> tuple[list[str], list[int]]:
 
 def count_model_frames():
     """Count images at the model calls of this process; returns the undo."""
-    from freefall.decide.fake import FakeDecider
-    from freefall.providers.chatgpt import ChatGPTProvider
-    from freefall.providers.fake import FakeProvider
+    from pixelpilot.decide.fake import FakeDecider
+    from pixelpilot.providers.chatgpt import ChatGPTProvider
+    from pixelpilot.providers.fake import FakeProvider
 
     saved = [(FakeProvider, "stream", FakeProvider.stream), (ChatGPTProvider, "stream", ChatGPTProvider.stream)]
     saved.append((FakeDecider, "decide", FakeDecider.decide))
@@ -468,8 +468,8 @@ class BenchSTT:
 
 
 def load_pcm(name: str) -> bytes:
-    from freefall.audio import read_wav
-    from freefall.audio.sources import resample
+    from pixelpilot.audio import read_wav
+    from pixelpilot.audio.sources import resample
 
     pcm, rate = read_wav(FIX / f"{name}.wav")
     return resample(pcm, rate, RATE)
@@ -477,7 +477,7 @@ def load_pcm(name: str) -> bytes:
 
 def last_voiced_s(pcm: bytes, rate: int = RATE, threshold_db: float = -40.0) -> float:
     """End of the last voiced 20 ms frame (bench_live's definition of speech end)."""
-    from freefall.audio.vad import rms_dbfs
+    from pixelpilot.audio.vad import rms_dbfs
 
     step = rate // 50 * 2
     end = 0.0
@@ -504,7 +504,7 @@ def make_endpointer(spec: str):
     """A callable fed each sent chunk; True once the utterance has ended."""
     if spec.startswith("release:"):
         return None
-    from freefall.audio.vad import EnergyVAD
+    from pixelpilot.audio.vad import EnergyVAD
 
     vad = EnergyVAD(rate=RATE)
     return lambda chunk: any(e.kind == "end" for e in vad.feed(chunk))
@@ -523,8 +523,8 @@ def fan(n_samples: int, rng: random.Random, level: float = 600.0) -> bytes:
 def replay_cases() -> dict[str, tuple[bytes, bytes]]:
     """name -> (what the mic hears, the speech alone): every bench request,
     plus "Scroll down" followed by a fan and by a cough."""
-    from freefall.audio import read_wav
-    from freefall.audio.sources import resample
+    from pixelpilot.audio import read_wav
+    from pixelpilot.audio.sources import resample
 
     cases = {p.stem: (load_pcm(p.stem),) * 2 for p in sorted(FIX.glob("*.wav"))}
     scroll = load_pcm("scroll")
@@ -540,7 +540,7 @@ def replay(args) -> dict:
     40 ms chunks (no realtime, no brain) with seeded room noise and a 3 s tail.
     Records when it ended relative to the last voiced sample of the speech, and
     whether it ended before that (a cut-off: the rest of the request is lost)."""
-    from freefall.audio.vad import EnergyVAD
+    from pixelpilot.audio.vad import EnergyVAD
 
     rng = random.Random(args.seed)
     step = int(RATE * CHUNK_S) * 2
@@ -587,7 +587,7 @@ def replay_table(results: dict) -> str:
 
 def make_codex_stub(folder: Path) -> tuple[Path, Path]:
     """A `codex` executable that is tests/codex_stub.py (no model, no network),
-    and the settings file it loads. Freefall gives Codex a trimmed
+    and the settings file it loads. 2PixelPilot gives Codex a trimmed
     environment, so the settings travel in that file. BENCH_CODEX_START_MS
     delays `app-server` before it answers: a cold start of that length."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -907,18 +907,18 @@ def loop_steps(events: list[dict]) -> dict:
 
 
 async def _run_all(args) -> dict:
-    from freefall.config import load_config
-    from freefall.server import Hub
-    from freefall.server import session as session_mod
+    from pixelpilot.config import load_config
+    from pixelpilot.server import Hub
+    from pixelpilot.server import session as session_mod
     from websockets.asyncio.server import serve
 
-    scratch = Path(args.scratch).resolve()  # absolute: Freefall trusts only an absolute Codex path
+    scratch = Path(args.scratch).resolve()  # absolute: 2PixelPilot trusts only an absolute Codex path
     runs_dir = scratch / f"speed-{args.label}"
     shutil.rmtree(runs_dir, ignore_errors=True)
     scratch.mkdir(parents=True, exist_ok=True)
     empty_config = isolate(scratch)
     try:
-        from freefall.server import dispatch
+        from pixelpilot.server import dispatch
 
         dispatch.SCRIPTED_VENDORS.clear()  # this process drives only the simulated fixture
     except (ImportError, AttributeError):
@@ -965,11 +965,11 @@ async def _run_all(args) -> dict:
                 jitter = lambda: rng.uniform(1 - args.jitter, 1 + args.jitter)  # noqa: E731
                 stt_holder["stt"] = BenchSTT(sc.transcript, args.stt_ms * jitter() / 1000)
                 os.environ.update(
-                    FREEFALL_FAKE_SCRIPT_FILE=str(script),
-                    FREEFALL_FAKE_TTFT_MS=str(args.ttft_ms * jitter()),
-                    FREEFALL_FAKE_CHUNK_MS="10",
-                    FREEFALL_FAKE_DECIDE_MS=str(args.decide_ms),
-                    FREEFALL_FAKE_ANSWERS=json.dumps({"step_done": 0.95, "risk": 0, "needs_replan": 0.05}),
+                    PIXELPILOT_FAKE_SCRIPT_FILE=str(script),
+                    PIXELPILOT_FAKE_TTFT_MS=str(args.ttft_ms * jitter()),
+                    PIXELPILOT_FAKE_CHUNK_MS="10",
+                    PIXELPILOT_FAKE_DECIDE_MS=str(args.decide_ms),
+                    PIXELPILOT_FAKE_ANSWERS=json.dumps({"step_done": 0.95, "risk": 0, "needs_replan": 0.05}),
                 )
                 pcm = mix_noise(pcm_clean, rng)
                 before = set(runs_dir.glob("*.jsonl")) if runs_dir.exists() else set()
@@ -980,7 +980,7 @@ async def _run_all(args) -> dict:
                 r["planner_frames"], r["decider_frames"] = MODEL_FRAMES["planner"], MODEL_FRAMES["decider"]
                 r["model_frames"] = r["planner_frames"] + r["decider_frames"]
                 if codex_settings is not None:
-                    from freefall.providers import chatgpt
+                    from pixelpilot.providers import chatgpt
 
                     await chatgpt.close_all()  # every run starts like a fresh app launch
                 events = []
@@ -1004,15 +1004,15 @@ async def _run_all(args) -> dict:
     return out
 
 
-ISOLATED_PREFIXES = ("FREEFALL_", "FREEFALL_")
+ISOLATED_PREFIXES = ("PIXELPILOT_", "PIXELPILOT_")
 
 
 def isolate(scratch: Path) -> Path:
-    """Keep a bench run off the user's own Freefall: HOME (and USERPROFILE)
+    """Keep a bench run off the user's own 2PixelPilot: HOME (and USERPROFILE)
     inside the scratch folder, so the acting lock, the control socket and
     every home-relative path are the bench's own and the real app is never
-    refused a task while it runs; no API key and no FREEFALL_ or
-    FREEFALL_ variable from the shell. Returns an empty config file to load
+    refused a task while it runs; no API key and no PIXELPILOT_ or
+    PIXELPILOT_ variable from the shell. Returns an empty config file to load
     instead of the user's and the project's. main_async puts the
     environment back afterwards."""
     home = scratch / "h"  # short: control socket paths must fit in 104 bytes
@@ -1158,10 +1158,10 @@ def launch_table(results: dict) -> str:
 
 def launch_runs(args) -> dict:
     """--launch: launch to ready, `args.runs` times. Each run starts a fresh
-    brain process (`python -m freefall serve`, fake planner and decider,
+    brain process (`python -m pixelpilot serve`, fake planner and decider,
     nothing hosted) with HOME inside the scratch folder (or, when that path is
     too long for its control socket, a short temporary one: launch_home), so
-    it reads no user config and writes nothing to the real ~/.freefall or the
+    it reads no user config and writes nothing to the real ~/.pixelpilot or the
     app's brain.json. A simulated client connects as soon as the port
     answers, opens a session and sends its first frame. Clocks are ms from
     just before the process was started."""
@@ -1179,7 +1179,7 @@ SOCKET_PATH_MAX = 103  # sun_path holds 104 bytes on macOS, the trailing NUL inc
 
 
 def socket_fits(home: Path, port: int) -> bool:
-    return len(str(home / ".freefall" / f"control-{port}.sock").encode()) <= SOCKET_PATH_MAX
+    return len(str(home / ".pixelpilot" / f"control-{port}.sock").encode()) <= SOCKET_PATH_MAX
 
 
 def launch_home(scratch: Path, port: int) -> tuple[Path, bool]:
@@ -1210,7 +1210,7 @@ def port_in_use(port: int) -> bool:
 
 
 def _launch_runs(args, scratch: Path, home: Path) -> dict:
-    import freefall
+    import pixelpilot
     from websockets.asyncio.client import connect
     from websockets.exceptions import InvalidHandshake
 
@@ -1219,8 +1219,8 @@ def _launch_runs(args, scratch: Path, home: Path) -> dict:
 
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and not k.startswith(ISOLATED_PREFIXES)}
     # Path.home() reads HOME on POSIX and USERPROFILE on Windows.
-    env.update(HOME=str(home), USERPROFILE=str(home), PYTHONPATH=str(Path(freefall.__file__).resolve().parents[1]))
-    cmd = [sys.executable, "-m", "freefall", "serve", "--port", str(args.port), "--provider", "fake:scripted"]
+    env.update(HOME=str(home), USERPROFILE=str(home), PYTHONPATH=str(Path(pixelpilot.__file__).resolve().parents[1]))
+    cmd = [sys.executable, "-m", "pixelpilot", "serve", "--port", str(args.port), "--provider", "fake:scripted"]
     cmd += ["--decider", "fake", "--stt", "fake:", "--only-named-hosted"]
 
     async def client(t0: float) -> dict:
@@ -1326,7 +1326,7 @@ def run_label(args: dict) -> dict:
         "stub_delay_ms": 0.0 if codex else float(args["ttft_ms"]),
         "stub_decider_ms": float(args["decide_ms"]),
         "stub_stt_ms": float(args["stt_ms"]),
-        "measures": "Freefall's own overhead with stand-in speech to text, model and safety decider at the "
+        "measures": "2PixelPilot's own overhead with stand-in speech to text, model and safety decider at the "
         "stated delays, not the speed of any model",
     }
 
@@ -1391,9 +1391,9 @@ def main() -> int:
     args = ap.parse_args()
     if not args.endpoint == "vad" and not args.endpoint.startswith("release:"):
         ap.error("--endpoint is vad or release:MS")
-    import freefall
+    import pixelpilot
 
-    print(f"brain from {Path(freefall.__file__).parent}")
+    print(f"brain from {Path(pixelpilot.__file__).parent}")
     Path(args.scratch).mkdir(parents=True, exist_ok=True)
     saved = {k: v for k, v in vars(args).items() if k != "scratch"}  # no local paths in shared results
     if args.loop and args.scenario not in ("all", *LOOPISH):
@@ -1402,7 +1402,7 @@ def main() -> int:
         results = launch_runs(args)
         out = Path(args.scratch) / f"launch-result-{args.label}.json"
         out.write_text(json.dumps(result_file(saved, results), indent=1))
-        print("\nSimulator run, no model: brain process start to the first frame, Freefall's own time.")
+        print("\nSimulator run, no model: brain process start to the first frame, 2PixelPilot's own time.")
         print(f"{args.label}: {args.runs} launches\nmachine: {machine()}\ndate: {time.strftime('%Y-%m-%d')}")
         print(launch_table(results))
         return 0
@@ -1431,7 +1431,7 @@ def main() -> int:
     )
     out = Path(args.scratch) / f"speed-result-{args.label}.json"
     out.write_text(json.dumps(result_file(saved, results), indent=1))
-    print("\nSimulator run with a stub model: Freefall's own overhead, not model speed.")
+    print("\nSimulator run with a stub model: 2PixelPilot's own overhead, not model speed.")
     print(summary)
     print(loop_table(results) if args.loop else table(results))
     if args.loop:

@@ -9,8 +9,8 @@
 //! path. Posted messages do not change the keyboard state, so shortcuts with
 //! modifiers (ctrl+s) are refused here: they need drive mode.
 
-use freefall_client_core::lines::Button;
-use freefall_client_core::plan::PlannedEvent;
+use pixelpilot_client_core::lines::Button;
+use pixelpilot_client_core::plan::PlannedEvent;
 
 use crate::keys::{self, Vk};
 use crate::uia::control;
@@ -383,8 +383,8 @@ mod tests {
     /// shortcut is refused in background, never typed as its symbol plus a key.
     #[test]
     fn a_modifier_by_another_name_is_still_refused_in_background() {
-        use freefall_client_core::lines::parse;
-        use freefall_client_core::plan::{Mapping, plan};
+        use pixelpilot_client_core::lines::parse;
+        use pixelpilot_client_core::plan::{Mapping, plan};
 
         let map = Mapping {
             region: [0.0, 0.0, 100.0, 100.0],
@@ -663,8 +663,8 @@ mod tests {
 
     #[test]
     fn only_click_and_double_batches_count_as_clicks() {
-        use freefall_client_core::lines::Line;
-        use freefall_client_core::plan::{self, Mapping};
+        use pixelpilot_client_core::lines::Line;
+        use pixelpilot_client_core::plan::{self, Mapping};
         let map = Mapping {
             region: [0.0, 0.0, 100.0, 100.0],
             frame: [100, 100],

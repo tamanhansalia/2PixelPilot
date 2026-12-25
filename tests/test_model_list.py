@@ -1,4 +1,4 @@
-"""`freefall models` for the user's own accounts (model_list.py) and the
+"""`pixelpilot models` for the user's own accounts (model_list.py) and the
 ChatGPT plan's Fast speed. No network, no real CLI: httpx.MockTransport and
 tests/codex_stub.py."""
 
@@ -8,10 +8,10 @@ import httpx
 import pytest
 from test_chatgpt_provider import codex, collect, provider_for  # noqa: F401  (codex is a fixture)
 
-from freefall import catalog, model_list
-from freefall.catalog import CatalogError
-from freefall.cli import main
-from freefall.config import Config, ConfigError, load_config
+from pixelpilot import catalog, model_list
+from pixelpilot.catalog import CatalogError
+from pixelpilot.cli import main
+from pixelpilot.config import Config, ConfigError, load_config
 
 KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY"}
 
@@ -107,8 +107,8 @@ def test_openrouter_batch_models_are_left_out():
 
 # ------------------------------------------------------------------ ChatGPT plan
 def test_chatgpt_lists_what_the_users_codex_offers(codex, monkeypatch, capsys, tmp_path):  # noqa: F811
-    monkeypatch.setenv("FREEFALL_CODEX_BIN", codex.exe)
-    monkeypatch.setenv("FREEFALL_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PIXELPILOT_CODEX_BIN", codex.exe)
+    monkeypatch.setenv("PIXELPILOT_DATA_DIR", str(tmp_path / "data"))
     assert main(["models", "--provider", "chatgpt", "--vision", "--tools", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert [(m["id"], m["name"], m["fast"]) for m in data["models"]] == [
@@ -120,7 +120,7 @@ def test_chatgpt_lists_what_the_users_codex_offers(codex, monkeypatch, capsys, t
 
 def test_chatgpt_signed_out_is_a_plain_error(codex, monkeypatch, capsys):  # noqa: F811
     codex.mode("signed-out")
-    monkeypatch.setenv("FREEFALL_CODEX_BIN", codex.exe)
+    monkeypatch.setenv("PIXELPILOT_CODEX_BIN", codex.exe)
     assert main(["models", "--provider", "chatgpt", "--json"]) == 1
     said = capsys.readouterr()
     assert said.out == "" and said.err.startswith("error: ") and "not signed in" in said.err
@@ -140,6 +140,6 @@ def test_codex_speed_setting(monkeypatch, tmp_path):
     assert load_config(overrides={"codex_speed": "Fast"}).codex_speed == "fast"
     with pytest.raises(ConfigError, match="codex_speed must be standard or fast"):
         load_config(overrides={"codex_speed": "ultrafast"})
-    # A cloned repo's freefall.toml may not spend more of the user's plan.
-    (tmp_path / "freefall.toml").write_text('codex_speed = "fast"\n', encoding="utf-8")
+    # A cloned repo's pixelpilot.toml may not spend more of the user's plan.
+    (tmp_path / "pixelpilot.toml").write_text('codex_speed = "fast"\n', encoding="utf-8")
     assert load_config().codex_speed == ""

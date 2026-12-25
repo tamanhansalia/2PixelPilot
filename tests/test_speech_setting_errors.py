@@ -17,10 +17,10 @@ import asyncio
 
 import pytest
 
-from freefall.audio.stt import LocalURLError, loopback_url, make_stt, safe_url
-from freefall.config import Config
-from freefall.server import session as session_mod
-from freefall.server.session import HEADER, OVERLAY_CHARS, Session
+from pixelpilot.audio.stt import LocalURLError, loopback_url, make_stt, safe_url
+from pixelpilot.config import Config
+from pixelpilot.server import session as session_mod
+from pixelpilot.server.session import HEADER, OVERLAY_CHARS, Session
 
 VOICED = b"\x00\x10\x00\xf0" * 8000  # speech-like PCM16 at 24 kHz, not silence
 
@@ -123,7 +123,7 @@ def test_a_refused_setting_still_lets_the_app_try_on_device_speech(cfg):
 
 
 def test_every_setting_message_fits_the_overlay():
-    # app/Sources/FreefallCore/CompanionNotice.swift truncates past this; the
+    # app/Sources/PixelPilotCore/CompanionNotice.swift truncates past this; the
     # longer reason belongs in brain.log, not in the overlay.
     assert OVERLAY_CHARS == 40
     for line in (session_mod.LOCAL_URL_SHORT, session_mod.SETTING_SHORT):
@@ -293,7 +293,7 @@ CREDENTIALED = "ftp://" + USERINFO + "127.0.0.1:8080/v1?token=tok-abc123#frag-xy
 
 def test_serve_startup_note_never_shows_credentials():
     """`serve` notes a refused local speech URL in brain.log at start."""
-    from freefall.cli import serve_notes
+    from pixelpilot.cli import serve_notes
 
     notes = "\n".join(serve_notes(Config(stt="whisper-local", base_urls={"whisper-local": CREDENTIALED})))
     assert "speech-to-text whisper-local is refused" in notes and "ftp://127.0.0.1:8080/v1" in notes
@@ -302,10 +302,10 @@ def test_serve_startup_note_never_shows_credentials():
 
 
 def test_run_voice_never_shows_credentials():
-    """`freefall run --voice` exits with the reason, without the credentials."""
+    """`pixelpilot run --voice` exits with the reason, without the credentials."""
     from types import SimpleNamespace
 
-    from freefall.cli import _voice_start
+    from pixelpilot.cli import _voice_start
 
     cfg = Config(stt="whisper-local", base_urls={"whisper-local": CREDENTIALED})
     with pytest.raises(SystemExit) as stopped:
@@ -324,8 +324,8 @@ QUERIED = "http://127.0.0.1:1/v1?token=tok-abc123#frag-xyz9"
 
 
 def test_serve_success_note_drops_the_query_and_fragment():
-    from freefall.cli import serve_notes
-    from freefall.platforms import THIS_COMPUTER
+    from pixelpilot.cli import serve_notes
+    from pixelpilot.platforms import THIS_COMPUTER
 
     notes = "\n".join(serve_notes(Config(stt="whisper-local", base_urls={"whisper-local": QUERIED})))
     assert f"speech-to-text whisper-local at http://127.0.0.1:1/v1: audio stays on {THIS_COMPUTER}" in notes
@@ -335,7 +335,7 @@ def test_serve_success_note_drops_the_query_and_fragment():
 
 @pytest.mark.parametrize("url", [CREDENTIALED, QUERIED], ids=["refused", "not-running"])
 def test_probe_local_never_shows_credentials(url):
-    from freefall.audio.stt import probe_local
+    from pixelpilot.audio.stt import probe_local
 
     status = asyncio.run(probe_local(url))
     assert status.startswith(("REFUSED", "not running")), status
@@ -346,8 +346,8 @@ def test_probe_local_never_shows_credentials(url):
 
 @pytest.mark.parametrize("url", [CREDENTIALED, QUERIED], ids=["refused", "not-running"])
 def test_doctor_voice_check_never_shows_credentials(url):
-    """`freefall doctor` names the local speech URL without its credentials."""
-    from freefall.cli import voice_check
+    """`pixelpilot doctor` names the local speech URL without its credentials."""
+    from pixelpilot.cli import voice_check
 
     line, fix = voice_check(Config(stt="whisper-local", base_urls={"whisper-local": url}))
     assert fix is not None
@@ -357,7 +357,7 @@ def test_doctor_voice_check_never_shows_credentials(url):
 
 
 def test_doctor_voice_check_hides_credentials_in_a_hosted_url():
-    from freefall.cli import voice_check
+    from pixelpilot.cli import voice_check
 
     url = "https://stt.example/v1?k=tok-abc123#frag-xyz9"
     line, _ = voice_check(Config(stt="openai-compatible:whisper-1", base_urls={"openai-compatible": url}))

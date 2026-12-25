@@ -1,4 +1,4 @@
-"""Read a Freefall run log (the JSONL the brain writes to --runs-dir) into what
+"""Read a 2PixelPilot run log (the JSONL the brain writes to --runs-dir) into what
 the suite records per case: the agent's record (asked, answer), steps with a
 latency split, request to first action and total task time.
 

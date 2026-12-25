@@ -10,7 +10,7 @@ Backends:
   tart   a macOS VM per case (scripts/e2e/tart.py, tests/e2e_macos/README.md).
 
 Agents (sim backend):
-  stub      Freefall's real loop with the scripted fake provider (the default)
+  stub      2PixelPilot's real loop with the scripted fake provider (the default)
   scripted  the same loop, with model replies built from each case's oracle
             steps (scripted.py): proves the loop, the task list and the waits
             end to end with no model, never an agent's skill
@@ -50,8 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", action="store_true", help="exit 0 only when every selected case passes")
     p.add_argument("--backend", choices=["sim", "tart"], default="sim")
     p.add_argument("--agent", choices=["stub", "scripted", "oracle"], default="stub", help="sim backend: who acts")
-    p.add_argument("--provider", default="fake:scripted", help="tart backend: the provider spec Freefall runs with")
-    p.add_argument("--live", action="store_true", help="tart backend: let Freefall act in the VM (needs a real model)")
+    p.add_argument("--provider", default="fake:scripted", help="tart backend: the provider spec 2PixelPilot runs with")
+    p.add_argument(
+        "--live", action="store_true", help="tart backend: let 2PixelPilot act in the VM (needs a real model)"
+    )
     p.add_argument("--ssh-key", help="tart backend: the VM's ssh key (default .scratch/e2e/vm/id_ed25519)")
     p.add_argument("--tart", default="tart", help="tart backend: the tart binary")
     p.add_argument("--stub-ttft-ms", type=float, default=0.0, help="stub model: time to first token")
@@ -59,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--today", help="sim backend: the date the VM thinks it is (YYYY-MM-DD)")
     p.add_argument("--out", help="results folder (default .scratch/e2e/<time>)")
     p.add_argument("--results-md", help="append a results section to this markdown file")
-    p.add_argument("--src", help="the Freefall source tree under test (default: this checkout's src)")
+    p.add_argument("--src", help="the 2PixelPilot source tree under test (default: this checkout's src)")
     p.add_argument("--src-commit", help="the commit --src was taken from, for the results (e.g. a git archive)")
     p.add_argument("--json", action="store_true", help="print the summary as JSON")
     p.add_argument(
@@ -254,7 +256,7 @@ def write_md(path: Path, meta: dict, summary: dict) -> None:
     lines = [
         f"\n## {meta['date']}: {meta['backend']} backend, {meta['agent']}",
         "",
-        f"- Commit: `{meta['commit']}` (Freefall under test: `{meta['freefall_commit']}`)",
+        f"- Commit: `{meta['commit']}` (2PixelPilot under test: `{meta['pixelpilot_commit']}`)",
         f"- Command: `{meta['command']}`",
         f"- Machine: {meta['machine']}",
         f"- Pass rate: {summary['passed']}/{summary['cases']}",
@@ -280,14 +282,14 @@ def needs_venv() -> bool:
     if sys.version_info < (3, 11):
         return True
     try:
-        import freefall  # noqa: F401
+        import pixelpilot  # noqa: F401
         import PIL  # noqa: F401
     except ImportError:
         return True
     return False
 
 
-DROPPED_ENV = ("FREEFALL_FAKE_",)
+DROPPED_ENV = ("PIXELPILOT_FAKE_",)
 
 
 def clean_env(env=None) -> list[str]:
@@ -312,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             return dry_run(chosen)
         if args.backend == "sim" and args.agent != "oracle" and needs_venv():
-            # The stub runs Freefall itself: Python 3.11+ and the package.
+            # The stub runs 2PixelPilot itself: Python 3.11+ and the package.
             if VENV_PY.exists() and Path(sys.executable).resolve() != VENV_PY.resolve():
                 os.execv(str(VENV_PY), [str(VENV_PY), str(ROOT / "scripts" / "e2e_suite.py"), *argv])
             print("the stub agent needs the repo's .venv (make venv)", file=sys.stderr)
@@ -345,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
     meta = {
         "date": date.today().isoformat(),
         "commit": commit(),
-        "freefall_commit": args.src_commit or (commit(Path(args.src)) if args.src else commit()),
+        "pixelpilot_commit": args.src_commit or (commit(Path(args.src)) if args.src else commit()),
         "command": "python3 scripts/e2e_suite.py " + " ".join(argv),
         "backend": args.backend,
         "agent": args.agent if args.backend == "sim" else f"provider {args.provider}",

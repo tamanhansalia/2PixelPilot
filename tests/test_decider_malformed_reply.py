@@ -14,12 +14,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from freefall.commands import Command, parse_line
-from freefall.decide.base import MalformedDecision, Question
-from freefall.decide.jev import JevDecider
-from freefall.decide.openai_decisions import OpenAIDecisions
-from freefall.decide.structured import StructuredDecider, answers
-from freefall.safety.gate import SafetyGate
+from pixelpilot.commands import Command, parse_line
+from pixelpilot.decide.base import MalformedDecision, Question
+from pixelpilot.decide.jev import JevDecider
+from pixelpilot.decide.openai_decisions import OpenAIDecisions
+from pixelpilot.decide.structured import StructuredDecider, answers
+from pixelpilot.safety.gate import SafetyGate
 
 from brain_host import as_brain_host
 

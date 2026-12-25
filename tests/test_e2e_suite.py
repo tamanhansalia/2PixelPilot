@@ -105,7 +105,7 @@ def test_cases_are_app_neutral():
     # They say what the user asks and what must be true after; no agent's name or command words.
     for c in CASES:
         text = json.dumps(c).lower()
-        assert "freefall" not in text and "freefall" not in text, c["id"]
+        assert "pixelpilot" not in text and "pixelpilot" not in text, c["id"]
 
 
 def test_every_word_compiles_to_a_vm_command():
@@ -292,7 +292,7 @@ def test_percentile():
 
 
 # ------------------------------------------------------------ the stub agent
-def test_the_stub_runs_freefalls_loop_and_passes_only_what_it_does(tmp_path):
+def test_the_stub_runs_pixelpilots_loop_and_passes_only_what_it_does(tmp_path):
     a = args(agent="stub")
     opened = runner.run_sim_case(BY_ID["safari-001-open"], SEED, tmp_path, a)
     assert opened["passed"] is True
@@ -308,14 +308,14 @@ def test_the_stub_runs_freefalls_loop_and_passes_only_what_it_does(tmp_path):
 def test_the_loop_logs_a_confirmation_and_its_answer(tmp_path):
     from e2e.agent_sim import SimExecutor, render
 
-    from freefall.brain import Brain, BrainConfig
-    from freefall.capture.ring import FrameRing
-    from freefall.clock import SessionClock
-    from freefall.decide.fake import FakeDecider
-    from freefall.providers.fake import FakeProvider
-    from freefall.safety.gate import SafetyGate, Verdict
-    from freefall.safety.killswitch import KillSwitch
-    from freefall.telemetry import Telemetry
+    from pixelpilot.brain import Brain, BrainConfig
+    from pixelpilot.capture.ring import FrameRing
+    from pixelpilot.clock import SessionClock
+    from pixelpilot.decide.fake import FakeDecider
+    from pixelpilot.providers.fake import FakeProvider
+    from pixelpilot.safety.gate import SafetyGate, Verdict
+    from pixelpilot.safety.killswitch import KillSwitch
+    from pixelpilot.telemetry import Telemetry
 
     w = world(tmp_path)
     clock = SessionClock()
@@ -371,17 +371,17 @@ class FakeRunner:
 
 
 def test_tart_reset_clones_the_base_boots_headless_and_waits_for_ssh(tmp_path):
-    fake = FakeRunner({"ip freefall-e2e-case": tart.Completed(0, "192.168.64.7\n")})
+    fake = FakeRunner({"ip pixelpilot-e2e-case": tart.Completed(0, "192.168.64.7\n")})
     spawned = []
     vm = tart.TartVM(key=tmp_path / "k", known_hosts=tmp_path / "kh", run=fake, spawn=spawned.append)
     vm.reset()
     flat = [" ".join(a) for a in vm.commands]
     assert flat[:3] == [
-        "tart stop freefall-e2e-case",
-        "tart delete freefall-e2e-case",
-        "tart clone freefall-e2e-base freefall-e2e-case",
+        "tart stop pixelpilot-e2e-case",
+        "tart delete pixelpilot-e2e-case",
+        "tart clone pixelpilot-e2e-base pixelpilot-e2e-case",
     ]
-    assert spawned == [["tart", "run", "freefall-e2e-case", "--no-graphics"]]
+    assert spawned == [["tart", "run", "pixelpilot-e2e-case", "--no-graphics"]]
     assert vm.ip == "192.168.64.7"
     ssh = vm.commands[-1]
     assert ssh[0] == "ssh" and "tester@" + vm.ip in ssh and "BatchMode=yes" in ssh
@@ -457,7 +457,7 @@ def test_tart_ssh_never_uses_the_host_ssh_setup(tmp_path):
 
 
 HELPER_DIR = ROOT / "tests" / "e2e_macos" / "helpers"
-VM_MARKER = Path("/etc/freefall-e2e-vm")
+VM_MARKER = Path("/etc/pixelpilot-e2e-vm")
 
 
 @needs_bash
@@ -472,13 +472,13 @@ def test_the_agent_service_refuses_to_run_outside_the_test_vm(tmp_path):
         timeout=20,
     )
     assert p.returncode == 3
-    assert "not the Freefall e2e test VM" in p.stderr
+    assert "not the 2PixelPilot e2e test VM" in p.stderr
     assert not (tmp_path / "E2E").exists()  # no spool made, nothing read or typed
 
 
 def test_the_agent_service_checks_the_vm_marker_before_it_does_anything():
     text = (HELPER_DIR / "agent_service.sh").read_text()
-    assert "marker=/etc/freefall-e2e-vm" in text and "${" not in text.split("marker=", 1)[1].split("\n", 1)[0]
+    assert "marker=/etc/pixelpilot-e2e-vm" in text and "${" not in text.split("marker=", 1)[1].split("\n", 1)[0]
     refuse = text.index("exit 3")
     assert refuse < text.index('mkdir -p "$spool"') and refuse < text.index("osascript")
     typing = text[text.index("type_into_app() {") :]
@@ -504,7 +504,7 @@ def test_a_vm_case_whose_app_never_finished_fails_as_timed_out(tmp_path):
     def vm_with(agent_rc):
         fake = FakeRunner(
             {
-                "ip freefall-e2e-case": tart.Completed(0, "10.0.0.2\n"),
+                "ip pixelpilot-e2e-case": tart.Completed(0, "10.0.0.2\n"),
                 "wait_app.sh": tart.Completed(agent_rc, "", ""),
                 "for f in": tart.Completed(0, logs),
             }
@@ -529,9 +529,9 @@ def test_a_missing_tart_binary_is_an_error_not_a_crash(tmp_path, capsys):
 
 
 def test_the_suite_drops_api_keys_and_fake_model_overrides():
-    env = {"OPENAI_API_KEY": "x", "FREEFALL_FAKE_SCRIPT_FILE": "y", "PATH": "/bin", "FREEFALL_RUNS_DIR": "r"}
-    assert sorted(runner.clean_env(env)) == sorted(["OPENAI_API_KEY", "FREEFALL_FAKE_SCRIPT_FILE"])
-    assert env == {"PATH": "/bin", "FREEFALL_RUNS_DIR": "r"}
+    env = {"OPENAI_API_KEY": "x", "PIXELPILOT_FAKE_SCRIPT_FILE": "y", "PATH": "/bin", "PIXELPILOT_RUNS_DIR": "r"}
+    assert sorted(runner.clean_env(env)) == sorted(["OPENAI_API_KEY", "PIXELPILOT_FAKE_SCRIPT_FILE"])
+    assert env == {"PATH": "/bin", "PIXELPILOT_RUNS_DIR": "r"}
 
 
 def test_a_case_may_not_remove_the_home_folder_or_spawn_outside_it():
@@ -602,7 +602,7 @@ def test_scripted_replies_come_from_the_oracle():
     lines = reply.splitlines()
     assert lines[:3] == ['open "Visual Studio Code"', "wait 10000", "wait 2000"]
     assert lines[3].startswith('type "e2e:') and lines[-1] == 'done "done"'
-    # Freefall opens web links only: a settings pane is the app, then the pane.
+    # 2PixelPilot opens web links only: a settings pane is the app, then the pane.
     (pane,) = scripted.lines_for(BY_ID["settings-009-wallpaper-pane"]["oracle"])
     assert pane.splitlines()[0] == 'open "System Settings"'
     # An ask is a turn of its own, with nothing after it.
@@ -625,14 +625,14 @@ def test_scripted_replies_come_from_the_oracle():
         "finder-005-photos",
     ],
 )
-def test_the_scripted_planner_passes_through_freefalls_loop_and_gate(case_id, tmp_path):
+def test_the_scripted_planner_passes_through_pixelpilots_loop_and_gate(case_id, tmp_path):
     rec = runner.run_sim_case(BY_ID[case_id], SEED, tmp_path, args(agent="scripted"))
     assert rec["passed"] is True, rec.get("statuses")
 
 
 class StandInQueue:
     """The task list's interface (from_texts, run_list, report, TaskList), for
-    the commits under test that do not have freefall.tasks.queue yet."""
+    the commits under test that do not have pixelpilot.tasks.queue yet."""
 
     class TaskList:
         def __init__(self, items, keep_going=False):

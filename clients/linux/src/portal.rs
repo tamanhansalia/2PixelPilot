@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use freefall_client_core::privacy::{TargetBinding, WindowInfo};
+use pixelpilot_client_core::privacy::{TargetBinding, WindowInfo};
 
 pub const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 pub const OBJECT: &str = "/org/freedesktop/portal/desktop";
@@ -165,11 +165,11 @@ pub fn link_target(stream: &Stream, remote: &[RemoteNode]) -> Result<Link, Strin
 /// once so the client stops instead of waiting out `FIRST_FRAME_TIMEOUT`.
 /// "no more input formats" means the compositor and the client found no
 /// video format in common (public #1495: niri requires a DMA-BUF modifier,
-/// and Freefall can only read linear ones).
+/// and 2PixelPilot can only read linear ones).
 pub fn stream_failed(error: &str) -> String {
     if error.contains("no more input formats") {
         format!(
-            "pipewire: the compositor offers no video format Freefall can read ({error}): it shares \
+            "pipewire: the compositor offers no video format 2PixelPilot can read ({error}): it shares \
              only shared-memory or linear DMA-BUF frames in 32-bit RGB, and this compositor or GPU \
              offered neither; capture stopped"
         )
@@ -281,7 +281,7 @@ mod tests {
         worker.join().unwrap();
         assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
         assert!(!err.contains("no frame from the compositor"), "{err}");
-        assert!(err.contains("no video format Freefall can read"), "{err}");
+        assert!(err.contains("no video format 2PixelPilot can read"), "{err}");
         assert!(err.contains("no more input formats"), "{err}");
         assert!(err.contains("capture stopped"), "{err}");
     }

@@ -15,10 +15,10 @@ Fake planner and a fake client: no browser opens.
 import asyncio
 import json
 
-from freefall.brain.loop import OPEN_AGAIN_S, open_address
-from freefall.commands import parse_line
-from freefall.providers.fake import FakeProvider
-from freefall.types import Frame
+from pixelpilot.brain.loop import OPEN_AGAIN_S, open_address
+from pixelpilot.commands import parse_line
+from pixelpilot.providers.fake import FakeProvider
+from pixelpilot.types import Frame
 
 from brain_host import as_brain_host
 from test_brain import make
@@ -34,9 +34,9 @@ async def run_task(monkeypatch, script, task="Safari, open YouTube", max_turns=4
     Every line is acknowledged (the first as failed with `fail_first`) and
     followed by a changed frame (a new tab changes the screen). Returns (lines
     that reached the client, the planner prompts, the task's final state)."""
-    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", f'{{"risk": 0, "step_done": {step_done}}}')
+    monkeypatch.setenv("PIXELPILOT_FAKE_ANSWERS", f'{{"risk": 0, "step_done": {step_done}}}')
     planner = FakeProvider(script=script)
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("pixelpilot.server.session.get_provider", lambda *_: planner)
     as_brain_host(monkeypatch, "macos")
     # A scripted planner only runs in dry-run; name a real model (stand-in key) and route it to the fake one.
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")

@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from freefall import cli, providers
-from freefall.act import backend
-from freefall.act.quartz import DryRunBackend
-from freefall.capture import backends, displays
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.telemetry import read_run
-from freefall.types import DisplayGeometry
+from pixelpilot import cli, providers
+from pixelpilot.act import backend
+from pixelpilot.act.quartz import DryRunBackend
+from pixelpilot.capture import backends, displays
+from pixelpilot.config import Config
+from pixelpilot.providers.fake import FakeProvider
+from pixelpilot.telemetry import read_run
+from pixelpilot.types import DisplayGeometry
 
 
 @pytest.mark.parametrize("when", ["startup", "between turns", "during turn"])

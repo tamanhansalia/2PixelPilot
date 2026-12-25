@@ -16,8 +16,8 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from freefall.config import Config
-from freefall.point import PointerError, guard_for
+from pixelpilot.config import Config
+from pixelpilot.point import PointerError, guard_for
 
 BOX = "100,80,300,220"
 

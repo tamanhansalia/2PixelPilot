@@ -15,13 +15,13 @@ import sys
 
 import pytest
 
-from freefall.act import focus
-from freefall.act.focus import MacFrontApp, WindowsFrontApp, bring_to_front, make_front_app
-from freefall.brain import loop
-from freefall.brain.loop import TARGET_NOT_IN_FRONT, sends_keys
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.elements import parse_table
+from pixelpilot.act import focus
+from pixelpilot.act.focus import MacFrontApp, WindowsFrontApp, bring_to_front, make_front_app
+from pixelpilot.brain import loop
+from pixelpilot.brain.loop import TARGET_NOT_IN_FRONT, sends_keys
+from pixelpilot.commands import parse_line
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.elements import parse_table
 
 from brain_host import as_brain_host
 from test_elements import FIELD, payload

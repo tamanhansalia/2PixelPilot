@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use freefall_client_core::transport::{Transport, WsTransport};
+use pixelpilot_client_core::transport::{Transport, WsTransport};
 
 #[test]
 fn a_brain_that_stops_reading_ends_the_send_with_a_reason() {

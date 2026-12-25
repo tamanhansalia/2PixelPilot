@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import pytest
 
-from freefall import app_status
-from freefall.cli import doctor_fixes
-from freefall.config import Config
+from pixelpilot import app_status
+from pixelpilot.cli import doctor_fixes
+from pixelpilot.config import Config
 
 PERMS = [
     ("Screen Recording", "ok", ""),
@@ -45,7 +45,7 @@ def test_doctor_text_is_unchanged_elsewhere(mac):
 APP_STATUS = {
     "version": 1,
     "checked_at": "2027-01-15T07:57:00Z",
-    "app_path": "/Applications/Freefall.app",
+    "app_path": "/Applications/2PixelPilot.app",
     "screen_recording": True,
     "accessibility": False,
     "microphone": "allowed",
@@ -59,9 +59,9 @@ APP_STATUS = {
 def test_app_status_names_device_control_on_27_before_point_3(mac):
     _, fixes = app_status.report(APP_STATUS, None, now=1_800_000_000.0, mac=mac)
     assert fixes == [
-        "Freefall.app cannot read or use other apps, so no screen is sent and nothing is clicked or typed: "
-        "Accessibility is off for Freefall. Open System Settings > Privacy & Security > Device Control and Data "
-        "Access, turn on Freefall (not this terminal), then quit and reopen Freefall. Already on? Remove Freefall "
+        "2PixelPilot.app cannot read or use other apps, so no screen is sent and nothing is clicked or typed: "
+        "Accessibility is off for 2PixelPilot. Open System Settings > Privacy & Security > Device Control and Data "
+        "Access, turn on 2PixelPilot (not this terminal), then quit and reopen 2PixelPilot. Already on? Remove 2PixelPilot "
         "with - and add this copy with +."
     ]
 
@@ -72,7 +72,7 @@ def test_app_status_text_is_unchanged_elsewhere(mac):
     assert len(fixes) == 1
     assert (
         "Open System Settings > Privacy & Security > Accessibility (on macOS 27.3 and later: System & App "
-        "Protection Override), turn on Freefall" in fixes[0]
+        "Protection Override), turn on 2PixelPilot" in fixes[0]
     )
     assert "Device Control" not in fixes[0]
 

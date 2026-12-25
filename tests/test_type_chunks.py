@@ -9,8 +9,8 @@ with its base), which the client then posted as two half glyphs.
 
 from __future__ import annotations
 
-from freefall.act.events import TYPE_CHUNK, HeldState, plan_events
-from freefall.commands import parse_line
+from pixelpilot.act.events import TYPE_CHUNK, HeldState, plan_events
+from pixelpilot.commands import parse_line
 
 FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # man ZWJ woman ZWJ girl: one glyph
 FLAG = "\U0001f1eb\U0001f1f7"  # regional indicators F R: one glyph

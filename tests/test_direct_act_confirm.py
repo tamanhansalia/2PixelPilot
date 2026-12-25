@@ -14,13 +14,13 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-import freefall.server.session as session_mod
-from freefall.commands import parse_line
-from freefall.decide import DECIDERS
-from freefall.decide.base import Answer
-from freefall.decide.fake import FakeDecider
-from freefall.decide.local import LocalDecider
-from freefall.safety.gate import SafetyGate
+import pixelpilot.server.session as session_mod
+from pixelpilot.commands import parse_line
+from pixelpilot.decide import DECIDERS
+from pixelpilot.decide.base import Answer
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.decide.local import LocalDecider
+from pixelpilot.safety.gate import SafetyGate
 
 from brain_host import as_brain_host
 from test_elements import FIELD, SEARCH, SEND, client, payload
@@ -48,7 +48,7 @@ CONFIRM = dict(
 
 
 def _decider_class(module_name):
-    module = importlib.import_module(f"freefall.decide.{module_name}")
+    module = importlib.import_module(f"pixelpilot.decide.{module_name}")
     classes = [
         c
         for _, c in inspect.getmembers(module, inspect.isclass)

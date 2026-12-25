@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from freefall.decide.fake import FakeDecider
+from pixelpilot.decide.fake import FakeDecider
 
 from test_brain import clicks, make
 

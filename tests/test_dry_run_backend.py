@@ -1,7 +1,7 @@
 """The dry run stands in for the live backend: it refuses what live refuses,
 and it does not grow with every event of a long run.
 
-`--dry-run` is the default for `freefall run` and for every app session that
+`--dry-run` is the default for `pixelpilot run` and for every app session that
 does not act, so this backend sees the whole session. It recorded any kind it
 was handed, so a plan that the live backend would refuse with "unknown event
 kind" passed in dry run, and it kept every event it ever saw for the length of
@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import pytest
 
-from freefall.act.events import OSEvent
-from freefall.act.quartz import DryRunBackend
+from pixelpilot.act.events import OSEvent
+from pixelpilot.act.quartz import DryRunBackend
 
 KEEP = 1000  # what a long run keeps: the bound the backend documents
 

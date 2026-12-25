@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
-from freefall import cli, providers
-from freefall.config import Config
+from pixelpilot import cli, providers
+from pixelpilot.config import Config
 
 
 @pytest.mark.parametrize("visible", [True, False])

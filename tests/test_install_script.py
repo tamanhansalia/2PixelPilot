@@ -22,8 +22,8 @@ if SCRIPT is None:
     pytest.skip("install.sh not present", allow_module_level=True)
 
 IS_MAC = sys.platform == "darwin" and shutil.which("hdiutil") is not None
-DMG = "Freefall-macOS.dmg"
-APPIMAGE = "Freefall-linux-x86_64.AppImage"
+DMG = "2PixelPilot-macOS.dmg"
+APPIMAGE = "2PixelPilot-linux-x86_64.AppImage"
 
 
 def sha256(path: Path) -> str:
@@ -41,9 +41,9 @@ def run(tmp_path: Path, release: Path, dest: Path, **extra: str) -> subprocess.C
         "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
         "HOME": str(tmp_path / "home"),
         "TMPDIR": str(tmpdir),
-        "FREEFALL_RELEASE_URL": release.as_uri(),
-        "FREEFALL_INSTALL_DIR": str(dest),
-        "FREEFALL_NO_OPEN": "1",
+        "PIXELPILOT_RELEASE_URL": release.as_uri(),
+        "PIXELPILOT_INSTALL_DIR": str(dest),
+        "PIXELPILOT_NO_OPEN": "1",
         **extra,
     }
     return subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
@@ -63,18 +63,22 @@ def mounted(tmp_path: Path) -> bool:
 
 @pytest.fixture
 def mac_release(tmp_path):
-    """A release folder with a real DMG holding a tiny Freefall.app."""
+    """A release folder with a real DMG holding a tiny 2PixelPilot.app."""
     if not IS_MAC:
         pytest.skip("needs macOS hdiutil")
     src = tmp_path / "dmgroot"
-    app = src / "Freefall.app" / "Contents"
+    app = src / "2PixelPilot.app" / "Contents"
     (app / "MacOS").mkdir(parents=True)
     (app / "Info.plist").write_bytes(
         plistlib.dumps(
-            {"CFBundleIdentifier": "test.freefall.fake", "CFBundleExecutable": "Freefall", "CFBundleVersion": "9.9"}
+            {
+                "CFBundleIdentifier": "test.pixelpilot.fake",
+                "CFBundleExecutable": "2PixelPilot",
+                "CFBundleVersion": "9.9",
+            }
         )
     )
-    exe = app / "MacOS" / "Freefall"
+    exe = app / "MacOS" / "2PixelPilot"
     exe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     exe.chmod(0o755)
     release = tmp_path / "release"
@@ -87,7 +91,7 @@ def mac_release(tmp_path):
             "-srcfolder",
             str(src),
             "-volname",
-            "Freefall",
+            "2PixelPilot",
             "-format",
             "UDZO",
             "-ov",
@@ -146,22 +150,22 @@ def test_good_hash_installs_the_app(tmp_path, mac_release):
     dest = tmp_path / "Apps"
     r = run(tmp_path, mac_release, dest)
     assert r.returncode == 0, r.stdout + r.stderr
-    plist = dest / "Freefall.app" / "Contents" / "Info.plist"
+    plist = dest / "2PixelPilot.app" / "Contents" / "Info.plist"
     assert plistlib.loads(plist.read_bytes())["CFBundleVersion"] == "9.9"
-    assert os.access(dest / "Freefall.app" / "Contents" / "MacOS" / "Freefall", os.X_OK)
+    assert os.access(dest / "2PixelPilot.app" / "Contents" / "MacOS" / "2PixelPilot", os.X_OK)
     assert "Checksum OK" in r.stdout
-    assert not (dest / ".Freefall.app.installing").exists()
+    assert not (dest / ".2PixelPilot.app.installing").exists()
     assert not mounted(tmp_path) and not leftovers(tmp_path)
 
 
 def test_good_hash_replaces_an_older_install(tmp_path, mac_release):
     write_sums(mac_release, {DMG: sha256(mac_release / DMG).upper()})  # case of the hex does not matter
     dest = tmp_path / "Apps"
-    (dest / "Freefall.app" / "old").mkdir(parents=True)
+    (dest / "2PixelPilot.app" / "old").mkdir(parents=True)
     r = run(tmp_path, mac_release, dest)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert not (dest / "Freefall.app" / "old").exists()
-    assert (dest / "Freefall.app" / "Contents" / "Info.plist").exists()
+    assert not (dest / "2PixelPilot.app" / "old").exists()
+    assert (dest / "2PixelPilot.app" / "Contents" / "Info.plist").exists()
 
 
 @pytest.mark.parametrize("sums", ["bad", "missing", "malformed"])
@@ -170,7 +174,7 @@ def test_bad_or_missing_hash_installs_nothing(tmp_path, mac_release, sums):
     if sums == "bad":
         write_sums(mac_release, {DMG: good[:-1] + ("0" if good[-1] != "0" else "1")})
     elif sums == "missing":
-        write_sums(mac_release, {"Freefall-other.dmg": good})
+        write_sums(mac_release, {"2PixelPilot-other.dmg": good})
     else:
         write_sums(mac_release, {DMG: good[:40]})
     dest = tmp_path / "Apps"
@@ -184,18 +188,18 @@ def test_bad_or_missing_hash_installs_nothing(tmp_path, mac_release, sums):
 def test_bad_hash_keeps_the_existing_install(tmp_path, mac_release):
     write_sums(mac_release, {DMG: "0" * 64})
     dest = tmp_path / "Apps"
-    keep = dest / "Freefall.app" / "keep"
+    keep = dest / "2PixelPilot.app" / "keep"
     keep.mkdir(parents=True)
     r = run(tmp_path, mac_release, dest)
     assert r.returncode != 0 and "checksum mismatch" in r.stderr
-    assert keep.exists() and sorted(p.name for p in dest.iterdir()) == ["Freefall.app"]
+    assert keep.exists() and sorted(p.name for p in dest.iterdir()) == ["2PixelPilot.app"]
 
 
 def test_missing_release_fails(tmp_path):
     release = tmp_path / "empty"
     release.mkdir()
     dest = tmp_path / "Apps"
-    r = run(tmp_path, release, dest, FREEFALL_OS="Linux", FREEFALL_ARCH="x86_64")
+    r = run(tmp_path, release, dest, PIXELPILOT_OS="Linux", PIXELPILOT_ARCH="x86_64")
     assert r.returncode != 0 and "could not download" in r.stderr
     assert not dest.exists()
 
@@ -203,9 +207,9 @@ def test_missing_release_fails(tmp_path):
 def test_linux_good_hash_installs_the_appimage(tmp_path, linux_release):
     write_sums(linux_release, {APPIMAGE: sha256(linux_release / APPIMAGE)})
     dest = tmp_path / "bin"
-    r = run(tmp_path, linux_release, dest, FREEFALL_OS="Linux", FREEFALL_ARCH="x86_64")
+    r = run(tmp_path, linux_release, dest, PIXELPILOT_OS="Linux", PIXELPILOT_ARCH="x86_64")
     assert r.returncode == 0, r.stdout + r.stderr
-    installed = dest / "freefall"
+    installed = dest / "pixelpilot"
     assert installed.read_bytes() == (linux_release / APPIMAGE).read_bytes()
     assert os.access(installed, os.X_OK)
     assert not leftovers(tmp_path)
@@ -214,26 +218,26 @@ def test_linux_good_hash_installs_the_appimage(tmp_path, linux_release):
 def test_linux_bad_hash_installs_nothing(tmp_path, linux_release):
     write_sums(linux_release, {APPIMAGE: "f" * 64})
     dest = tmp_path / "bin"
-    r = run(tmp_path, linux_release, dest, FREEFALL_OS="Linux", FREEFALL_ARCH="x86_64")
+    r = run(tmp_path, linux_release, dest, PIXELPILOT_OS="Linux", PIXELPILOT_ARCH="x86_64")
     assert r.returncode != 0 and "checksum mismatch" in r.stderr
-    assert not (dest / "freefall").exists() and not leftovers(tmp_path)
+    assert not (dest / "pixelpilot").exists() and not leftovers(tmp_path)
 
 
 def test_linux_other_arch_is_refused(tmp_path, linux_release):
-    r = run(tmp_path, linux_release, tmp_path / "bin", FREEFALL_OS="Linux", FREEFALL_ARCH="aarch64")
+    r = run(tmp_path, linux_release, tmp_path / "bin", PIXELPILOT_OS="Linux", PIXELPILOT_ARCH="aarch64")
     assert r.returncode != 0 and "x86_64" in r.stderr
 
 
 def test_windows_prints_the_msi_link(tmp_path, linux_release):
-    r = run(tmp_path, linux_release, tmp_path / "x", FREEFALL_OS="MINGW64_NT-10.0")
+    r = run(tmp_path, linux_release, tmp_path / "x", PIXELPILOT_OS="MINGW64_NT-10.0")
     assert r.returncode == 0
-    assert linux_release.as_uri() + "/Freefall-windows-x64.msi" in r.stdout
+    assert linux_release.as_uri() + "/2PixelPilot-windows-x64.msi" in r.stdout
     assert not (tmp_path / "x").exists()
 
 
 def test_unrendered_template_refuses_to_guess_a_repo(tmp_path):
     if "{{REPO_SLUG}}" not in SCRIPT.read_text(encoding="utf-8"):
         pytest.skip("rendered copy")
-    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "FREEFALL_OS": "Linux"}
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "PIXELPILOT_OS": "Linux"}
     r = subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and "unrendered template" in r.stderr

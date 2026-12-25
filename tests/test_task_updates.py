@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from freefall.config import Config
-from freefall.live.agent import LiveAgent
-from freefall.server.session import Session
+from pixelpilot.config import Config
+from pixelpilot.live.agent import LiveAgent
+from pixelpilot.server.session import Session
 
 
 def app_fields(mcp):

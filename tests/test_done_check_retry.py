@@ -14,17 +14,17 @@ import json
 import httpx
 import pytest
 
-from freefall.brain import loop
-from freefall.decide.fake import FakeDecider
-from freefall.decide.gemini_decisions import GeminiDecider
-from freefall.decide.openai_decisions import OpenAIDecisions
-from freefall.decide.structured import StructuredDecider
-from freefall.providers import _http
-from freefall.providers.base import ProviderError, blip_delay, next_step
-from freefall.providers.openai_responses import image_part
-from freefall.providers.openrouter import OpenRouterProvider
-from freefall.server.session import failure_message
-from freefall.types import Frame
+from pixelpilot.brain import loop
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.decide.gemini_decisions import GeminiDecider
+from pixelpilot.decide.openai_decisions import OpenAIDecisions
+from pixelpilot.decide.structured import StructuredDecider
+from pixelpilot.providers import _http
+from pixelpilot.providers.base import ProviderError, blip_delay, next_step
+from pixelpilot.providers.openai_responses import image_part
+from pixelpilot.providers.openrouter import OpenRouterProvider
+from pixelpilot.server.session import failure_message
+from pixelpilot.types import Frame
 from test_brain import DISPLAY, _clicks, _live, _screen_moves_after_each_action
 
 BASE = "https://api.example.com/v1"

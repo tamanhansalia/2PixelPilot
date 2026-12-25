@@ -9,7 +9,7 @@ user over ssh with a key of its own (no host ssh config, keys or agent):
   tart stop <vm>; tart delete <vm>
 
 The agent runs inside the VM, on the VM's own screen, never the host's. A
-case with one request runs Freefall's CLI there (`helpers/run_agent.sh`
+case with one request runs 2PixelPilot's CLI there (`helpers/run_agent.sh`
 hands it to the agent service in the test user's GUI session). A case with
 followups sends every request the way a user does, typed into the app's
 input, each at its own time while the earlier ones may still run: the CLI
@@ -73,8 +73,8 @@ def split_files(text: str) -> dict[str, str]:
 
 @dataclass
 class TartVM:
-    base: str = "freefall-e2e-base"
-    name: str = "freefall-e2e-case"
+    base: str = "pixelpilot-e2e-base"
+    name: str = "pixelpilot-e2e-case"
     user: str = "tester"
     key: Path = SSH_KEY
     known_hosts: Path = KNOWN_HOSTS

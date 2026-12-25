@@ -9,7 +9,7 @@ same check on the Rust gate.
 import json
 from pathlib import Path
 
-from freefall.safety.gate import (
+from pixelpilot.safety.gate import (
     DENY_TEXT,
     READINGS_SEP,
     normalize_for_deny,

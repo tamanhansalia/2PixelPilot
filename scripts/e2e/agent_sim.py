@@ -1,8 +1,8 @@
-"""Run Freefall's real agent loop on the sim world, in this process.
+"""Run 2PixelPilot's real agent loop on the sim world, in this process.
 
 The brain is the real Brain, safety gate and executor; the model is the fake
 provider (`fake:scripted`, or a script file through
-FREEFALL_FAKE_SCRIPT_FILE), the decider is the fake decider, and the
+PIXELPILOT_FAKE_SCRIPT_FILE), the decider is the fake decider, and the
 client is the sim: frames are rendered from SimWorld with PIL (no screen is
 captured), `open` lines open things in the sim, and every key, click or typed
 chunk is handed to SimWorld.agent_input. A confirmation is answered no, as a
@@ -20,24 +20,24 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from freefall.act.executor import ExecResult, Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.decide.fake import FakeDecider
-from freefall.providers.fake import FakeProvider
-from freefall.providers.fake import create as create_fake
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.telemetry import Telemetry
-from freefall.types import DisplayGeometry, Frame
+from pixelpilot.act.executor import ExecResult, Executor
+from pixelpilot.act.quartz import DryRunBackend
+from pixelpilot.brain import Brain, BrainConfig
+from pixelpilot.capture.ring import FrameRing
+from pixelpilot.clock import SessionClock
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.providers.fake import FakeProvider
+from pixelpilot.providers.fake import create as create_fake
+from pixelpilot.safety.gate import SafetyGate
+from pixelpilot.safety.killswitch import KillSwitch
+from pixelpilot.telemetry import Telemetry
+from pixelpilot.types import DisplayGeometry, Frame
 
 from . import scripted, vocab
 from .sim import SimWorld
 
 try:  # the task list (one task after another); not on every commit under test
-    from freefall.tasks import queue as task_queue
+    from pixelpilot.tasks import queue as task_queue
 except ImportError:
     task_queue = None
 

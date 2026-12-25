@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from freefall.act import keys
+from pixelpilot.act import keys
 
 LINES_RS = Path(__file__).resolve().parents[1] / "clients/core/src/lines.rs"
 

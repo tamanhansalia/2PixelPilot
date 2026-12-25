@@ -11,7 +11,7 @@ import io
 import pytest
 from PIL import Image
 
-from freefall.privacy import FrameGuard, box_around, check, lit_outside, lit_outside_rects
+from pixelpilot.privacy import FrameGuard, box_around, check, lit_outside, lit_outside_rects
 
 
 def jpeg(size=(40, 30), lit=(0, 0, 40, 30)) -> bytes:

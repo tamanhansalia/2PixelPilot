@@ -30,7 +30,7 @@ itself with the repo's `.venv` (`make venv`). Results go to
 - `--backend sim` (default): `scripts/e2e/sim.py`, a Python model of the test
   VM (files, notes, mail, events, `defaults`, Safari, the app in front, the
   clipboard, the background helpers). No VM, no screen, no model.
-  - `--agent stub` (default): Freefall's real loop (Brain, safety gate,
+  - `--agent stub` (default): 2PixelPilot's real loop (Brain, safety gate,
     executor) with the scripted fake provider and fake decider. Frames are
     rendered from the sim with PIL, `open` lines open things in the sim, keys
     and clicks are recorded, and a confirmation is answered no. The sim does
@@ -45,11 +45,11 @@ itself with the repo's `.venv` (`make venv`). Results go to
     the loop, the task list and the waits end to end with no model, never an
     agent's skill (its waits are fixed, and it cannot fail a task on purpose).
   - The goal goes through the task list as the CLI does
-    (`freefall.tasks.queue`: a numbered goal is several tasks, one after
+    (`pixelpilot.tasks.queue`: a numbered goal is several tasks, one after
     another, each with a fresh brain and gate), and a followup joins the
     list when it is sent. On a commit without that module, each request is
     one run, in order.
-  - `--src PATH` (and `--src-commit`) runs the suite against Freefall from
+  - `--src PATH` (and `--src-commit`) runs the suite against 2PixelPilot from
     another checkout, for example `git archive <branch> src` unpacked into
     `.scratch`.
   - `--agent oracle`: no agent. Each case's `oracle` steps do the task
@@ -57,7 +57,7 @@ itself with the repo's `.venv` (`make venv`). Results go to
     passes after the oracle. This proves every check can tell done from not
     done.
 - `--backend tart`: one macOS VM per case (below). `--provider` names the
-  model Freefall runs with in the VM; `--live` lets it act.
+  model 2PixelPilot runs with in the VM; `--live` lets it act.
 
 ### What is recorded per case
 
@@ -94,7 +94,7 @@ almost nothing and is deleted after the case.
 
 ### Building the base image (once)
 
-1. `tart clone ghcr.io/cirruslabs/macos-<version>-vanilla freefall-e2e-base`,
+1. `tart clone ghcr.io/cirruslabs/macos-<version>-vanilla pixelpilot-e2e-base`,
    boot it with `tart run` (its own window, never the host's desktop).
 2. Make a standard user `tester` with automatic login. Make a key for the VM
    only (`ssh-keygen -t ed25519 -f .scratch/e2e/vm/id_ed25519` from the repo
@@ -110,18 +110,18 @@ almost nothing and is deleted after the case.
    import `~/E2E/mail/E2E Inbox.mbox`, and make the `E2E Inbox`, `Archive`
    and `Receipts` mailboxes top-level. Calendar: calendars `Work` and `Home`.
    Code editor: the editor `vocab.EDITOR_APP` names.
-5. Install Freefall from a build of dev main into `~/freefall` (`make venv`),
+5. Install 2PixelPilot from a build of dev main into `~/pixelpilot` (`make venv`),
    grant its permissions (Accessibility, Screen Recording) inside the VM, and
    Full Disk Access to `sshd-keygen-wrapper` so checks can read
    `~/Library/Safari` and `~/.Trash`.
 6. The agent in the VM: write the VM marker, once, as an admin in the VM
-   (`echo freefall-e2e-vm | sudo tee /etc/freefall-e2e-vm`); `agent_service.sh`
+   (`echo pixelpilot-e2e-vm | sudo tee /etc/pixelpilot-e2e-vm`); `agent_service.sh`
    types and clicks as the user, so it refuses to start (exit 3) on any
    machine without that file, which no host ever has. Then a LaunchAgent of
    `tester` runs `~/E2E/helpers/agent_service.sh` in the GUI session; `run_agent.sh`, called
    over ssh, hands it each request at its own time. A case with one request
    runs the CLI (a confirmation is never answered, so the gate's answer is
-   no). A case with followups types every request into the Freefall app's
+   no). A case with followups types every request into the 2PixelPilot app's
    input as a user would (its open shortcut, then the text), all while the
    earlier ones may still run, so the app itself queues them or refuses them
    as busy. For those, the app runs with its test profile set to write one
@@ -129,9 +129,9 @@ almost nothing and is deleted after the case.
    `wait_app.sh` waits for every run to end there. If they have not all
    ended by the case timeout it exits 124, and the case fails with
    `timed_out: true` and a "timed out" error in its result.
-7. Shut down. The runner clones `freefall-e2e-base` for every case.
+7. Shut down. The runner clones `pixelpilot-e2e-base` for every case.
 
 Models in the VM: the fake provider by default. A real model only on the VM's
 own screen, a small cheap one, with its API key passed in for the run and
 never stored in the image. The runner removes every `*_API_KEY` and
-`FREEFALL_FAKE_*` variable from its own environment before it starts.
+`PIXELPILOT_FAKE_*` variable from its own environment before it starts.

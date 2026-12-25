@@ -48,7 +48,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from freefall.brain.settle import (  # noqa: E402
+from pixelpilot.brain.settle import (  # noqa: E402
     MAX_EARLY_WAITS,
     SETTLE_EXTRA_S,
     ActOrWait,
@@ -60,8 +60,8 @@ from freefall.brain.settle import (  # noqa: E402
     wait_questions,
     wait_reason,
 )
-from freefall.decide.base import Answer  # noqa: E402
-from freefall.types import Frame  # noqa: E402
+from pixelpilot.decide.base import Answer  # noqa: E402
+from pixelpilot.types import Frame  # noqa: E402
 
 APPROACHES = ("fixed", "local", "decision", "hybrid")
 W, H = 1280, 800

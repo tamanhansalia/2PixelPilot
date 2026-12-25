@@ -13,9 +13,9 @@ import gc
 import json
 
 
-from freefall.config import Config
-from freefall.server import session as session_mod
-from freefall.server.session import HEADER, Session
+from pixelpilot.config import Config
+from pixelpilot.server import session as session_mod
+from pixelpilot.server.session import HEADER, Session
 
 VOICED = b"\x00\x10\x00\xf0" * 8000  # speech-like PCM16 at 24 kHz
 

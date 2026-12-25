@@ -15,7 +15,7 @@ import asyncio
 import pytest
 
 from brain_host import as_brain_host
-from freefall.decide.fake import FakeDecider
+from pixelpilot.decide.fake import FakeDecider
 from test_brain import _live, _screen_moves_after_each_action
 
 # The local decider's step_done has no opinion: a fixed 0.5 (as in the report).

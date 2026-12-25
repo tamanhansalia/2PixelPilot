@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::{Capture, Frame};
-use freefall_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo, black_out};
-use freefall_client_core::protocol::DisplayInfo;
+use pixelpilot_client_core::backend::{Capture, Frame};
+use pixelpilot_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo, black_out};
+use pixelpilot_client_core::protocol::DisplayInfo;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,

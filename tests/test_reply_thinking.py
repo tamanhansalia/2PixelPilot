@@ -14,7 +14,7 @@ import asyncio
 import pytest
 from test_brain import make
 
-from freefall.commands import THINK_CLOSE, THINK_OPEN, Command, LineParser, Rejected, parse_all, parse_line
+from pixelpilot.commands import THINK_CLOSE, THINK_OPEN, Command, LineParser, Rejected, parse_all, parse_line
 
 # The model plans the whole job in its thinking, then replies with the first step.
 DRAFTED = (

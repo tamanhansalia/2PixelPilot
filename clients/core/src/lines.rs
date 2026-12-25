@@ -17,7 +17,7 @@
 //! (`KEY_ALIASES`). Element lines always arrive in the form above.
 //!
 //! TODO(draw): drawing on screen (box, circle, arrow, step, label, card, pen,
-//! marker, erase, clear, answer; `x-draw` in protocol/freefall-protocol.v1.json
+//! marker, erase, clear, answer; `x-draw` in protocol/pixelpilot-protocol.v1.json
 //! and docs/draw.md) is not implemented on Windows and Linux yet. These clients
 //! do not send the `draw` capability, so the brain sends them only `point` and
 //! the v1 ink lines; an overlay per display, the checks and `draw.event` come later.
@@ -211,7 +211,7 @@ fn typed(text: String) -> Result<String, String> {
 
 /// Other names the brain accepts for a key and sends on unchanged, each with
 /// the name the input backends know it by (`ALIASES` in
-/// src/freefall/act/keys.py and in the Rust brain's
+/// src/pixelpilot/act/keys.py and in the Rust brain's
 /// clients/brain/lines/src/keys.rs; tests/test_rust_key_aliases.py and the
 /// `key_aliases_match_the_brain` test below fail when the tables differ). One
 /// name per key from here on: the backends resolve it, and `client.state`
@@ -582,7 +582,7 @@ mod tests {
     }
 
     /// The brain accepts these names for a key (`ALIASES` in
-    /// src/freefall/act/keys.py), checks the line and sends it on as the model
+    /// src/pixelpilot/act/keys.py), checks the line and sends it on as the model
     /// wrote it: each must be the key the brain read.
     #[test]
     fn reads_key_names_as_the_brain_does() {
@@ -648,12 +648,12 @@ mod tests {
     }
 
     /// One key table in the brain, Python and Rust alike: every alias the
-    /// Rust brain reads (`freefall_lines::keys::ALIASES`, itself checked
+    /// Rust brain reads (`pixelpilot_lines::keys::ALIASES`, itself checked
     /// against keys.py by the lines parity fixture) is read here as the same
     /// key, except that the clients keep Backspace under its own name.
     #[test]
     fn key_aliases_match_the_brain() {
-        use freefall_lines::keys::{ALIASES, normalize_key};
+        use pixelpilot_lines::keys::{ALIASES, normalize_key};
         let want: Vec<(&str, &str)> = ALIASES
             .iter()
             .filter(|(alias, _)| *alias != "backspace")

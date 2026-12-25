@@ -1,7 +1,7 @@
 import asyncio
 from unittest.mock import patch
 
-from freefall.audio.sources import wav_chunks, write_wav
+from pixelpilot.audio.sources import wav_chunks, write_wav
 
 
 def test_wav_replay_uses_sample_deadlines(tmp_path):
@@ -19,8 +19,8 @@ def test_wav_replay_uses_sample_deadlines(tmp_path):
         nonlocal now
         data = bytearray()
         with (
-            patch("freefall.audio.sources.asyncio.sleep", sleep),
-            patch("freefall.audio.sources.monotonic", lambda: now),
+            patch("pixelpilot.audio.sources.asyncio.sleep", sleep),
+            patch("pixelpilot.audio.sources.monotonic", lambda: now),
         ):
             async for chunk, rate in wav_chunks(path):
                 assert rate == 16000
@@ -48,8 +48,8 @@ def test_a_very_low_sample_rate_still_replays_every_sample(tmp_path):
     async def replay():
         data = bytearray()
         with (
-            patch("freefall.audio.sources.asyncio.sleep", sleep),
-            patch("freefall.audio.sources.monotonic", lambda: now),
+            patch("pixelpilot.audio.sources.asyncio.sleep", sleep),
+            patch("pixelpilot.audio.sources.monotonic", lambda: now),
         ):
             async for chunk, _ in wav_chunks(path):
                 data.extend(chunk)

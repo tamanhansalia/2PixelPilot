@@ -12,9 +12,9 @@
 # unless its folder is passed as a plugin path (#119). Extra arguments go to
 # swift test (for example: scripts/test.sh --filter ParserTests).
 set -eu
-# Never the real ai.freefall.app Keychain items: a suite that forgets to set
+# Never the real io.github.tamanhansalia.pixelpilot.app Keychain items: a suite that forgets to set
 # KeychainStore.service still reads and writes a throwaway one.
-export FREEFALL_KEYCHAIN_SERVICE="${FREEFALL_KEYCHAIN_SERVICE:-ai.freefall.tests}"
+export PIXELPILOT_KEYCHAIN_SERVICE="${PIXELPILOT_KEYCHAIN_SERVICE:-io.github.tamanhansalia.pixelpilot.tests}"
 cd "$(dirname "$0")/.."
 CLT_FW=/Library/Developer/CommandLineTools/Library/Developer/Frameworks
 CLT_LIB=/Library/Developer/CommandLineTools/Library/Developer/usr/lib

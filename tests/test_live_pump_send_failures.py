@@ -12,7 +12,7 @@ import asyncio
 from unittest.mock import AsyncMock
 
 
-from freefall.types import Frame
+from pixelpilot.types import Frame
 
 from test_live import jpeg, local_session, tone
 

@@ -5,7 +5,7 @@
     .venv/bin/python scripts/model_call_ab.py --spec openai:gpt-6-luna --pairs 20 --max-tokens 600
 
 Run it with the route's key in the environment. Every call sends the same
-bytes as scripts/route_probe.py: Freefall's real planner system prompt and
+bytes as scripts/route_probe.py: 2PixelPilot's real planner system prompt and
 one task line, no screenshot, no element table, nothing from any screen.
 Real paid calls: keep --pairs small.
 
@@ -37,9 +37,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 async def run(args) -> dict:
-    from freefall.brain.prompt import system_prompt
-    from freefall.providers import _http, get_provider
-    from freefall.types import Message
+    from pixelpilot.brain.prompt import system_prompt
+    from pixelpilot.providers import _http, get_provider
+    from pixelpilot.types import Message
 
     provider = get_provider(args.spec)
     messages = [Message("system", system_prompt(elements=True)), Message("user", TASK)]

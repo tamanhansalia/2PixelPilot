@@ -13,11 +13,11 @@ import asyncio
 
 import pytest
 
-from freefall.commands import parse_line
-from freefall.config import ConfigError, load_config
-from freefall.decide.fake import FakeDecider
-from freefall.safety.gate import SafetyGate, Verdict
-from freefall.server.dispatch import WireGate
+from pixelpilot.commands import parse_line
+from pixelpilot.config import ConfigError, load_config
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.safety.gate import SafetyGate, Verdict
+from pixelpilot.server.dispatch import WireGate
 
 from brain_host import as_brain_host
 
@@ -29,7 +29,7 @@ def run(coro):
 def test_a_risk_timeout_from_the_config_never_takes_the_late_answer(tmp_path, monkeypatch):
     as_brain_host(monkeypatch, "macos")
     monkeypatch.setenv("HOME", str(tmp_path))
-    path = tmp_path / "freefall.toml"
+    path = tmp_path / "pixelpilot.toml"
     path.write_text("risk_timeout_s = 0.05\n")
     cfg = load_config(path)
     # The decider would say "no risk", but only after the timeout: its answer
@@ -92,7 +92,7 @@ def test_an_unanswered_or_odd_wire_confirmation_is_no(reply):
 
 def test_a_refused_display_is_an_error_not_the_display_under_the_cursor(monkeypatch):
     # Refused, never coerced to 0 (whichever display the pointer is on).
-    monkeypatch.setenv("FREEFALL_DISPLAY", "-1")
+    monkeypatch.setenv("PIXELPILOT_DISPLAY", "-1")
     with pytest.raises(ConfigError):
         load_config()
 
@@ -103,7 +103,7 @@ def test_a_working_directory_config_still_cannot_pick_the_display(tmp_path, monk
     monkeypatch.setenv("HOME", str(home))
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "freefall.toml").write_text("display = 2\n")
+    (repo / "pixelpilot.toml").write_text("display = 2\n")
     monkeypatch.chdir(repo)
     cfg = load_config()
     assert cfg.display == 0
@@ -112,7 +112,7 @@ def test_a_working_directory_config_still_cannot_pick_the_display(tmp_path, monk
 
 def test_excluded_apps_survive_a_capture_config(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    path = tmp_path / "freefall.toml"
+    path = tmp_path / "pixelpilot.toml"
     path.write_text(
         "fps = 2\njpeg_quality = 50\nmax_edge = 800\nchange_threshold = 0\nheartbeat_s = 0\n"
         'exclude_bundle_ids = ["com.example.bank"]\n'

@@ -8,7 +8,7 @@ posting it, exactly as on main."""
 import asyncio
 
 from brain_host import as_brain_host
-from freefall.providers.fake import FakeProvider
+from pixelpilot.providers.fake import FakeProvider
 from test_server import ack, client, frame, send, until
 
 
@@ -22,7 +22,7 @@ def test_p2_a_pixel_click_after_a_wait_on_a_changed_spot_is_refused_as_stale(mon
                 yield piece
 
     planner = Planner(script=["click 2 3\nwait 2000\nclick 40 30\n", 'done "ok"'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("pixelpilot.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client() as (ws, s):

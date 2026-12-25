@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from freefall.decide.fake import FakeDecider
+from pixelpilot.decide.fake import FakeDecider
 
 import test_brain
 from brain_host import as_brain_host

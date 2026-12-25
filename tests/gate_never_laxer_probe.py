@@ -248,12 +248,12 @@ def corpus(n_fuzz: int = 30_000, seed: int = 3013, fixture: bool = True) -> list
 def record(src: Path, texts_file: Path, out_file: Path) -> None:
     """In the child: one tree's answers for every text."""
     sys.path.insert(0, str(src / "src"))
-    import freefall
-    from freefall.safety.gate import SafetyGate, normalize_for_deny
+    import pixelpilot
+    from pixelpilot.safety.gate import SafetyGate, normalize_for_deny
 
-    where = Path(freefall.__file__).resolve()
+    where = Path(pixelpilot.__file__).resolve()
     if not where.is_relative_to((src / "src").resolve()):
-        raise SystemExit(f"freefall came from {where}, not from {src}")
+        raise SystemExit(f"pixelpilot came from {where}, not from {src}")
     gates = {p: SafetyGate(platform=p) for p in PLATFORMS}
     texts = json.loads(texts_file.read_text(encoding="utf-8"))
     rows = []
@@ -267,7 +267,7 @@ def record(src: Path, texts_file: Path, out_file: Path) -> None:
 
 
 def run_tree(src: Path, texts_file: Path, out_file: Path) -> dict:
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("FREEFALL_", "FREEFALL_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PIXELPILOT_", "PIXELPILOT_"))}
     cmd = [sys.executable, "-I", str(Path(__file__).resolve()), "--record", str(src), str(texts_file), str(out_file)]
     subprocess.run(cmd, check=True, env=env)
     return json.loads(out_file.read_text(encoding="utf-8"))
@@ -303,8 +303,8 @@ def main() -> None:
         record(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
         return
     ap = argparse.ArgumentParser()
-    ap.add_argument("--main-src", required=True, type=Path, help="a tree with src/freefall: main")
-    ap.add_argument("--pr-src", default=ROOT, type=Path, help="a tree with src/freefall: the change")
+    ap.add_argument("--main-src", required=True, type=Path, help="a tree with src/pixelpilot: main")
+    ap.add_argument("--pr-src", default=ROOT, type=Path, help="a tree with src/pixelpilot: the change")
     ap.add_argument("--fuzz", type=int, default=30_000, help="random texts (seeded)")
     ap.add_argument("--seed", type=int, default=3013)
     ap.add_argument("--no-fixture", action="store_true", help="leave out the parity fixture's texts")

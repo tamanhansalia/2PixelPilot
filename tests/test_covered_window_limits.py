@@ -13,8 +13,8 @@ import json
 import pytest
 
 import brain_host
-from freefall.brain.loop import REJECTED_FEEDBACK
-from freefall.server.dispatch import MAX_RECOVERIES
+from pixelpilot.brain.loop import REJECTED_FEEDBACK
+from pixelpilot.server.dispatch import MAX_RECOVERIES
 from test_frame_hold_recovery import acting_lock  # noqa: F401
 from test_server import client, send, until
 from test_window_out_of_sight import answer, picture, planner

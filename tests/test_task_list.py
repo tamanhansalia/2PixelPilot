@@ -13,12 +13,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall import cli
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.server.session import Session
-from freefall.tasks import TaskStore, queue
+from pixelpilot import cli
+from pixelpilot.brain import RunResult
+from pixelpilot.config import Config
+from pixelpilot.providers.fake import FakeProvider
+from pixelpilot.server.session import Session
+from pixelpilot.tasks import TaskStore, queue
 from test_voice_local import _fake_capture
 
 
@@ -374,7 +374,7 @@ def test_a_single_task_is_unchanged():
 def cli_run(monkeypatch, tmp_path, texts, script, capsys):
     _fake_capture(monkeypatch)
     planner = FakeProvider(script=script)
-    monkeypatch.setattr("freefall.providers.get_provider", lambda *_: planner)
+    monkeypatch.setattr("pixelpilot.providers.get_provider", lambda *_: planner)
     cfg = Config(
         provider="fake:scripted", decider="fake", data_dir=str(tmp_path), runs_dir=str(tmp_path / "runs"), max_turns=1
     )
@@ -421,7 +421,7 @@ def test_cli_keep_going(monkeypatch, tmp_path, capsys):
 
 
 def test_cli_esc_twice_stops_the_rest(monkeypatch, tmp_path, capsys):
-    from freefall import safety
+    from pixelpilot import safety
 
     switches = []
 
@@ -440,7 +440,7 @@ def test_cli_esc_twice_stops_the_rest(monkeypatch, tmp_path, capsys):
 
     _fake_capture(monkeypatch)
     planner = EscDuringFirst(script=['done "one"\n', 'done "two"\n'])
-    monkeypatch.setattr("freefall.providers.get_provider", lambda *_: planner)
+    monkeypatch.setattr("pixelpilot.providers.get_provider", lambda *_: planner)
     cfg = Config(provider="fake:scripted", decider="fake", data_dir=str(tmp_path), runs_dir=str(tmp_path / "runs"))
     monkeypatch.setattr(cli, "load_config", lambda *_: cfg)
     rc = cli.main(["run", "--no-tap", "--text", "first job", "--text", "second job"])
@@ -478,8 +478,8 @@ def test_probe_1_a_send_in_an_earlier_task_makes_a_later_send_ask():
 
 
 def test_probe_1_the_carried_send_reaches_the_resend_guard():
-    from freefall.commands import parse_line
-    from freefall.safety.gate import Verdict
+    from pixelpilot.commands import parse_line
+    from pixelpilot.safety.gate import Verdict
     from test_brain import make
 
     first, _, _, _ = make('done "ok"\n')
@@ -495,7 +495,7 @@ def test_probe_1_the_carried_send_reaches_the_resend_guard():
 
 
 def test_probe_1_the_cli_carries_sends_to_the_next_task(monkeypatch, tmp_path, capsys):
-    from freefall.brain import Brain
+    from pixelpilot.brain import Brain
 
     carried = []
     real = Brain.carry_sends

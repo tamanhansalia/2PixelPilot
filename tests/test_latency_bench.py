@@ -106,13 +106,13 @@ def test_parts_need_two_measured_approaches_and_a_winner(lat):
 
 def test_the_bench_child_gets_a_scratch_home_and_none_of_the_users_settings(lat, monkeypatch, tmp_path):
     monkeypatch.setattr(lat, "SCRATCH", tmp_path)
-    monkeypatch.setenv("FREEFALL_PROVIDER", "openai:gpt-6-luna")
-    monkeypatch.setenv("FREEFALL_EXIT_WITH_APP", "1")
+    monkeypatch.setenv("PIXELPILOT_PROVIDER", "openai:gpt-6-luna")
+    monkeypatch.setenv("PIXELPILOT_EXIT_WITH_APP", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "not-a-key")
     env = lat.child_env(tmp_path / "src")
     assert env["HOME"] == env["USERPROFILE"] == str(tmp_path / "h")
     assert env["PYTHONPATH"] == str(tmp_path / "src")
-    assert not [k for k in env if k.startswith(("FREEFALL_", "FREEFALL_")) or k.endswith("_API_KEY")]
+    assert not [k for k in env if k.startswith(("PIXELPILOT_", "PIXELPILOT_")) or k.endswith("_API_KEY")]
 
 
 def test_recording_refuses_a_ref_folder_it_did_not_make(lat, monkeypatch, tmp_path):

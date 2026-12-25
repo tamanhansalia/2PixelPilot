@@ -477,11 +477,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
-name = "freefall-client-core"
+name = "pixelpilot-client-core"
 version = "0.3.1"
 dependencies = [
- "freefall-lines",
- "freefall-protocol",
+ "pixelpilot-lines",
+ "pixelpilot-protocol",
  "getrandom",
  "serde",
  "serde_json",
@@ -489,30 +489,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-gate"
+name = "pixelpilot-gate"
 version = "0.3.1"
 dependencies = [
  "fancy-regex",
- "freefall-lines",
- "freefall-pycompat",
+ "pixelpilot-lines",
+ "pixelpilot-pycompat",
  "regex",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "freefall-lines"
+name = "pixelpilot-lines"
 version = "0.3.1"
 dependencies = [
- "freefall-pycompat",
+ "pixelpilot-pycompat",
  "serde_json",
 ]
 
 [[package]]
-name = "freefall-linux"
+name = "pixelpilot-linux"
 version = "0.3.1"
 dependencies = [
- "freefall-client-core",
+ "pixelpilot-client-core",
  "jpeg-encoder",
  "pipewire",
  "serde",
@@ -522,7 +522,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-protocol"
+name = "pixelpilot-protocol"
 version = "0.3.1"
 dependencies = [
  "serde",
@@ -530,17 +530,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-pycompat"
+name = "pixelpilot-pycompat"
 version = "0.3.1"
 dependencies = [
  "fancy-regex",
 ]
 
 [[package]]
-name = "freefall-windows"
+name = "pixelpilot-windows"
 version = "0.3.1"
 dependencies = [
- "freefall-client-core",
+ "pixelpilot-client-core",
  "windows",
 ]
 

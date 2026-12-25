@@ -6,11 +6,11 @@ import asyncio
 import math
 from types import SimpleNamespace
 
-from freefall.config import Config
-from freefall.live import make_backend
-from freefall.live.agent import LiveAgent, MicGate
-from freefall.live.base import LiveEvent
-from freefall.providers.gemini_live import build_setup_message
+from pixelpilot.config import Config
+from pixelpilot.live import make_backend
+from pixelpilot.live.agent import LiveAgent, MicGate
+from pixelpilot.live.base import LiveEvent
+from pixelpilot.providers.gemini_live import build_setup_message
 
 MS = 24  # samples in one ms
 

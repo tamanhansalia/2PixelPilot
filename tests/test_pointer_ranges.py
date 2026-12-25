@@ -14,8 +14,8 @@ from __future__ import annotations
 import msgpack
 import pytest
 
-from freefall.point.gestures import Lane, classify
-from freefall.point.wire import Rect, WireError, decode
+from pixelpilot.point.gestures import Lane, classify
+from pixelpilot.point.wire import Rect, WireError, decode
 
 MAX_TICKS = 500  # one step's scroll, in wheel lines: the bound the lane documents
 

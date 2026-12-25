@@ -1,6 +1,6 @@
 """One reply that writes the same pointer action again and again.
 
-A public review (Freefall on a local model) watched it press the
+A public review (2PixelPilot on a local model) watched it press the
 Text tool 115 times in about 16 seconds from one reply; the repeat guard only
 compared whole turns, so every copy ran. Now, once SAME_LINE_LIMIT copies in
 a row ran with no change on screen for SAME_LINE_QUIET_S, the next copy and
@@ -10,9 +10,9 @@ nothing real is clicked.
 
 import asyncio
 
-from freefall.brain.loop import SAME_LINE_LIMIT
-from freefall.decide.fake import FakeDecider
-from freefall.types import Frame
+from pixelpilot.brain.loop import SAME_LINE_LIMIT
+from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.types import Frame
 from test_brain import DISPLAY, _clicks, _live, make
 
 

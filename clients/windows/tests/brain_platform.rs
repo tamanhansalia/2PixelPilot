@@ -2,7 +2,7 @@
 //! backends, any OS): session.create says platform windows, so the brain
 //! plans ctrl, never cmd (the Windows key). Dry-run: nothing is posted.
 //!
-//! Runs when FREEFALL_PYTHON points at a Python with the brain installed
+//! Runs when PIXELPILOT_PYTHON points at a Python with the brain installed
 //! (`make test-clients` sets it); skipped otherwise.
 
 use std::io::{BufRead, BufReader};
@@ -10,10 +10,10 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::fakes;
-use freefall_client_core::protocol::BrainEvent;
-use freefall_client_core::transport::WsTransport;
-use freefall_client_core::{Client, ClientConfig};
+use pixelpilot_client_core::fakes;
+use pixelpilot_client_core::protocol::BrainEvent;
+use pixelpilot_client_core::transport::WsTransport;
+use pixelpilot_client_core::{Client, ClientConfig};
 
 struct Brain(Child);
 
@@ -26,8 +26,8 @@ impl Drop for Brain {
 }
 
 fn brain(provider: &str) -> Option<(Brain, String)> {
-    let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
-        eprintln!("skipped: set FREEFALL_PYTHON to a Python with the brain installed");
+    let Ok(python) = std::env::var("PIXELPILOT_PYTHON") else {
+        eprintln!("skipped: set PIXELPILOT_PYTHON to a Python with the brain installed");
         return None;
     };
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
@@ -64,7 +64,7 @@ fn brain(provider: &str) -> Option<(Brain, String)> {
 fn the_brain_plans_ctrl_for_the_windows_client() {
     let Some((_b, url)) = brain("fake:demo") else { return };
     let (backends, h) = fakes::backends(None);
-    let cfg = ClientConfig::new(freefall_windows::CLIENT_NAME);
+    let cfg = ClientConfig::new(pixelpilot_windows::CLIENT_NAME);
     assert_eq!(cfg.platform.as_deref(), Some("windows"));
     let t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
     let mut c = Client::new(cfg, t, backends);
@@ -91,7 +91,7 @@ fn the_brain_plans_ctrl_for_the_windows_client() {
 fn startup_probe_reports_a_missing_model_key_before_any_task() {
     for (provider, missing) in [("openrouter:test", true), ("fake:demo", false)] {
         let Some((_b, url)) = brain(provider) else { return };
-        let out = Command::new(env!("CARGO_BIN_EXE_freefall-windows"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pixelpilot-windows"))
             .args(["--fake", "--brain", &url])
             .output()
             .unwrap();

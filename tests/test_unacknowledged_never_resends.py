@@ -23,14 +23,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.brain import loop
-from freefall.commands import parse_line
-from freefall.config import Config
-from freefall.live.agent import act_failed
-from freefall.safety.gate import AX_FOCUS_FAILED, Verdict
-from freefall.server.dispatch import RECOVERY_HINTS, WireGate, recoverable
-from freefall.server.session import Session
-from freefall.types import Frame
+from pixelpilot.brain import loop
+from pixelpilot.commands import parse_line
+from pixelpilot.config import Config
+from pixelpilot.live.agent import act_failed
+from pixelpilot.safety.gate import AX_FOCUS_FAILED, Verdict
+from pixelpilot.server.dispatch import RECOVERY_HINTS, WireGate, recoverable
+from pixelpilot.server.session import Session
+from pixelpilot.types import Frame
 
 UNKNOWN = "sent, no acknowledgement: it may have run"
 # Read this way so the file runs against the old brain too: the no-resend

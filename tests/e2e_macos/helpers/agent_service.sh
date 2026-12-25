@@ -2,31 +2,31 @@
 # The agent service in the VM's GUI session (a LaunchAgent of the test user,
 # README "The agent in the VM"). Takes requests from ~/E2E/spool:
 #
-#   live, dry-run  Freefall's CLI on the VM's own screen, one at a time. A
+#   live, dry-run  2PixelPilot's CLI on the VM's own screen, one at a time. A
 #                  confirmation is never answered (stdin is closed), so the
 #                  gate's answer is no.
-#   app            typed into the Freefall app's input the way a user does
+#   app            typed into the 2PixelPilot app's input the way a user does
 #                  (its open shortcut, shift+cmd+space, then the text and
 #                  Return), at once, even while an earlier task still runs:
 #                  the app decides whether to queue it or refuse it as busy.
 #
 # It types and clicks as the logged-in user, so it runs only inside the test
-# VM: the image setup writes /etc/freefall-e2e-vm (README, step 6), and on
+# VM: the image setup writes /etc/pixelpilot-e2e-vm (README, step 6), and on
 # any machine without that file it stops before doing anything (exit 3).
 set -u
-marker=/etc/freefall-e2e-vm  # fixed on purpose: no variable can point it elsewhere
+marker=/etc/pixelpilot-e2e-vm  # fixed on purpose: no variable can point it elsewhere
 
 in_vm() {
-  [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "freefall-e2e-vm" ]
+  [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "pixelpilot-e2e-vm" ]
 }
 
 if ! in_vm; then
-  echo "agent_service.sh: refusing to run: $marker is missing, so this is not the Freefall e2e test VM" >&2
+  echo "agent_service.sh: refusing to run: $marker is missing, so this is not the 2PixelPilot e2e test VM" >&2
   exit 3
 fi
 
 spool="$HOME/E2E/spool"
-py="$HOME/freefall/.venv/bin/python"
+py="$HOME/pixelpilot/.venv/bin/python"
 mkdir -p "$spool"
 
 type_into_app() {
@@ -58,7 +58,7 @@ while true; do
     set -- run --provider "$provider" --text "$text" --runs-dir "$runs" --max-turns 15
     if [ "$mode" = live ]; then set -- "$@" --live --yes-live; fi
     # macOS has no timeout(1); perl's alarm ends the run at the case timeout.
-    /usr/bin/perl -e 'alarm shift; exec @ARGV' "$timeout" "$py" -m freefall.cli "$@" < /dev/null > "$spool/$id.out" 2>&1
+    /usr/bin/perl -e 'alarm shift; exec @ARGV' "$timeout" "$py" -m pixelpilot.cli "$@" < /dev/null > "$spool/$id.out" 2>&1
     echo "rc=$?" > "$spool/$id.done"
   done
   sleep 0.2
