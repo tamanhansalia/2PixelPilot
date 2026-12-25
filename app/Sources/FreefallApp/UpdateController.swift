@@ -36,7 +36,7 @@ final class UpdateController: NSObject {
             return URL(fileURLWithPath: p)
         }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Freefall")
+            .appendingPathComponent(AppIdentity.current.folder)
     }
 
     init(state: AppState, appURL: URL = Bundle.main.bundleURL,
@@ -123,6 +123,10 @@ final class UpdateController: NSObject {
     // MARK: - Steps
 
     func check(_ trigger: UpdateCheck.Trigger) {
+        guard !AppIdentity.current.isDev else {  // a release would replace the build under test
+            if trigger == .user { tell("Freefall Dev is built from source. Run make dev to update it.", releases: nil) }
+            return
+        }
         guard phase == .idle, UpdateCheck.shouldCheck(trigger, dailyOptIn: state.updateDaily, lastCheck: lastCheck) else { return }
         guard let r = runner() else {
             if trigger == .user { fail(BrainLaunch.notInstalledMessage, releases: nil) }
@@ -247,16 +251,7 @@ final class UpdateController: NSObject {
         relaunch()
     }
 
-    /// Open the app again once this process has exited, so the new build
-    /// never meets this one's brain or shortcuts, then quit.
-    func relaunch() {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$2\"", "sh",
-                       String(ProcessInfo.processInfo.processIdentifier), appURL.path]
-        try? p.run()
-        NSApp.terminate(nil)
-    }
+    func relaunch() { Relaunch.now(appURL) }
 
     // MARK: - Rollback
 

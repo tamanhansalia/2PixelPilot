@@ -83,7 +83,9 @@ fi
 echo "    brain installed (pinned dependencies)"
 
 # Tell the app where its brain is. Paths only, never keys.
-SUPPORT="$HOME/Library/Application Support/Freefall"
+APP_TITLE="Freefall"
+if [ "${FREEFALL_VARIANT:-}" = dev ]; then APP_TITLE="Freefall Dev"; fi  # make dev
+SUPPORT="$HOME/Library/Application Support/$APP_TITLE"
 mkdir -p "$SUPPORT"
 "$VENV/bin/python" -c 'import json, sys; json.dump({"python": sys.argv[1], "root": sys.argv[2]}, open(sys.argv[3], "w"), indent=2)' \
   "$VENV/bin/python" "$ROOT" "$SUPPORT/brain.json"
@@ -103,10 +105,18 @@ fi
 END=$(date +%s)
 step "Ready in $((END - START)) s"
 if [ "$APP_BUILD" = 1 ]; then
-  echo "    open app/build/Freefall.app     the app starts its brain by itself"
+  echo "    open \"app/build/$APP_TITLE.app\"     the app starts its brain by itself"
 fi
 echo "    make doctor                     check permissions and keys, with fixes in plain words"
 echo "    make brain                      run the brain by hand (for the CLI or another client)"
 if [ "$OPEN" = 1 ] && [ "$APP_BUILD" = 1 ]; then
-  open "$ROOT/app/build/Freefall.app"
+  BUILT="$ROOT/app/build/$APP_TITLE.app"
+  # A copy still running from the last build would only come to the front.
+  if pgrep -f "$BUILT/Contents/MacOS/" >/dev/null 2>&1; then
+    osascript -e "tell application \"$BUILT\" to quit" >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$BUILT/Contents/MacOS/" >/dev/null 2>&1 || break; sleep 1; done
+  fi
+  # macOS may not let this terminal ask the app to quit.
+  pkill -f "$BUILT/Contents/MacOS/" 2>/dev/null && sleep 1
+  open "$BUILT"
 fi

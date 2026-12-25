@@ -34,10 +34,31 @@ import Testing
             let note = ControlPermission.note(version) ?? ""
             #expect(note.contains("System & App Protection Override"))
             #expect(note.contains("choose only the apps Freefall may control"))
-            #expect(note.contains("instead of Bypass System Protections"))
+            #expect(note.contains("instead of Override System Protections"))
             #expect(ControlPermission.settingsHint(version)
-                == "Opens Privacy & Security > System & App Protection Override. Turn on Freefall there.")
+                == "Opens Privacy & Security > System & App Protection Override. Add Freefall there with the + button.")
         }
+    }
+
+    /// macOS 27.3 refuses an app dropped onto the list, so nothing may tell the user to drag it there.
+    @Test func onlyOlderMacOSIsToldToDragIntoTheList() {
+        for version in [v(14, 0), v(26, 6), v(27, 2)] {
+            #expect(ControlPermission.listsTakeDrops(version))
+            #expect(ControlPermission.steps(app: "Freefall Dev", version).joined().contains("Drag this icon into the list"))
+        }
+        for version in [v(27, 3), v(28, 0)] {
+            #expect(!ControlPermission.listsTakeDrops(version))
+            let steps = ControlPermission.steps(app: "Freefall Dev", version)
+            #expect(steps.first == "Click + under the list." && steps[1].contains("Freefall Dev"))
+            #expect(!(steps + ControlPermission.screenSteps(app: "Freefall Dev", version)).joined().lowercased().contains("drag"))
+        }
+    }
+
+    @Test func theProblemTextSaysAddOnTheOverridePageAndTurnOnElsewhere() {
+        let added = InputReadiness.accessibility(controlName: ControlPermission.overrideName, page: ControlPermission.overrideName)
+        #expect(added.full.contains("click + and pick Freefall") && !added.full.contains("turn it off and on"))
+        let switched = InputReadiness.accessibility(controlName: "Accessibility", page: "Accessibility")
+        #expect(switched.full.contains("turn on Freefall") && !switched.full.contains("click +"))
     }
 
     /// Public #1582, #1595: the readiness text names the page that holds the

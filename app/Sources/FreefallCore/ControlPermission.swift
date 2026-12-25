@@ -33,17 +33,44 @@ public enum ControlPermission {
     /// One line under the permission row, nil where the link opens the page its name says.
     public static func note(_ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String? {
         if opensDeviceControl(v) {
-            return "On this macOS, System Settings shows this permission under \(deviceControlName). Turn on Freefall there."
+            return "On this macOS, System Settings shows this permission under \(deviceControlName). Turn on \(AppIdentity.current.name) there."
         }
         guard movesToOverride(v) else { return nil }
         return "On this macOS, Accessibility for apps like Freefall is called \(overrideName). "
-            + "You can choose only the apps Freefall may control (Ask First or At Any Time) "
-            + "instead of Bypass System Protections."
+            + "You can choose only the apps Freefall may control (Ask First or Always) "
+            + "instead of Override System Protections."
     }
 
     /// The VoiceOver hint of the button that opens System Settings for it.
     public static func settingsHint(_ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
         let page = opensDeviceControl(v) ? deviceControlName : "Privacy & Security > \(name(v))"
-        return "Opens \(page). Turn on Freefall there."
+        if movesToOverride(v) { return "Opens \(page). Add \(AppIdentity.current.name) there with the + button." }
+        return "Opens \(page). Turn on \(AppIdentity.current.name) there."
+    }
+
+    /// Whether an app can be dropped onto a Privacy & Security list. macOS 27.3
+    /// took that away on purpose: a drop does nothing, on every one of the lists.
+    public static func listsTakeDrops(_ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Bool {
+        !movesToOverride(v)
+    }
+
+    /// What to click on the page, in System Settings' own words (27.3, build 26C62).
+    public static func steps(app: String = AppIdentity.current.name,
+                             _ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> [String] {
+        guard !listsTakeDrops(v) else { return ["Drag this icon into the list in System Settings, then turn it on."] }
+        return ["Click + under the list.",
+                "Pick \(app) under Recently Requested.",
+                "Click Override System Protections.",
+                "Click OK on every item, then Allow System & App Protection Override.",
+                "Confirm with Touch ID or your password."]
+    }
+
+    /// The same for the Screen Recording page, which lists an app once it has asked.
+    public static func screenSteps(app: String = AppIdentity.current.name,
+                                   _ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> [String] {
+        guard !listsTakeDrops(v) else { return ["Drag this icon into the list in System Settings, then turn it on."] }
+        return ["Turn on \(app) in the list.",
+                "Confirm with Touch ID or your password.",
+                "Click Quit & Reopen when macOS asks."]
     }
 }

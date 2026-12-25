@@ -11,6 +11,13 @@ struct PopoverView: View {
     /// (`CommandBox.maxHeight`); nil for previews and `--shot` renders.
     var maximumHeight: CGFloat?
     @ViewState private var activityHeight: CGFloat = 0
+    /// The real app only: previews and layout tests have no permissions to ask for.
+    var asksForPermissions = false
+    /// Rechecked each second while the box is open; nil before the first check.
+    @ViewState private var checkedMissing: [PermissionKind]?
+    private var missing: [PermissionKind] {
+        asksForPermissions ? checkedMissing ?? PermissionKind.missing(state.currentPermissions()) : []
+    }
     @FocusState var askFocused: Bool
 
     /// The controller for the popover or the floating window. AppKit places
@@ -27,6 +34,9 @@ struct PopoverView: View {
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
+            if !missing.isEmpty {
+                permissionNotice(missing).padding(.horizontal, 14).padding(.bottom, 10)
+            }
             if let note = state.brainNote, state.status != .connected {
                 brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
             }
@@ -63,6 +73,30 @@ struct PopoverView: View {
         .frame(maxHeight: maximumHeight)
         .fixedSize(horizontal: false, vertical: true)
         .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
+        .task {
+            while asksForPermissions, !Task.isCancelled {
+                let now = PermissionKind.missing(state.currentPermissions())
+                if now != checkedMissing { checkedMissing = now }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    /// What is still off, each with the button that opens its page and the drag window.
+    func permissionNotice(_ kinds: [PermissionKind]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(AppIdentity.current.name) needs your permission to work.").font(T.callout).foregroundStyle(P.ink)
+            ForEach(kinds, id: \.self) { k in
+                HStack(spacing: 8) {
+                    Text(k.title).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Allow…") { PermissionsModel.open(k.pane) }.buttonStyle(PrimaryButton())
+                        .accessibilityLabel("Allow \(k.title)")
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
     }
 
     private var activity: some View {
@@ -87,6 +121,7 @@ struct PopoverView: View {
         case .unreachable: return ("Not reachable", P.cutaway)
         case .connected:
             let s = state.menuBarActivity.displayLabel
+            if s == .idle, !missing.isEmpty { return ("Needs permission", P.hold) }
             return s == .idle ? ("Ready", P.landed) : (s.word, s.dot)
         }
     }
@@ -145,7 +180,7 @@ struct PopoverView: View {
     var header: some View {
         HStack(spacing: 8) {
             DropMark(size: 16)
-            Text("Freefall").font(T.headline).foregroundStyle(P.ink)
+            Text(asksForPermissions ? AppIdentity.current.name : "Freefall").font(T.headline).foregroundStyle(P.ink)
             Spacer()
             HStack(spacing: 5) {
                 Circle().fill(statusText.1).frame(width: 6, height: 6)

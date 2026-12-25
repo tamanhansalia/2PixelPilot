@@ -432,7 +432,7 @@ struct OnboardingView: View {
         let p = Self.permissionInfo[i]
         let isMic = i == 2
         let button = isMic && mic.status == .notDetermined ? "Allow" : "Open Settings"
-        let settingsHint = i == 0 ? ControlPermission.settingsHint() : "Opens Privacy & Security > \(p.name). Turn on Freefall there."
+        let settingsHint = i == 0 ? ControlPermission.settingsHint() : "Opens Privacy & Security > \(p.name). Turn on \(AppIdentity.current.name) there."
         return HStack(spacing: 14) {
             Image(systemName: p.icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(OB.ink)
                 .frame(width: 40, height: 40)
@@ -470,7 +470,7 @@ struct OnboardingView: View {
 
     var micNote: String? {
         switch mic.status {
-        case .denied: return "Turn on Freefall in Privacy & Security > Microphone."
+        case .denied: return "Turn on \(AppIdentity.current.name) in Privacy & Security > Microphone."
         case .restricted: return "Your Mac restricts microphone access."
         default: return nil
         }

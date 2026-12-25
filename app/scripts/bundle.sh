@@ -29,6 +29,9 @@ cd "$(dirname "$0")/.."
 CONFIG="${FREEFALL_CONFIG:-release}"
 SIGN_ID="${FREEFALL_SIGN_ID:-}"
 OUT="build"
+# FREEFALL_VARIANT=dev (make dev): "Freefall Dev", next to an installed Freefall.
+APP_TITLE="Freefall"
+if [ "${FREEFALL_VARIANT:-}" = dev ]; then APP_TITLE="Freefall Dev"; fi
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"
 SIGN_KC=""
@@ -106,11 +109,19 @@ BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 make_app() {
   name="$1"; exe="$2"; plist="$3"; ents="$4"; icon="${5:-}"
-  app="$OUT/$name.app"
+  title="$name"
+  [ "$name" = Freefall ] && title="$APP_TITLE"
+  app="$OUT/$title.app"
   rm -rf "$app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
   cp "$plist" "$app/Contents/Info.plist"
+  if [ "$title" = "Freefall Dev" ]; then
+    # An app of its own for macOS: separate permissions, settings and keys (AppIdentity.swift).
+    plutil -replace CFBundleIdentifier -string ai.freefall.app.dev "$app/Contents/Info.plist"
+    plutil -replace CFBundleName -string "$title" "$app/Contents/Info.plist"
+    plutil -replace CFBundleDisplayName -string "$title" "$app/Contents/Info.plist"
+  fi
   if [ -n "$icon" ]; then
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"
   fi
@@ -140,8 +151,8 @@ else
   codesign --force --options runtime --sign - "$OUT/freefall-client"
 fi
 
-plutil -lint "$OUT/Freefall.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
-echo "==> done: $OUT/Freefall.app $OUT/FixtureApp.app $OUT/freefall-client"
+plutil -lint "$OUT/$APP_TITLE.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
+echo "==> done: $OUT/$APP_TITLE.app $OUT/FixtureApp.app $OUT/freefall-client"
 if [ -z "$SIGN_ID" ]; then
   echo "    signing: ad hoc. Each rebuild drops macOS permissions (Screen Recording, Accessibility, Microphone)."
   echo "    make app signs with a stable identity so they stay; FREEFALL_SIGN_ID signs with a Developer ID (docs/app.md)."

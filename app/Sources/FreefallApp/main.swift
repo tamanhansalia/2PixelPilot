@@ -5,8 +5,8 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// Freefall: menu-bar app. The Drop lives on screen; this shell is the quiet
-// utility around it (popover, onboarding, settings, history).
+// Freefall: a Dock app with a menu-bar icon. The Drop lives on screen; this shell
+// is the quiet utility around it (popover, onboarding, settings, history).
 //
 //   Freefall.app                      normal launch
 //   FreefallApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
@@ -34,35 +34,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var updates: UpdateController?
     let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
 
-    /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
-    /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) through the main menu's key equivalents. Without one,
-    /// nothing sends them to the focused field, so a key could not be pasted.
+    let focus = FocusReturn()
+    private var closeWatch: NSObjectProtocol?
+
+    var menuActions: AppMenus.Actions {
+        .init(target: self, ask: #selector(openCommandBoxAction), history: #selector(openHistoryWindow),
+              settings: #selector(openSettingsWindow), stop: #selector(stopAction))
+    }
+
     func installMenu() {
-        let main = NSMenu()
-        let appItem = NSMenuItem()
-        let appMenu = NSMenu()
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
-        appMenu.addItem(updateItem)
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Freefall", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-        main.addItem(appItem)
-        let editItem = NSMenuItem()
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(.separator())
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = edit
-        main.addItem(editItem)
-        NSApp.mainMenu = main
+        let (menu, window) = AppMenus.main(menuActions, update: updateItem)
+        NSApp.mainMenu = menu
+        NSApp.windowsMenu = window
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        AppMenus.dock(menuActions, running: state.menuBarActivity.isActive)
+    }
+
+    /// A window or the popover closed: once the close is done, the app the
+    /// user was in comes back to the front if nothing of ours is open.
+    func returnFocusIfDone() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let open = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+            if FocusReturn.due(active: NSApp.isActive, modal: NSApp.modalWindow != nil,
+                               popoverShown: self.popover.isShown, windowsOpen: open) {
+                self.focus.giveBack()
+            }
+        }
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        let atLogin = LaunchReason.isLoginItem(NSAppleEventManager.shared().currentAppleEvent)
+        focus.start()
+        if AppIdentity.current.isDev { NSApp.dockTile.badgeLabel = "DEV" }  // same icon as the installed app
+        state.returnFocus = { [weak self] in self?.focus.giveBack() }
+        closeWatch = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.returnFocusIfDone() }
+        }
         // Apps a crashed or killed run asked for their accessibility tree go back first.
         try? FileManager.default.createDirectory(at: UpdateController.profile, withIntermediateDirectories: true)
         SecureFieldMask.manualStateFile = UpdateController.profile.appendingPathComponent("manual-accessibility.json")
@@ -113,6 +127,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             state.pickFirstModel {}
             show("onboarding")
         } else {
+            // Opened by the user: show that it runs. A moment later, once the menu-bar icon has its place.
+            if !atLogin {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.openCommandBox() }
+            }
             state.pickFirstModel { [weak self] in
                 guard let self else { return }
                 if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
@@ -167,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func commandView(on screen: NSScreen) -> PopoverView {
         PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
                     openHistory: { [weak self] in self?.show("history") },
-                    maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
+                    maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame), asksForPermissions: true)
     }
 
     /// Watches the shown popover's window; AppKit can move or grow it after
@@ -188,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         popoverWatch.forEach(NotificationCenter.default.removeObserver)
         popoverWatch = []
+        returnFocusIfDone()
     }
 
     /// The popover's content (the box under its arrow) must lie inside the
@@ -243,7 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         host.view.setFrameSize(host.preferredContentSize)  // placed from its real size, as the popover
         let p = NSPanel(contentViewController: host)
         p.styleMask = [.titled, .closable, .fullSizeContentView]
-        p.title = "Freefall"
+        p.title = AppIdentity.current.name
         p.titleVisibility = .hidden
         p.titlebarAppearsTransparent = true
         p.level = .floating
@@ -385,11 +404,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)
-        m.addItem(withTitle: "Quit Freefall", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        m.addItem(withTitle: "Quit \(AppIdentity.current.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return m
     }
 
     @objc func openSettingsWindow() { show("settings") }
+    @objc func openHistoryWindow() { show("history") }
+    @objc func openCommandBoxAction() { openCommandBox() }
+    @objc func stopAction() { state.stop() }
 
     /// The app menu's update item follows the update phase (title, progress, enabled).
     func refreshUpdateItem() {
@@ -542,6 +564,6 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(.regular)  // Dock, Cmd+Tab and Force Quit
     withExtendedLifetime(delegate) { app.run() }
 }

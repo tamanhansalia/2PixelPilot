@@ -1161,6 +1161,8 @@ final class AppState: ObservableObject {
             if status != .connecting { connect() }
         }
         draft = ""
+        // Drive types into the app in front: the user's, never Freefall's own box.
+        if mode == .drive, !replay { returnFocus() }
     }
 
     // MARK: - First-run dry run
@@ -1569,13 +1571,16 @@ final class AppState: ObservableObject {
             answerNote = "Not connected to the brain."
             return
         }
-        NSApp.deactivate()
+        returnFocus()
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.session === session else { return }
             self.insertPending = session.insertAnswer(answer)
             self.answerNote = self.insertPending ? "Inserting" : "Nothing to insert"
         }
     }
+
+    /// Bring the app the user was in back to the front (FocusReturn, set by the app delegate).
+    var returnFocus: () -> Void = { NSApplication.shared.deactivate() }
 
     /// An Insert waits for its `type` command or for the brain's error.
     var insertPending = false
@@ -1696,7 +1701,7 @@ enum HistoryStore {
     /// Off for `--self-test`: its dry run never reads or joins the user's history.
     static var enabled = true
     static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Freefall")
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(AppIdentity.current.folder)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("history.json")
     }
@@ -1804,11 +1809,14 @@ final class PermissionsModel: ObservableObject {
         case "Privacy_ScreenCapture":
             if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
         case "Privacy_Accessibility":
-            if !AXIsProcessTrusted() {
+            // From 27.3 the check alone puts the app under + > Recently Requested,
+            // and the prompt would only cover the page to click on.
+            if !AXIsProcessTrusted(), ControlPermission.listsTakeDrops() {
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             }
         default: break
         }
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(u) }
+        if let kind = PermissionKind(pane: pane) { PermissionHelper.shared.show(kind) }
     }
 }
