@@ -40,6 +40,10 @@ pub struct ClientConfig {
     /// Black out password manager windows in every frame (on by default;
     /// `--show-password-managers` turns it off).
     pub hide_password_managers: bool,
+    /// Let the brain remember what the user says about themselves and their
+    /// tasks. Off here; the command line turns it on for a real run with a
+    /// brain on this computer (`--no-memory` keeps it off).
+    pub memory: bool,
 }
 
 impl ClientConfig {
@@ -53,6 +57,7 @@ impl ClientConfig {
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
             hide_password_managers: true,
+            memory: false,
         }
     }
 }
@@ -201,6 +206,8 @@ pub struct Client<T: Transport> {
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
+    /// What the brain saved about the user in this session.
+    pub remembered: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
@@ -233,6 +240,7 @@ impl<T: Transport> Client<T> {
             secure_focus: false,
             log: Vec::new(),
             said: Vec::new(),
+            remembered: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
             refusals: Vec::new(),
@@ -270,6 +278,9 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if self.cfg.memory {
+            capabilities.push(CAPABILITIES[2].to_string());
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -339,6 +350,11 @@ impl<T: Transport> Client<T> {
             return Ok(c);
         }
         Err(format!("{NOT_OURS} (no session.created from the brain)"))
+    }
+
+    /// Turn on the memory the brain keeps: after the consent, before a request.
+    pub fn enable_memory(&mut self) -> Result<(), String> {
+        self.send(ev::MEMORY_SET, &json!({ "text": "", "enabled": true }))
     }
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
@@ -482,6 +498,11 @@ impl<T: Transport> Client<T> {
                 self.labels.push(l.label.clone());
             }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
+            BrainEvent::Memory(m) => {
+                for item in &m.items {
+                    self.remembered.push(item.text.clone());
+                }
+            }
             BrainEvent::Error(e) => self
                 .log
                 .push(without_typed_text(&format!("brain error {}: {}", e.code, e.message))),

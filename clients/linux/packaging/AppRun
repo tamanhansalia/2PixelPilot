@@ -47,7 +47,7 @@ wait_for_default_endpoint() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --help|-h) return 0 ;;
-      --fake|--yes|--show-password-managers) ;;
+      --fake|--yes|--show-password-managers|--no-memory) ;;
       --brain|--mode|--private|--text|--seconds|--max-width)
         [ "$#" -ge 2 ] || return 0
         if [ "$1" = --brain ]; then endpoint=$2; fi

@@ -523,8 +523,8 @@ struct OnboardingView: View {
                              launchAtLogin = state.loginItem.isOn
                              launchNote = state.loginItem.note
                          }), hint: "Starts 2PixelPilot when you log in")
-                OBSwitch(title: "Remember my recent tasks", detail: "Kept on this Mac. A short summary goes with each request.",
-                         isOn: $state.companion.memoryEnabled, hint: "Memory of your recent tasks and stated preferences")
+                OBSwitch(title: "Remember me and my tasks", detail: "Kept on this Mac. What helps with a request goes with it.",
+                         isOn: $state.companion.memoryEnabled, hint: "Memory of what you tell 2PixelPilot about yourself and of your earlier tasks")
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))

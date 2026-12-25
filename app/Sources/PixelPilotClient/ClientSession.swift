@@ -46,6 +46,10 @@ public struct SessionConfig {
     /// Applies in Drive and Dry-run; Background keeps Standard.
     public var pointerTolerance: PointerTolerance = .standard
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
+    /// The brain may keep the user's memory (Settings > Privacy > Memory). Off
+    /// for pixelpilot-client, the self-test and a brain on another computer:
+    /// nothing about the user is ever stored there.
+    public var brainKeepsMemory = false
     /// Live mode: play the agent's voice (brain -> client PCM). Off for pixelpilot-client.
     public var speakLive = false
     /// This client streams the microphone (the app). The command-line client
@@ -100,6 +104,7 @@ public struct SessionEvents {
     public var task: (TaskUpdated) -> Void = { _ in }
     public var clock: (ClockReport) -> Void = { _ in }
     public var say: (String) -> Void = { _ in }
+    public var memory: (MemoryUpdated) -> Void = { _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
@@ -271,6 +276,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = PixelPilot.capabilities
+        if config.brainKeepsMemory { c.append("memory") }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -765,6 +771,12 @@ public final class ClientSession {
         send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
     }
 
+    /// The Memory switch, for a brain that keeps the memory itself
+    /// (`session.created.memory`). It is off there until this turns it on.
+    public func setMemory(enabled: Bool) {
+        send(EventType.memorySet, ["text": "", "enabled": .bool(enabled)] as JSONValue)
+    }
+
     /// Ask the brain to type `text` into the focused field. It runs as a
     /// `type` command through the safety gate in the session's mode, and
     /// comes back down as a normal command. False when there is nothing to type.
@@ -1108,6 +1120,8 @@ public final class ClientSession {
             if let i = try? env.payload(InkDraw.self) { ink(i) }
         case EventType.say:
             if let s = try? env.payload(SayEvent.self) { say(s.text) }
+        case EventType.memoryUpdated:
+            if let m = try? env.payload(MemoryUpdated.self) { events.memory(m) }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }

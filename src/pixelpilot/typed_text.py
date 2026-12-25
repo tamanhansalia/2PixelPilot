@@ -105,6 +105,18 @@ def remember(value: Any, kind: str = "text") -> None:
         _pattern = None
 
 
+def holds_secret(text: str) -> bool:
+    """True when `text` holds a value this brain typed as a password, a
+    credential or a card number ("log in as sam / hunter2" never says it)."""
+    with _lock:
+        secrets = [v for v, kind in _values.items() if kind_of(v, kind) in ("credential", "password", "card number")]
+    return any(
+        re.search(rf"(?<!\w){re.escape(v)}(?!\w)", text) if len(v) < WORD_ONLY_BELOW else v in text
+        for v in secrets
+        if len(v) >= MIN_VALUE_CHARS
+    )
+
+
 def forget_all() -> None:
     """Drop every remembered value (tests)."""
     global _pattern

@@ -178,6 +178,26 @@ pixelpilot notes                                                         # list 
 pixelpilot notes remove Mail                                             # or: pixelpilot notes clear
 ```
 
+### Memory
+
+2PixelPilot remembers you across sessions: facts about you ("my boss is Sarah"), how you want it to work, and your earlier tasks with how they ended.
+
+- **Tell it.** "Remember that I use Arc for work", "from now on, reply in French", "forget my boss", "forget that" (takes back the last one), "what do you remember about me", "forget everything" (it asks first). These are answered at once, without a model. The phrases are English; in other languages your request goes to the model as usual and what it teaches is kept as below.
+- **Or just mention it.** After "send the photos to my wife Priya", the model you picked reads your words once more, never the screen, and keeps what is worth keeping. This is one small extra model call, made only when your words may hold something about you. The Mac app then shows what was saved, with Undo. `memory_learn = false` turns this off.
+- **It gets used.** With each request go your instructions, the facts and the few earlier tasks that help with it. Live mode gets them when it starts. Earlier results are marked as untrusted text, and a result seen while your screen stayed on this computer never goes to a hosted model.
+- **It stays yours.** Kept only on this computer in `~/.pixelpilot/memories.json`, readable by you alone; what helps with a request goes to your model with it. Passwords, PINs, keys and card, account or ID numbers are refused. Only your own requests teach it: an MCP client's task, a replay or text on the screen never does.
+
+In the Mac app: Settings > Privacy > Memory. Anywhere:
+
+```bash
+pixelpilot memory                                                        # everything it remembers
+pixelpilot memory add "I use Arc for work"
+pixelpilot memory instructions "Keep answers short"
+pixelpilot memory remove 4                                               # or: pixelpilot memory clear
+```
+
+`memory = false` in the config turns all of it off. On Windows and Linux, `--no-memory` leaves one run out. A brain on another computer never keeps any.
+
 ## Live mode (preview)
 
 Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.

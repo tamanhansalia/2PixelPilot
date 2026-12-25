@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines"],
+  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "memory"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -74,7 +74,7 @@
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
-          "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
+          "session.created", "memory.updated", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
           "live.state", "live.transcript", "live.activity", "ax.query"
         ]},
@@ -102,6 +102,7 @@
         {"if": {"properties": {"type": {"const": "answer.insert"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AnswerInsert"}}}},
         {"if": {"properties": {"type": {"const": "draw.event"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/DrawEvent"}}}},
         {"if": {"properties": {"type": {"const": "session.created"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SessionCreated"}}}},
+        {"if": {"properties": {"type": {"const": "memory.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/MemoryUpdated"}}}},
         {"if": {"properties": {"type": {"const": "computer.label.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LabelUpdated"}}}},
         {"if": {"properties": {"type": {"const": "computer.commands"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Commands"}}}},
         {"if": {"properties": {"type": {"enum": ["computer.safety.started", "computer.safety.finished"]}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SafetyEvent"}}}},
@@ -216,10 +217,13 @@
     },
     "MemorySet": {
       "x-events": ["memory.set"], "x-direction": "client-to-brain",
-      "description": "The user's local memory (recent tasks, stated preferences) as planner context. The brain keeps it in the session only, adds it to the planner prompt, and leaves it out of run logs. Empty clears it.",
+      "description": "The user's local memory (recent tasks, stated preferences) as planner context. The brain keeps it in the session only, adds it to the planner prompt, and leaves it out of run logs. Empty clears it. A client with the `memory` capability whose brain answered session.created.memory true sends no text and turns the memory the brain keeps itself on or off with `enabled`, only after the user accepted who gets their data.",
       "type": "object", "required": ["text"], "additionalProperties": false,
-      "properties": {"text": {"type": "string", "maxLength": 2000}},
-      "examples": [{"text": "Stated preferences: I use Arc"}, {"text": ""}]
+      "properties": {
+        "text": {"type": "string", "maxLength": 2000},
+        "enabled": {"type": "boolean", "description": "The user's Memory setting, for the memory the brain keeps (memories.json in its data folder). Absent: only text counts. Off until sent; false also ends what this session remembers. Older brains ignore it."}
+      },
+      "examples": [{"text": "Stated preferences: I use Arc"}, {"text": ""}, {"text": "", "enabled": true}]
     },
     "AnswerInsert": {
       "x-events": ["answer.insert"], "x-direction": "client-to-brain",
@@ -382,11 +386,28 @@
         "missing_key_env": {"type": "string", "description": "Windows startup hint when the planner lacks a key. Environment variable name only."},
         "stt": {"type": ["string", "null"], "description": "speech-to-text spec; the app names its company in the disclosure unless voice_local"},
         "routines": {"type": "boolean", "description": "The brain accepts routines.set from this client."},
+        "memory": {"type": "boolean", "description": "Only to a client with the `memory` capability. true: the brain keeps this client's memory; the client turns it on with memory.set enabled and keeps none of its own. false: the brain's config turns memory off, so neither keeps any. Absent from older brains."},
         "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"},
         "screen_local": {"type": "boolean", "description": "Outside Live, no frame or app text leaves this computer: the planner, the safety check and the pointer model run on it, and so does every one an MCP caller may pick. Absent from older brains."},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Only to the session that proved the owner token: hex HMAC-SHA256(owner token, \"pixelpilot owner brain\\n\" + owner_nonce). The app sends nothing else until it checks."}
       },
       "examples": [{"session": "s_1", "brain": "pixelpilot/0.2", "provider": "fake:demo", "decider": "local", "stt": "off", "voice_local": false}]
+    },
+    "MemoryUpdated": {
+      "x-events": ["memory.updated"], "x-direction": "brain-to-client", "x-swift": "MemoryUpdated",
+      "description": "The brain changed the user's memory: they asked, or it learned something from their own words. Only to a client with the `memory` capability, so it can say what was saved and offer to take it back. items: the facts saved or updated, as they stand now; empty for forgotten and cleared.",
+      "type": "object", "required": ["action", "items"], "additionalProperties": false,
+      "properties": {
+        "action": {"enum": ["saved", "updated", "forgotten", "cleared"]},
+        "items": {
+          "type": "array", "maxItems": 10,
+          "items": {
+            "type": "object", "required": ["id", "text"], "additionalProperties": false,
+            "properties": {"id": {"type": "integer", "minimum": 1}, "text": {"type": "string", "maxLength": 300}}
+          }
+        }
+      },
+      "examples": [{"action": "saved", "items": [{"id": 4, "text": "My boss is Sarah"}]}, {"action": "cleared", "items": []}]
     },
     "LabelUpdated": {
       "x-events": ["computer.label.updated"], "x-direction": "brain-to-client", "x-swift": "LabelUpdated",

@@ -105,12 +105,28 @@ struct PopoverView: View {
                 Divider().overlay(P.hairline)
                 answerCard(a).padding(14)
             }
+            if let n = state.memoryNotice {
+                Divider().overlay(P.hairline)
+                memoryRow(n).padding(.horizontal, 14).padding(.vertical, 10)
+            }
             if let t = state.current {
                 Divider().overlay(P.hairline)
                 now(t).padding(14)
             }
             Divider().overlay(P.hairline)
             recent.padding(14)
+        }
+    }
+
+    /// 2PixelPilot saved something about the user: what it is, and a way back.
+    func memoryRow(_ n: Memories.Notice) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "brain").font(.system(size: 11)).foregroundStyle(P.ink2).accessibilityHidden(true)
+            Text(n.line).font(T.callout).foregroundStyle(P.ink2).lineLimit(3).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Undo") { state.undoMemory() }.buttonStyle(LinkButton())
+                .accessibilityHint("2PixelPilot forgets what it just saved")
+            Button("Dismiss") { state.memoryNotice = nil }.buttonStyle(LinkButton())
         }
     }
 

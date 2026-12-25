@@ -274,7 +274,7 @@ struct SettingsView: View {
                 Text("On: the visible part of 1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access, Passwords and password prompt windows is black in every frame. Browser extension popups are not covered.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
-            memorySection
+            MemorySection(state: state, memories: state.memories)
             appNotesSection
             Section(header: FormHeader("Permissions")) {
                 let granted = state.currentPermissions()
@@ -464,36 +464,6 @@ struct SettingsView: View {
             launchAtLogin = state.loginItem.isOn
             launchNote = state.loginItem.note
         }
-    }
-
-    @ViewState var memoryContents = MemoryStore.Contents()
-
-    var memorySection: some View {
-        Section(header: FormHeader("Memory")) {
-            Toggle(isOn: $state.companion.memoryEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Remember my recent tasks and preferences")
-                    Text("Kept only on this Mac in ~/.pixelpilot/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            if memoryContents.isEmpty {
-                Text("Nothing remembered yet.").font(T.callout).foregroundStyle(P.ink3)
-            } else {
-                ForEach(memoryContents.preferences) { e in
-                    LabeledContent("Preference") { Text(e.text).font(T.callout).lineLimit(2).textSelection(.enabled) }
-                }
-                ForEach(memoryContents.tasks) { e in
-                    LabeledContent("Task") { Text(e.text).font(T.callout).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
-                }
-            }
-            Button("Clear memory") {
-                state.clearMemory()
-                memoryContents = state.memory.load()
-            }
-            .disabled(memoryContents.isEmpty)
-        }
-        .onAppear { memoryContents = state.memory.load() }
     }
 
     /// Per-app notes (#143): the brain keeps them and sends an app's notes

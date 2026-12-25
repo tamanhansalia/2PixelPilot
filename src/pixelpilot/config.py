@@ -120,6 +120,9 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Per-app notes go into the planner prompt: a user who turned them off
         # keeps them off whatever a cloned repo says.
         "app_notes",
+        # The same for the user's memory, and for the small call that adds to it.
+        "memory",
+        "memory_learn",
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
@@ -301,6 +304,15 @@ class Config:
     # model only for the app they are written for. False: never sent. A
     # client can turn them off per session (session.create `app_notes: false`).
     app_notes: bool = True
+    # The user's memory (data_dir/memories.json, `pixelpilot memory`): what they
+    # asked to be remembered and their earlier tasks, sent with a request when
+    # it helps. False: nothing is kept or sent. A client turns it on for its
+    # session (memory.set `enabled`), after the user agreed to what is sent.
+    memory: bool = True
+    # Ask the planner's model, after a request that says something about the
+    # user, what in it is worth remembering (their words only, never the
+    # screen). False: only what they ask to be remembered is kept.
+    memory_learn: bool = True
 
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))

@@ -156,6 +156,27 @@ final class FakeInputs: AudioInputListing {
         #expect(sent.last?.data["text"]?.string?.unicodeScalars.count == WireLimits.memoryChars)
     }
 
+    @Test func theBrainsMemoryIsOfferedOnlyWhenAskedForAndReportsWhatItSaved() throws {
+        #expect(!ClientSession(config: SessionConfig()).capabilities.contains("memory"))  // pixelpilot-client, self-test
+        var cfg = SessionConfig()
+        cfg.brainKeepsMemory = true
+        let s = ClientSession(config: cfg)
+        #expect(s.capabilities.contains("memory"))
+        var sent: [Envelope] = []
+        s.connection.sentTap = { sent.append($0) }
+        s.setMemory(enabled: true)
+        s.setMemory(enabled: false)
+        #expect(sent.map(\.type) == [EventType.memorySet, EventType.memorySet])
+        #expect(sent.map { $0.data["enabled"]?.bool } == [true, false])
+        #expect(sent.map { $0.data["text"]?.string } == ["", ""])
+
+        var got: [MemoryUpdated] = []
+        s.events.memory = { got.append($0) }
+        s.handle(Envelope(type: EventType.memoryUpdated, ts: 1,
+                          data: ["action": "saved", "items": [["id": 4, "text": "My boss is Sarah"]]]))
+        #expect(got == [MemoryUpdated(action: "saved", items: [.init(id: 4, text: "My boss is Sarah")])])
+    }
+
     @Test func launchAtLoginIsOffUntilTurnedOn() {
         let fake = FakeLoginItem()
         let l = LaunchAtLogin(service: fake)

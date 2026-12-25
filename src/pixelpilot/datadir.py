@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .app_notes import FILE_NAME as NOTES_FILE
+from .memory import FILE_NAME as MEMORY_FILE
+from .memory import MemoryStore, MemoryStoreError
 
 TASKS_FILE = "tasks.sqlite"
 CATALOG_DIR = "catalog"
@@ -113,6 +115,14 @@ def _notes_problem(path: Path) -> str:
     return ""
 
 
+def _memory_problem(path: Path) -> str:
+    try:
+        MemoryStore(path).read()
+    except MemoryStoreError:
+        return "cannot be read (fix or move it; it is never overwritten)"
+    return ""
+
+
 def _tasks_problem(path: Path) -> str:
     if not path.exists():
         return ""
@@ -150,6 +160,11 @@ def stores(data_dir: str | Path) -> list[Store]:
     notes = folder / NOTES_FILE
     if notes.exists():
         out.append(Store(NOTES_FILE, "per-app notes", _tree_size(notes), _notes_problem(notes)))
+    remembered = folder / MEMORY_FILE
+    if remembered.exists():
+        out.append(
+            Store(MEMORY_FILE, "your memory (pixelpilot memory)", _tree_size(remembered), _memory_problem(remembered))
+        )
     tasks = folder / TASKS_FILE
     if tasks.exists():
         out.append(Store(TASKS_FILE, "tasks, notes and history", _tree_size(tasks), _tasks_problem(tasks)))

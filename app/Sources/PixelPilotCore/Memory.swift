@@ -1,6 +1,9 @@
 import Foundation
 
-/// A small local memory of the user's recent tasks and stated preferences.
+/// A small local memory of the user's recent tasks and stated preferences, for
+/// brains that keep none themselves (older ones, and one on another computer).
+/// With any other brain the memory is the brain's (Memories.swift), and this
+/// file is only read there once, so nothing remembered before is lost.
 ///
 /// Stored only in `~/.pixelpilot/memory.json` (folder 0700, file 0600). It
 /// leaves the Mac only inside the planner prompt sent to the model the user

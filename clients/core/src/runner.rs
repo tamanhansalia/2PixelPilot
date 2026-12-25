@@ -3,11 +3,15 @@
 //! ```text
 //! pixelpilot-windows [--fake] [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
 //!                  [--mode dry-run|background|guide] [--private NAME] [--seconds N]
-//!                  [--yes] [--show-password-managers]
+//!                  [--yes] [--show-password-managers] [--no-memory]
 //! ```
 //!
 //! Password manager windows are blacked out of every frame unless
 //! `--show-password-managers` is given.
+//!
+//! With a brain on this computer, a real run lets it remember what the user
+//! says about themselves and their earlier tasks (`pixelpilot memory` shows,
+//! edits and clears it). `--no-memory` keeps this run out of it.
 //!
 //! Dry-run is the default. `--fake` uses the fake backends (fixture frame,
 //! scripted accessibility tree, input recorder): nothing on this machine is
@@ -40,6 +44,9 @@ pub struct Args {
     /// Send password manager windows as they are (`--show-password-managers`);
     /// by default every frame blacks them out.
     pub show_password_managers: bool,
+    /// `--no-memory`: this run adds nothing to the user's memory and sends
+    /// nothing from it.
+    pub no_memory: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -52,6 +59,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         seconds: 30,
         yes: false,
         show_password_managers: false,
+        no_memory: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -65,6 +73,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--show-password-managers" => a.show_password_managers = true,
+            "--no-memory" => a.no_memory = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -114,9 +123,14 @@ fn startup_private_display(
     private_display(binding, displays, windows).or_else(|| (platform == Some("linux")).then_some(1))
 }
 
-pub const USAGE: &str = "usage: [--fake] [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--show-password-managers]
+pub const USAGE: &str = "usage: [--fake] [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--show-password-managers] [--no-memory]
 Without --text, check the brain connection and exit. The default mode is dry-run.
 --fake uses a simulated desktop. It does not select an offline model.";
+
+/// Said by every run that uses the memory.
+pub const MEMORY_ON: &str = "memory: on. The brain keeps what you say about yourself and your earlier tasks on this \
+     computer only; what helps with a request goes to the model with it. See or clear it with `pixelpilot memory`; \
+     --no-memory leaves it out";
 
 /// Handle help and argument errors before opening any desktop backend.
 pub fn cli_args() -> Result<Args, i32> {
@@ -261,6 +275,11 @@ pub fn run_with_output(
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
     cfg.hide_password_managers = !a.show_password_managers;
+    // Only a request the user consented to, and only a brain on this
+    // computer: nothing about the user is ever stored on another one.
+    let local_brain = disclosure::brain_recipient(&a.brain).is_none();
+    cfg.memory = !a.no_memory && !a.fake && a.text.is_some() && hooks.consent.is_some() && local_brain;
+    let memory = cfg.memory;
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if picks_private_display(cfg.platform.as_deref()) {
@@ -327,6 +346,10 @@ pub fn run_with_output(
         recipients.extend(disclosure::brain_recipient(&a.brain));
         gate.check(&recipients, &mut output)?;
     }
+    if memory && created.memory == Some(true) {
+        output(MEMORY_ON.into());
+        c.enable_memory()?;
+    }
     let sent = c.capture_once()?;
     for line in log_lines("capture", c.log.drain(..)) {
         output(line);
@@ -352,6 +375,11 @@ pub fn run_with_output(
     }
     for s in &c.said {
         output(format!("say: {s}"));
+    }
+    for fact in &c.remembered {
+        output(format!(
+            "remembered: {fact} (\"forget that\" or `pixelpilot memory` takes it back)"
+        ));
     }
     if c.stopped() {
         output("stopped: Esc pressed twice".into());
@@ -581,6 +609,9 @@ mod tests {
     struct Received {
         frames: usize,
         kinds: Vec<String>,
+        /// The data of session.create and memory.set.
+        create: serde_json::Value,
+        memory: Vec<serde_json::Value>,
     }
 
     /// A WebSocket brain on a free loopback port that answers
@@ -598,6 +629,8 @@ mod tests {
             let mut got = Received {
                 frames: 0,
                 kinds: Vec::new(),
+                create: serde_json::Value::Null,
+                memory: Vec::new(),
             };
             while let Ok(msg) = ws.read() {
                 match msg {
@@ -606,7 +639,17 @@ mod tests {
                         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
                         let kind = v["type"].as_str().unwrap_or_default().to_string();
                         let reply = match kind.as_str() {
-                            ev::SESSION_CREATE => Some(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created)),
+                            ev::SESSION_CREATE => {
+                                got.create = v["data"].clone();
+                                Some(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created))
+                            }
+                            ev::MEMORY_SET => {
+                                got.memory.push(v["data"].clone());
+                                let saved = serde_json::json!({
+                                    "action": "saved", "items": [{"id": 1, "text": "My boss is Sarah"}]
+                                });
+                                Some(encode(ev::MEMORY_UPDATED, Some("s_1"), 0.5, 3, &saved))
+                            }
                             ev::INPUT_TEXT_APPEND => {
                                 let task = serde_json::json!({"task_id": 1, "state": "done", "title": "t"});
                                 Some(encode(ev::TASK_UPDATED, Some("s_1"), 1.0, 2, &task))
@@ -662,6 +705,50 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pixelpilot-runner-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join(consent::FILE)
+    }
+
+    #[test]
+    fn memory_is_on_after_the_consent_unless_the_user_or_the_brain_says_no() {
+        let brain_with = |memory: Option<bool>| {
+            let mut created = anthropic_brain();
+            if let Some(on) = memory {
+                created["memory"] = on.into();
+            }
+            stub_brain(created)
+        };
+        let run = |name: &str, memory: Option<bool>, extra: &[&str], answer: Option<&str>| {
+            let (url, brain) = brain_with(memory);
+            let mut line = vec!["--brain", url.as_str(), "--text", "hi", "--seconds", "5"];
+            line.extend(extra);
+            let (hooks, _) = real_hooks(&consent_file(name), &[answer]);
+            let mut out = Vec::new();
+            let a = parse_args(&s(&line)).unwrap();
+            let _ = run_with_output("test", &a, fakes::backends(None).0, hooks, |l| out.push(l));
+            (brain.join().unwrap(), out)
+        };
+        let offered = |got: &Received| got.create["capabilities"].to_string().contains("memory");
+
+        let (got, out) = run("memory-on", Some(true), &[], Some("\n"));
+        assert!(offered(&got));
+        assert_eq!(got.memory, [serde_json::json!({"text": "", "enabled": true})]);
+        let at = |kind: &str| got.kinds.iter().position(|k| k == kind).unwrap();
+        assert!(at("memory.set") < at("input.text.append"), "{:?}", got.kinds);
+        assert!(out.contains(&MEMORY_ON.to_string()), "{out:?}");
+        assert!(
+            out.iter().any(|l| l.starts_with("remembered: My boss is Sarah")),
+            "{out:?}"
+        );
+
+        // --no-memory, --fake: the brain is not even asked to keep any.
+        for extra in ["--no-memory", "--fake"] {
+            let (got, out) = run("memory-off", Some(true), &[extra], Some("\n"));
+            assert!(!offered(&got) && got.memory.is_empty(), "{extra}: {out:?}");
+        }
+        // An older brain, one whose config turns memory off, and no consent.
+        for (memory, answer) in [(None, Some("\n")), (Some(false), Some("\n")), (Some(true), Some("n"))] {
+            let (got, out) = run("memory-no", memory, &[], answer);
+            assert!(got.memory.is_empty(), "{memory:?}: {out:?}");
+        }
     }
 
     #[test]

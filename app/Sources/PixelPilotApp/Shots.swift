@@ -93,6 +93,7 @@ enum Shots {
         s.keyIsSaved = { _ in true }  // the sample has a working model: no Keychain read, no offer
         s.chatgptSignIn = .missing  // and the Codex CLI is never run for a shot
         s.status = .connected
+        s.sampleMemory()  // never the user's own
         s.label = .waiting
         s.mode = .background
         let now = Date()
@@ -123,6 +124,17 @@ enum Shots {
         let t4 = TaskRecord(id: "5", title: "Book Thursday 3 pm with Sam", state: "stopped", started: now.addingTimeInterval(-90000), ended: now.addingTimeInterval(-89991), mode: "background")
         s.tasks = [current, t1, t2, t3, t4]
         return s
+    }
+}
+
+extension AppState {
+    /// A made-up memory for shots: the brain's command is not run, so the
+    /// user's own memory is neither read nor shown.
+    func sampleMemory() {
+        let sample = #"{"ok": true, "error": null, "enabled": true, "instructions": "Keep answers short.", "facts": [{"id": 1, "text": "My boss is Sarah", "source": "said", "at": 0}, {"id": 2, "text": "I use Arc for work", "source": "learned", "at": 0}], "tasks": [{"id": 3, "request": "Find the Kitehouse invoice in Mail", "result": "Found it: 12 June, 240 euros", "end": "done", "at": 0}]}"#
+        memories.runner = { _ in Data(sample.utf8) }
+        brainMemory = true
+        memoryNotice = Memories.Notice(MemoryUpdated(action: "saved", items: [.init(id: 2, text: "I use Arc for work")]))
     }
 }
 

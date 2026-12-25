@@ -1767,6 +1767,24 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+
+    mem = sub.add_parser("memory", help="what 2PixelPilot remembers about you: list, add, forget, clear")
+    mem.add_argument("--config", help="TOML config path")
+    mem.add_argument("--json", action="store_true", help="one JSON object (2PixelPilot.app reads it)")
+    msub = mem.add_subparsers(dest="memory_cmd")
+    msub.add_parser("list", help="show everything it remembers (the default)")
+    ma = msub.add_parser("add", help='remember something: pixelpilot memory add "My boss is Sarah"')
+    ma.add_argument("text")
+    mr = msub.add_parser("remove", help="forget one memory or earlier task, by the number `list` shows")
+    mr.add_argument("id", type=int)
+    mu = msub.add_parser("undo", help="take back the last change to a memory, by its number")
+    mu.add_argument("id", type=int)
+    mi = msub.add_parser(
+        "instructions", help='how you want 2PixelPilot to work: pixelpilot memory instructions "Be brief"'
+    )
+    mi.add_argument("text", help='your instructions; "" removes them')
+    msub.add_parser("clear", help="forget everything")
+    mem.set_defaults(func=cmd_memory)
     return p
 
 
@@ -1868,6 +1886,84 @@ def _notes_json(args, cfg, store) -> int:
         out.update(ok=False, error=out["error"] or str(exc))
     print(json.dumps(out, ensure_ascii=True))
     return 0 if out["ok"] else 1
+
+
+def cmd_memory(args) -> int:
+    """`pixelpilot memory`: show and edit what the brain remembers. With --json,
+    one object for 2PixelPilot.app (Settings > Privacy), in ASCII as _notes_json."""
+    from .memory import MAX_FACTS, MemoryStore, MemoryStoreError
+
+    as_json = getattr(args, "json", False)
+    out = {"ok": True, "error": None, "instructions": "", "facts": [], "tasks": [], "enabled": True}
+    try:
+        cfg = _config_from_args(args)
+    except ConfigError as exc:
+        if not as_json:
+            raise
+        message = f"The brain's config file has an error, so the memory cannot be shown until it is fixed: {exc}"
+        print(json.dumps({**out, "ok": False, "error": message}))
+        return 2
+    out["enabled"] = bool(cfg.memory)
+    store = MemoryStore.in_data_dir(cfg.data_dir)
+    done = ""
+    try:
+        match args.memory_cmd or "list":
+            case "add":
+                change = store.add(args.text, "added")
+                done = f"{'already there' if change.kind == 'known' else change.kind}: {change.fact.text}"
+            case "remove" | "undo" as how:
+                gone = store.remove(args.id) if how == "remove" else store.undo(args.id)
+                if gone is None:
+                    raise MemoryStoreError(f"nothing is saved under number {args.id}")
+                done = f"forgot: {gone}" if how == "remove" else "took back the last change"
+            case "instructions":
+                done = "instructions saved" if store.set_instructions(args.text) else "instructions removed"
+            case "clear":
+                store.clear()
+                done = "forgot everything"
+    except MemoryStoreError as exc:
+        out.update(ok=False, error=str(exc))
+    try:
+        c = store.read()  # what is stored now, also after a refused change
+    except MemoryStoreError as exc:
+        out.update(ok=False, error=out["error"] or str(exc))
+        c = None
+    if as_json:
+        if c is not None:
+            out["instructions"] = c.instructions
+            out["facts"] = [{"id": f.id, "text": f.text, "source": f.source, "at": f.at} for f in c.facts]
+            out["tasks"] = [
+                {"id": t.id, "request": t.request, "result": t.result, "end": t.end, "at": t.at} for t in c.tasks
+            ]
+        print(json.dumps(out, ensure_ascii=True))
+        return 0 if out["ok"] else 1
+    if not out["ok"]:
+        print(f"error: {out['error']}", file=sys.stderr)
+        return 2
+    if done:
+        print(done)
+        return 0
+    assert c is not None
+    if c.empty:
+        print('nothing remembered yet: say "remember that ..." or run: pixelpilot memory add "..."')
+    if c.instructions:
+        print("instructions:")
+        for line in c.instructions.splitlines():
+            print(f"  {line}")
+    if c.facts:
+        print(f"memories ({len(c.facts)} of {MAX_FACTS}):")
+        for f in c.facts:
+            print(f"  {f.id:>4}  {f.text}")
+    if c.tasks:
+        print(f"earlier tasks ({len(c.tasks)}), newest first:")
+        for t in c.tasks[:20]:
+            print(f"  {t.id:>4}  {t.request}{f' -> {t.result}' if t.result else ''}")
+        if len(c.tasks) > 20:
+            print(f"        and {len(c.tasks) - 20} more")
+    print(f"(stored in {store.path}, readable by you alone)")
+    if not cfg.memory:
+        print("note: memory is off in the config, so nothing is added or sent to the model")
+    return 0
 
 
 # Speech-to-text a planner's own key can pay for, used by an app-started

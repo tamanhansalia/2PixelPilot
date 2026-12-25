@@ -54,6 +54,7 @@ from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
+from .memory import SessionMemory
 
 HEADER = struct.Struct(">BdI")
 OVERLAY_CHARS = 40  # the app's overlay label (CompanionNotice.limit)
@@ -449,6 +450,9 @@ class Session:
         # the app with memory.set. Held in this session only, never written
         # here; it reaches only the planner prompt.
         self.memory = ""
+        # The memory this brain keeps itself (server/memory.py), for a client
+        # with the `memory` capability; off until it turns it on.
+        self.recall = SessionMemory(self)
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
@@ -583,6 +587,7 @@ class Session:
             # brain reports this (public #2045).
             screen_local=egress.screen_stays_local(self.cfg),
             **({"routines": True} if "routines" in self.capabilities else {}),
+            **({"memory": self.recall.offered} if "memory" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
@@ -1021,8 +1026,12 @@ class Session:
                 text = d.get("text")
                 if not isinstance(text, str) or len(text) > MAX_MEMORY_CHARS:
                     raise ValueError("invalid memory")
+                if "enabled" in d:
+                    if type(d["enabled"]) is not bool:
+                        raise ValueError("invalid memory")
+                    self.recall.turn(d["enabled"])
                 self.memory = text.strip()
-                if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
+                if not self.memory_on:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
                 # The app syncs memory only after it accepted session.created's
                 # companies, and before any request it queued.
@@ -1227,19 +1236,29 @@ class Session:
         return b
 
     @property
+    def memory_on(self):
+        """The user's Memory is on: kept by the client, or by this brain."""
+        return bool(self.memory) or self.recall.on
+
+    def forget_history(self):
+        """The user cleared the memory: the tasks of this session go too."""
+        self._history.clear()
+        self.guide_history.clear()
+
+    @property
     def history(self):
         """(request, result, from_user) of earlier tasks that still count:
         none with Memory off, none from another mode, none older than
         HISTORY_TTL_S. Whatever no longer counts is dropped for good."""
         now = self.clock.now()
-        if not self.memory:
+        if not self.memory_on:
             self._history.clear()
         self._history = [h for h in self._history if h[1] == self.mode and now - h[0] <= HISTORY_TTL_S]
         return [(q, a, user) for _, _, q, a, user in self._history]
 
     def remember(self, t, outcome):
         """Keep a finished acting task for follow-ups, only while Memory is on."""
-        if not self.memory:
+        if not self.memory_on:
             self._history.clear()
             return
         _ = self.history  # expire first
@@ -1283,6 +1302,8 @@ class Session:
         delegation and MCP clients are still refused (they watch or poll the
         task they asked for), and so are instant commands and routines (they
         run as themselves, now or never)."""
+        if user and provider is None and (said := self.recall.command(text)) is not None:
+            return await self.tell_memory(said, text, key)
         if (
             user
             and key is None
@@ -1335,6 +1356,8 @@ class Session:
             raise
         if carry is not None:
             b.carry_sends(carry)
+        if routine is None:
+            self.recall.remind(b, text, user)
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -1347,6 +1370,30 @@ class Session:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
+
+    async def tell_memory(self, said, text, key=None):
+        """ "Remember ...", "forget ..." or "what do you remember": done here,
+        with no model and nothing on screen touched, so also while a task
+        runs (it goes on). A task of its own, done at once."""
+        busy = self.current is not None
+        if key is None:
+            t = self.tasks.add(self.recall.title(said, text), activate=not busy)
+        else:
+            t = self.tasks.get(key) if busy else self.tasks.activate(key)
+        self.user_tasks.add(t.id)
+        self.stopped.discard(t.id)
+        self.asked.discard(t.id)
+        await self.publish_tasks()
+        answer = await self.recall.answer(said)
+        self.tasks.note(answer, t.id)
+        self.tasks.done(t.id)
+        await self.emit("say", text=answer)
+        await self.publish_tasks()
+        if not busy:
+            await self.label("Listening")
+        if said.kind == "remember":
+            self.recall.learn(text)  # does it make an older memory out of date?
+        return self.describe(self.tasks.get(t.id))
 
     async def start_list(self, listed, mode=None, provider=None, decider=None, user=False):
         """A task list (tasks/queue.py): every task goes into the task list
@@ -1616,6 +1663,7 @@ class Session:
                             b.carry_sends(replayed)
                             b.hints.append(hint)
                             b.private_hints.append(hint)
+                            self.recall.remind(b, routine.request, True)
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
@@ -1624,10 +1672,12 @@ class Session:
                 self.ends[t.id] = result.status  # read by list_status
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)
+                ended = result.summary or " ".join(b.said[-2:])
                 self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))
                 del self.guide_history[:-GUIDE_HISTORY]
             else:
                 said = " ".join(b.said[-2:])
+                ended = result.summary or said
                 outcome = result.summary or said or result.status
                 if result.status != "done":
                     outcome = (
@@ -1636,6 +1686,9 @@ class Session:
                         else f"not finished ({result.status})"
                     )
                 self.remember(t, outcome)
+            if t.id in self.user_tasks:
+                self.recall.keep(t.title, ended, result.status)
+                self.recall.learn(t.title)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status in ("done", "asked"):
@@ -1899,6 +1952,8 @@ class Session:
                 elements = self.elements if self.target_app and not self.local else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
+                agent.about_user = self.recall.for_live()
+                agent.heard = self.recall.live_said
                 await agent.start()
                 break
             except Exception as exc:
@@ -1931,6 +1986,8 @@ class Session:
         if agent is None:
             return
         starts = self.live_starts
+        if not self.closing:
+            self.recall.live_ended()
         try:
             await agent.close()
         finally:
@@ -2125,6 +2182,7 @@ class Session:
             if self.capture:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)
+            cleanup.push_async_callback(self.recall.close)
             if self.warming and not self.warming.done():
                 self.warming.cancel()  # a half-started app-server is closed by shared_client
                 with suppress(asyncio.CancelledError):

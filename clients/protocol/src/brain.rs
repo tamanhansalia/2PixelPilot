@@ -284,6 +284,9 @@ pub struct AxResult {
 #[serde(deny_unknown_fields)]
 pub struct MemorySet {
     pub text: String,
+    /// The user's Memory setting, for the memory the brain keeps itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -593,6 +596,23 @@ pub struct LiveActivity {
     pub active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
+}
+
+/// One fact of the user's memory.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryItem {
+    pub id: u64,
+    pub text: String,
+}
+
+/// The brain changed the user's memory (`memory.updated`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryUpdated {
+    /// "saved", "updated", "forgotten" or "cleared".
+    pub action: String,
+    pub items: Vec<MemoryItem>,
 }
 
 /// One brain envelope as JSON text: brain frames always carry id, session and ts.

@@ -258,9 +258,9 @@ public enum Disclosure {
     }
 
     /// Memory (Settings > Privacy), when the model is remote.
-    public static let memorySent = "Memory is on: your requests also carry a short list of your recent tasks and stated preferences, kept only on this Mac in ~/.pixelpilot."
+    public static let memorySent = "Memory is on: your requests also carry what 2PixelPilot remembers about you and your earlier tasks that help with them. It is kept only on this Mac, in ~/.pixelpilot."
     /// Memory with a model on this Mac: nothing leaves it.
-    public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.pixelpilot."
+    public static let memoryLocal = "Memory is on: what 2PixelPilot remembers about you and your earlier tasks stay on this Mac, in ~/.pixelpilot."
 
     /// The first-run screen for the current setup. The Live model's company
     /// is named only while Live is on: with Live off nothing goes to it, so

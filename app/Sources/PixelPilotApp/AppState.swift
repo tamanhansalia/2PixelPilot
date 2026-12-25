@@ -344,7 +344,15 @@ final class AppState: ObservableObject {
     /// The try in progress after a drop; 0 when connected or not recovering.
     private(set) var reconnectAttempt = 0
     private var reconnectWork: DispatchWorkItem?
+    /// The app's own small memory, only for brains that keep none.
     let memory: MemoryStore
+    /// What the open brain said about memory: true it keeps it, false its
+    /// config turns it off, nil an older brain (then `memory` is used).
+    @Published var brainMemory: Bool?
+    /// The brain's memory, shown and edited through its `memory --json`.
+    let memories = MemoriesModel()
+    /// What was just saved about the user, with Undo (popover).
+    @Published var memoryNotice: Memories.Notice?
     let loginItem: LaunchAtLogin
     let microphones: AudioInputListing
     var pasteboard: PasteboardWriting = SystemPasteboard()
@@ -1034,6 +1042,9 @@ final class AppState: ObservableObject {
         // Push to talk's last path: Apple's speech, on this Mac only.
         cfg.onDeviceSpeech = AppleOnDeviceSpeech()
         cfg.speechLocale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
+        // Kept by the brain only on this Mac, and never in the self-test, whose
+        // brain would use the user's own file.
+        cfg.brainKeepsMemory = !quietSessions && !firstLook && BrainLaunch.localEndpoint(cfg.brainURL.absoluteString) != nil
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
         }
@@ -1079,6 +1090,7 @@ final class AppState: ObservableObject {
                 return
             }
             self.rememberedTaskIDs.removeAll()
+            self.brainMemory = created.memory
             if !self.firstLook { self.sendMemory() }  // before any queued request, so its plan gets it
             let queued = self.pendingText
             self.pendingText.removeAll()
@@ -1128,6 +1140,10 @@ final class AppState: ObservableObject {
             self?.demoSaid = text
             self?.showAnswer(text)
         }
+        s.events.memory = { [weak self, weak s] m in
+            guard let self, let s, self.session === s else { return }
+            self.memoryChanged(m)
+        }
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
@@ -1165,6 +1181,7 @@ final class AppState: ObservableObject {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
+        memoryNotice = nil
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
@@ -1616,7 +1633,31 @@ final class AppState: ObservableObject {
 
     func sendMemory() {
         guard status == .connected else { return }
-        session?.setMemory(memoryContext)
+        switch brainMemory {
+        // The first-run dry run teaches nothing: its request is not the user's.
+        case true?: session?.setMemory(enabled: companion.memoryEnabled && forcedMode == nil)
+        case false?: break  // off in the brain's config
+        case nil: session?.setMemory(memoryContext)
+        }
+    }
+
+    func memoryChanged(_ m: MemoryUpdated) {
+        if m.action == "cleared" { try? memory.clear() }
+        memoryNotice = Memories.Notice(m)
+        memories.refresh()
+    }
+
+    /// Undo in the popover: what was just saved is taken back.
+    func undoMemory() {
+        guard let notice = memoryNotice else { return }
+        memoryNotice = nil
+        for id in notice.ids { memories.undo(id) }
+    }
+
+    /// Settings' "Forget everything": the brain's file and the app's own.
+    func forgetEverything() {
+        memoryNotice = nil
+        memories.clear { [weak self] ok in if ok { self?.clearMemory() } }
     }
 
     func clearMemory() {
@@ -1630,7 +1671,8 @@ final class AppState: ObservableObject {
     func taskUpdated(_ t: TaskUpdated) {
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
-        if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
+        if brainMemory == nil,
+           MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
            rememberedTaskIDs.insert(t.task_id).inserted {
             remember(task: t.title)
         }

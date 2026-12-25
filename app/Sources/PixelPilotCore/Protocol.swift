@@ -31,6 +31,8 @@ public enum EventType {
     public static let liveActivity = "live.activity"
     public static let axQuery = "ax.query"
     public static let sessionCreated = "session.created"
+    /// The brain saved, changed or forgot something about the user.
+    public static let memoryUpdated = "memory.updated"
     public static let labelUpdated = "computer.label.updated"
     public static let commands = "computer.commands"
     public static let safetyStarted = "computer.safety.started"
@@ -479,6 +481,9 @@ public struct FrameMeta: Codable, Equatable, Sendable {
 
 public struct SessionCreated: Codable, Equatable, Sendable {
     public var routines: Bool? = nil
+    /// true: the brain keeps the user's memory, this app keeps none. false:
+    /// the brain's config turns memory off. Absent from older brains.
+    public var memory: Bool? = nil
     public var session: String
     public var brain: String?
     public var provider: String?
@@ -493,6 +498,28 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     /// The brain's half of the owner proof (BrainLaunch.ownerProof), only
     /// to the app that started it. Absent from any other brain.
     public var owner_proof: String? = nil
+}
+
+/// The user's memory changed: they asked, or it learned something they said.
+public struct MemoryUpdated: Codable, Equatable, Sendable {
+    /// "saved", "updated", "forgotten" or "cleared".
+    public var action: String
+    /// The facts saved or updated; empty for the other two.
+    public var items: [Item]
+
+    public struct Item: Codable, Equatable, Sendable {
+        public var id: Int
+        public var text: String
+        public init(id: Int, text: String) {
+            self.id = id
+            self.text = text
+        }
+    }
+
+    public init(action: String, items: [Item] = []) {
+        self.action = action
+        self.items = items
+    }
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {

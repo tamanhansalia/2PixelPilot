@@ -19,6 +19,7 @@ import json
 import re
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
@@ -380,6 +381,10 @@ class LiveAgent:
         # denied one (waiting on act_lock) sees it change and does not run.
         self.denials = 0
         self.last_act_t: float | None = None
+        # Set by the session: what the user's memory says about them, added to
+        # the prompt ("" = none), and who gets each whole sentence they say.
+        self.about_user = ""
+        self.heard: Callable[[str], Awaitable[None]] | None = None
         self.agent_text = ""
         self.user_text = ""
         self.closed = False
@@ -395,7 +400,7 @@ class LiveAgent:
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        await self.backend.connect(LIVE_PROMPT + self.about_user, TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -608,6 +613,8 @@ class LiveAgent:
             # backend that sends the utterance in pieces gives it as args["last"].
             if ev.final and self.duplex and (is_stop(ev.text) or is_stop(ev.args.get("last") or "")):
                 await self._spoken_stop()
+            elif ev.final and self.heard is not None:
+                await self.heard(text)
         elif ev.kind == "transcript_out":
             if self.heard_stop:
                 return

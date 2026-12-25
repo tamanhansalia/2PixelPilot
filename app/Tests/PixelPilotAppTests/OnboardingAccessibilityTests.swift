@@ -89,7 +89,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
              "Play a test reply", "Skip", "Continue"],
     .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Background",
                 "Mode: Guide", "Press Escape twice to stop everything", "asks first", "to open 2PixelPilot from any app",
-                "Open 2PixelPilot at login", "Remember my recent tasks", "Back", "Done"],
+                "Open 2PixelPilot at login", "Remember me and my tasks", "Back", "Done"],
 ]
 
 @MainActor

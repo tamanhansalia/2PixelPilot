@@ -61,6 +61,22 @@ on one side and not here fails the tests.
 - A client without UI denies every `confirm.request`.
 - The brain listens on loopback only unless the user opts into a remote brain.
 
+## Memory
+
+A client that shows the user's memory advertises `memory` in `session.create`.
+When `session.created.memory == true`, the brain keeps the memory itself
+(`memories.json` in its data folder): once the user has accepted who gets their
+data, send `memory.set` with an empty `text` and `enabled` set to the user's
+Memory setting, before any request, and again when that setting changes. Until
+then nothing is kept and nothing from the memory reaches a model. The brain
+answers "remember ...", "forget ..." and "what do you remember about me" with a
+`say`, and sends `memory.updated` when it saved, changed or forgot something.
+`session.created.memory == false` means the brain's config turns memory off
+(`memory = false`): neither side keeps any. Without the field (an older brain),
+a client may keep its own short text and send it as `text`, as before. A client
+of a brain on another computer leaves the capability out, so nothing about the
+user is stored there.
+
 ## Saved routines
 
 A client that owns local routines advertises `routines` in `session.create`.
