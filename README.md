@@ -37,7 +37,7 @@ Steps for you, in the 2PixelPilot window that opens:
 
 1. Pick a model and paste its key, or pick **Demo** (no key) or **Local** (Ollama on this Mac).
 2. Read what is sent and to whom, and accept.
-3. Turn on **2PixelPilot** under System Settings > Privacy & Security > Screen & System Audio Recording, then Accessibility (on macOS 27.3 and later this page is called System & App Protection Override), then Microphone. After Screen Recording, choose **Quit & Reopen**.
+3. Turn on **2PixelPilot** under System Settings > Privacy & Security > Screen & System Audio Recording, then Accessibility (on macOS 27.3 and later this page is called System & App Protection Override), then Microphone. After Screen Recording, choose **Quit & Reopen**. From macOS 27.3 the lists take no dragged apps: turn on the switch, or click **+** and pick the app.
 4. Hold the talk shortcut (⌃Space by default) and speak, or click the Dock or menu bar icon and type.
 
 Then the agent checks what 2PixelPilot.app itself is missing:

@@ -1,5 +1,6 @@
 import AppKit
 import PixelPilotCore
+import SwiftUI
 import Testing
 @testable import PixelPilotApp
 
@@ -43,4 +44,14 @@ import Testing
     #expect(board.writeObjects([view.url as NSURL]))
     #expect(NSURL(from: board)?.path == url.path)
     #expect(view.accessibilityLabel()?.contains("2PixelPilot Dev") == true)
+}
+
+@MainActor @Test func theHelperSaysWhatToDoWhereverThisCopyRuns() {
+    for k in PermissionKind.allCases {
+        for place in [AppPlace.applications, .elsewhere, .hidden] {
+            let host = NSHostingController(rootView: PermissionHelperView(helper: PermissionHelper(k, place: place)))
+            let size = host.sizeThatFits(in: CGSize(width: 1000, height: 1000))
+            #expect(size.width == 320 && size.height > 100 && size.height < 420, "\(k) \(place): \(size)")
+        }
+    }
 }

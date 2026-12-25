@@ -19,7 +19,8 @@ enum PermissionKind: CaseIterable, Equatable {
 }
 
 /// The small window beside System Settings while a permission is off: what to
-/// click there, this app's icon to drag, and whether macOS allows it yet.
+/// click there, and whether macOS allows it yet. Before macOS 27.3 it also has
+/// this app's icon to drag into the list.
 final class PermissionHelper: ObservableObject {
     static let shared = PermissionHelper()
     @Published private(set) var kind = PermissionKind.control
@@ -29,15 +30,33 @@ final class PermissionHelper: ObservableObject {
     private var timer: Timer?
     private var placeTries = 0
 
-    init(_ kind: PermissionKind = .control) { self.kind = kind }
+    let place: AppPlace
+
+    init(_ kind: PermissionKind = .control, place: AppPlace = PermissionHelper.currentPlace()) {
+        self.kind = kind
+        self.place = place
+    }
+
+    static func currentPlace() -> AppPlace {
+        let found = Bundle.main.bundleIdentifier.map { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) } ?? []
+        return AppPlace(path: Bundle.main.bundleURL.path, found: found.map(\.path))
+    }
+
+    /// After Quit & Reopen in the middle of setup: the next permission still off.
+    func resume() {
+        guard PermissionSetup.inProgress(.standard) else { return }
+        guard let k = PermissionKind.missing(PermissionsModel.current).first else { return PermissionSetup.end(.standard) }
+        show(k)
+    }
 
     func show(_ k: PermissionKind) {
         kind = k
         refresh()
         guard !granted else { return close() }
+        PermissionSetup.begin(.standard)
         if panel == nil { panel = makePanel() }
         placeTries = 8  // System Settings may take some seconds to open
-        place()
+        placePanel()
         panel?.orderFrontRegardless()
         timer?.invalidate()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
@@ -58,15 +77,19 @@ final class PermissionHelper: ObservableObject {
     }
 
     private func tick() {
-        guard panel?.isVisible == true else { return close() }  // closed by the user
+        guard panel?.isVisible == true else {  // closed by the user
+            PermissionSetup.end(.standard)
+            return close()
+        }
         let before = granted
         refresh()
         if granted, !before, next == nil {
+            PermissionSetup.end(.standard)
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 if self?.granted == true { self?.close() }
             }
         }
-        if placeTries > 0 { place() }
+        if placeTries > 0 { placePanel() }
     }
 
     private func makePanel() -> NSPanel {
@@ -82,7 +105,7 @@ final class PermissionHelper: ObservableObject {
         return p
     }
 
-    private func place() {
+    private func placePanel() {
         guard let panel, let main = NSScreen.screens.first else { return }
         panel.layoutIfNeeded()  // its size for this permission, not the last one
         let settings = Self.settingsWindow().map { r in
@@ -164,28 +187,42 @@ struct PermissionHelperView: View {
         }
     }
 
-    /// From macOS 27.3: the list refuses drops, the file window behind + does not.
+    /// From macOS 27.3: the list refuses drops. The app has asked, so it is in
+    /// the list or under + already; only a copy outside Applications still has
+    /// an icon to drag, into the file window behind +.
     @ViewBuilder private var clickThrough: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ForEach(Array(helper.kind.steps.enumerated()), id: \.offset) { i, s in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(i + 1)").font(T.headline).foregroundStyle(P.accentText).frame(width: 12)
-                    Text(s).font(T.body).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
+        if helper.place != .hidden {
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(helper.kind.steps.enumerated()), id: \.offset) { i, s in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(i + 1)").font(T.headline).foregroundStyle(P.accentText).frame(width: 12)
+                        Text(s).font(T.body).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         HStack(spacing: 10) {
-            AppIconDrag(url: Bundle.main.bundleURL, name: name).frame(width: 44, height: 44)
-            Text(helper.kind == .control
-                ? "Not under +? Click Choose App…, then drag this icon into the window that opens."
-                : "Not in the list? Click +, then drag this icon into the window that opens.")
+            if helper.place == .elsewhere {
+                AppIconDrag(url: Bundle.main.bundleURL, name: name).frame(width: 44, height: 44)
+            } else {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)).resizable()
+                    .frame(width: 32, height: 32).accessibilityHidden(true)
+            }
+            Text(ControlPermission.notListed(place: helper.place, menu: helper.kind == .control))
                 .font(T.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
+        if helper.place != .hidden {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Waiting for you to turn it on…").font(T.caption).foregroundStyle(P.ink2)
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 
