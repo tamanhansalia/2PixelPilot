@@ -64,7 +64,8 @@ class GeminiLiveBackend:
         *,
         api_key: str | None,
         base_url: str = DEFAULT_BASE_URL,
-        silence_ms: int | None = 300,
+        silence_ms: int | None = 600,
+        start_sensitivity: str | None = "START_SENSITIVITY_LOW",
         proactive_video: bool = False,
         thinking_level: str | None = None,
         media_resolution: str | None = "MEDIA_RESOLUTION_LOW",
@@ -78,6 +79,9 @@ class GeminiLiveBackend:
         self.config = LiveSessionConfig(
             input_audio_transcription=True,
             silence_duration_ms=silence_ms,
+            # The server default (HIGH) takes a cough or a key press for the
+            # user talking, and drops the rest of the reply.
+            start_sensitivity=start_sensitivity,
             proactive_video=proactive_video,
             thinking_level=thinking_level,
             media_resolution=media_resolution,

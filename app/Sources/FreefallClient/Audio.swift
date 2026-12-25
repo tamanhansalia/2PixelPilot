@@ -160,8 +160,42 @@ public final class MicStreamer: MicrophoneStreaming {
 
     public static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
 
+    public enum MicError: Error { case noInput }
+    private var observer: NSObjectProtocol?
+    static let maxRetries = 6
+
+    deinit { observer.map(NotificationCenter.default.removeObserver) }
+
     public func start() throws {
         guard !running else { return }
+        try open()
+        running = true
+        // macOS stops the engine when the sound device changes (headphones
+        // connect or switch profile). Without this the microphone went quiet
+        // for good while the app still showed Listening.
+        if observer == nil {
+            observer = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+            ) { [weak self] _ in DispatchQueue.main.async { self?.recover() } }
+        }
+    }
+
+    /// Reopen the microphone after macOS stopped the engine. Main thread, like start and stop.
+    private func recover(attempt: Int = 0) {
+        guard running, !engine.isRunning else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.reset()
+        do {
+            try open()
+        } catch {
+            guard attempt < Self.maxRetries else { return }  // the app's audio watchdog says so
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 * Double(attempt + 1)) { [weak self] in
+                self?.recover(attempt: attempt + 1)
+            }
+        }
+    }
+
+    private func open() throws {
         let input = engine.inputNode
         if var id = deviceID, let unit = input.audioUnit {
             // A device that vanished since Settings listed it: keep the default.
@@ -169,6 +203,8 @@ public final class MicStreamer: MicrophoneStreaming {
                                      &id, UInt32(MemoryLayout<UInt32>.size))
         }
         let fmt = Self.tapFormat(hardware: input.inputFormat(forBus: 0), node: input.outputFormat(forBus: 0))
+        // No device yet (mid-switch): installTap raises an uncaught exception on an empty format.
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw MicError.noInput }
         converter = PCMConverter(from: fmt)
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
         do {
@@ -179,7 +215,6 @@ public final class MicStreamer: MicrophoneStreaming {
             input.removeTap(onBus: 0)
             throw error
         }
-        running = true
     }
 
     /// The format the microphone tap is installed with: the input hardware's
@@ -194,9 +229,9 @@ public final class MicStreamer: MicrophoneStreaming {
 
     public func stop() {
         guard running else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
         running = false
+        engine.stop()  // before the tap goes: the audio thread may still be in it (public #2285)
+        engine.inputNode.removeTap(onBus: 0)
         if let tail = chunker.flush() { onChunk?(tail) }
     }
 

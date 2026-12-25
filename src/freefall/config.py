@@ -268,7 +268,10 @@ class Config:
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-live-1"
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
-    live_silence_ms: int = 300  # end-of-speech silence before the live model answers
+    # End-of-speech silence before the live model answers. Google advises 500 to
+    # 800: shorter, a pause for breath ends the turn, the model starts to answer,
+    # and the rest of the sentence then cuts that answer off.
+    live_silence_ms: int = 600
 
     # ChatGPT plan (provider "chatgpt:"): runs the user's own Codex CLI. Off
     # unless that provider is picked. "" = find a trusted `codex` in the usual

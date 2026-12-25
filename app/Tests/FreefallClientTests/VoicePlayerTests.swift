@@ -31,12 +31,12 @@ private func matches(_ rendered: [Float], _ expected: [Int16]) -> Bool {
     rendered.count == expected.count && zip(rendered, expected).allSatisfy { abs($0 - Float($1) / 32768) < 0.0001 }
 }
 
-@Test func voicePlayerPlaysOnlyNewAudioAfterTheEngineOrPlayerStops() throws {
+@Test func voicePlayerPlaysOnlyNewAudioAfterAFlushOrStop() throws {
     let player = try offlinePlayer()
     defer { player.stop() }
     let old = ramp(from: 1_000, step: 20, frames: 256)
     let new = ramp(from: -1_000, step: -30, frames: 256)
-    for interrupt in [{ player.engine.stop() }, { player.flush() }, { player.stop() }] {
+    for interrupt in [{ player.flush() }, { player.stop() }] {
         player.play(data(old))
         // Only part of the first buffer: its rest must not come back.
         let started = try render(player, 100)
@@ -65,4 +65,35 @@ private func matches(_ rendered: [Float], _ expected: [Int16]) -> Bool {
         #expect(matches(rendered, samples))
         player.stop()
     }
+}
+
+/// The headphones switched while a reply was playing: macOS stops the engine
+/// and posts a configuration change. Every buffer that had not finished plays,
+/// in order, though no new audio arrives. Before, the reply ended there.
+@Test func voicePlayerFinishesTheReplyAfterTheSoundDeviceChanges() async throws {
+    let player = try offlinePlayer()
+    defer { player.stop() }
+    let parts = [1_000, 5_000, 9_000].map { ramp(from: Int16($0), step: 5, frames: 256) }
+    parts.forEach { player.play(data($0)) }
+    let started = try render(player, 100)
+    #expect(matches(started, Array(parts[0].prefix(100))))
+    player.engine.stop()
+    NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: player.engine)
+    for _ in 0..<100 where !player.engine.isRunning { try await Task.sleep(nanoseconds: 10_000_000) }
+    var rest: [Float] = []
+    for _ in 0..<3 { rest += try render(player, 256) }
+    #expect(matches(rest, parts.flatMap { $0 }))
+}
+
+/// The user talked over the reply just before the device changed: it stays dropped.
+@Test func aFlushedReplyDoesNotComeBackWhenTheSoundDeviceChanges() async throws {
+    let player = try offlinePlayer()
+    defer { player.stop() }
+    player.play(data(ramp(from: 1_000, step: 20, frames: 256)))
+    _ = try render(player, 100)
+    player.flush()
+    player.engine.stop()
+    NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: player.engine)
+    try await Task.sleep(nanoseconds: 200_000_000)
+    #expect(!player.engine.isRunning)
 }

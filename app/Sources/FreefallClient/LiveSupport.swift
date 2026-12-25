@@ -212,6 +212,11 @@ extension String {
 }
 
 /// Plays the live agent's voice (PCM16 24 kHz mono chunks) as it streams in.
+///
+/// A reply arrives faster than it plays, so most of it waits here. macOS stops
+/// the engine when the sound device changes (headphones connect, or switch
+/// profile as the microphone opens): what has not played yet is kept and goes
+/// on as soon as the engine runs again. `flush` is the only way to drop it.
 public final class VoicePlayer {
     let engine = AVAudioEngine()
     let node = AVAudioPlayerNode()
@@ -219,9 +224,32 @@ public final class VoicePlayer {
     /// Setup, scheduling and flushing never overlap: a node is attached before
     /// it is connected, and scheduling on it in between crashes.
     private let lock = NSLock()
+    /// Guards `waiting` and `round` alone. Never held while calling the node:
+    /// stopping it runs the completion handlers, which take this lock.
+    private let listLock = NSLock()
+    /// Scheduled and not yet played to the end, oldest first. `ends`: the
+    /// earliest time the buffer can have finished playing.
+    private var waiting: [(id: Int, buffer: AVAudioPCMBuffer, ends: TimeInterval)] = []
+    /// Changes when the node is stopped: handlers from before do not count.
+    private var round = 0
+    private var nextID = 0
+    private let recovery = DispatchQueue(label: "freefall.voice.recovery")
+    private var observer: NSObjectProtocol?
+    static let maxRetries = 6
     public var onLevel: ((Double) -> Void)?
+    /// Plain-words lines for the client log.
+    public var onLog: ((String) -> Void)?
 
-    public init() {}
+    public init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in
+            // Never restart on the notification's own thread: the engine posts it while it reconfigures.
+            self?.recovery.async { self?.resume() }
+        }
+    }
+
+    deinit { observer.map(NotificationCenter.default.removeObserver) }
 
     public func play(_ pcm: Data) {
         let n = pcm.count / 2
@@ -238,27 +266,88 @@ public final class VoicePlayer {
             engine.attach(node)
             engine.connect(node, to: engine.mainMixerNode, format: format)
         }
-        // Core Audio can stop the engine after a hardware format change
-        // while leaving its nodes attached and connected.
-        if !engine.isRunning {
-            node.stop()
-            do { try engine.start() } catch { return }
+        nextID += 1
+        let id = nextID
+        let now = listLock.withLock {
+            // A handler that never came must not bring old audio back later.
+            if engine.isRunning { waiting.removeAll { $0.ends < Self.clock() - 2 } }
+            waiting.append((id, buf, 0))
+            return round
         }
-        node.scheduleBuffer(buf)
+        guard engine.isRunning else {
+            if !restart() { retry(1) }
+            return
+        }
+        schedule(id, buf, now)
         if !node.isPlaying { node.play() }
+    }
+
+    static func clock() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func schedule(_ id: Int, _ buf: AVAudioPCMBuffer, _ scheduledIn: Int) {
+        listLock.withLock {
+            guard let i = waiting.firstIndex(where: { $0.id == id }) else { return }
+            let starts = max(Self.clock(), i > 0 ? waiting[i - 1].ends : 0)
+            waiting[i].ends = starts + Double(buf.frameLength) / buf.format.sampleRate
+        }
+        node.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            guard let self else { return }
+            self.listLock.withLock {
+                // A stopping engine reports buffers it never played as played
+                // back: one that cannot have finished yet stays for `restart`.
+                guard self.round == scheduledIn, let i = self.waiting.firstIndex(where: { $0.id == id }),
+                      Self.clock() >= self.waiting[i].ends - 0.05 else { return }
+                self.waiting.remove(at: i)
+            }
+        }
+    }
+
+    /// Start the stopped engine and schedule everything still waiting. `lock` is held.
+    private func restart() -> Bool {
+        let now = listLock.withLock { round += 1; return round }
+        node.stop()
+        do { try engine.start() } catch { return false }
+        for w in listLock.withLock({ waiting }) { schedule(w.id, w.buffer, now) }
+        node.play()
+        return true
+    }
+
+    private func resume(attempt: Int = 0) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !engine.isRunning, listLock.withLock({ !waiting.isEmpty }) else { return }
+        if restart() {
+            onLog?("voice: the sound device changed during a reply; the reply goes on")
+        } else if attempt < Self.maxRetries {
+            retry(attempt + 1)
+        } else {
+            drop()
+            onLog?("voice: no sound device took the rest of the reply")
+        }
+    }
+
+    /// A Bluetooth device can take a second or two before it accepts audio.
+    private func retry(_ attempt: Int) {
+        recovery.asyncAfter(deadline: .now() + 0.25 * Double(attempt)) { [weak self] in self?.resume(attempt: attempt) }
+    }
+
+    /// Forget what is waiting and stop the node. `lock` is held.
+    private func drop() {
+        listLock.withLock { round += 1; waiting.removeAll() }
+        if node.engine != nil { node.stop() }
     }
 
     /// Barge-in: drop whatever is still queued.
     public func flush() {
         lock.lock()
         defer { lock.unlock() }
-        if node.engine != nil { node.stop() }
+        drop()
     }
 
     public func stop() {
         lock.lock()
         defer { lock.unlock() }
-        if node.engine != nil { node.stop() }
+        drop()
         engine.stop()
     }
 }

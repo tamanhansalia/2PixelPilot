@@ -70,6 +70,9 @@ OUT_RATE = 24_000  # the agent's voice, PCM16 mono, to the client
 # the client starts playing a little after the audio arrives here.
 PLAYBACK_SLACK_S = 1.0
 NOT_PLAYING = float("-inf")
+# The mic gate stays on this long after the estimated end of a reply: the
+# client starts to play a little after the audio was sent.
+GATE_TAIL_S = 0.3
 BARGED_IN = "stopped: the user started talking over you"
 HEARD_STOP = "refused: the user said stop; nothing runs until they ask again"
 
@@ -169,6 +172,51 @@ def voiced(pcm: bytes, threshold: float = 0.01) -> bool:
     if not a:
         return False
     return math.sqrt(sum(x * x for x in a[::4]) / len(a[::4])) / 32768 > threshold
+
+
+class MicGate:
+    """What the live model hears while its own voice is playing.
+
+    The server drops the rest of a reply as soon as it takes any sound for the
+    user talking: a key press, a cough, a chair, the reply itself from the
+    speakers. So during a reply the microphone goes out as silence until there
+    was speech-level sound for `need_ms` of the last `window_ms`, with no gap of
+    `gap_ms` in it (knocks and typing have those, a word does not). Then the held
+    audio follows first, so an interruption ("stop", "no, the other one") loses
+    no syllable. Outside a reply everything passes unchanged."""
+
+    def __init__(self, need_ms: float = 240, window_ms: float = 400, gap_ms: float = 120, quiet_ms: float = 600):
+        self.need_ms, self.window_ms, self.gap_ms, self.quiet_ms = need_ms, window_ms, gap_ms, quiet_ms
+        self.open = False  # the user is talking over the reply
+        self._quiet = 0.0
+        self._held: list[tuple[bytes, float, bool]] = []  # pcm, ms, voiced
+
+    def feed(self, pcm: bytes, playing: bool) -> list[bytes]:
+        """The chunks to send for `pcm`, in order."""
+        ms, loud = len(pcm) / 2 / OUT_RATE * 1000, voiced(pcm)
+        if not playing:
+            # Speech that began just before the reply ended keeps its start.
+            out = [c for c, _, _ in self._held] if loud and any(v for _, _, v in self._held) else []
+            self._held.clear()
+            self.open, self._quiet = False, 0.0
+            return [*out, pcm]
+        if self.open:
+            self._quiet = 0.0 if loud else self._quiet + ms
+            self.open = self._quiet < self.quiet_ms
+            return [pcm]
+        self._quiet = 0.0 if loud else self._quiet + ms
+        if self._quiet >= self.gap_ms:
+            self._held.clear()  # that was a noise, not a word
+            return [bytes(len(pcm))]
+        self._held.append((pcm, ms, loud))
+        while len(self._held) > 1 and sum(m for _, m, _ in self._held) > self.window_ms:
+            self._held.pop(0)
+        if sum(m for _, m, v in self._held if v) < self.need_ms:
+            return [bytes(len(pcm))]
+        out = [c for c, _, _ in self._held]
+        self._held.clear()
+        self.open, self._quiet = True, 0.0
+        return out
 
 
 def diff_box(
@@ -339,6 +387,7 @@ class LiveAgent:
         # cancel no tool calls: the agent does both when the user talks.
         self.duplex = getattr(backend, "full_duplex", False) is True
         self.playing_until = NOT_PLAYING  # session clock: estimated end of the voice sent
+        self.gate = MicGate()
         self._barged: set[str] = set()  # call ids cancelled by a barge-in
         # Set by a spoken "stop" until the user speaks again: the agent's
         # voice is dropped and its tool calls (duplex ones come late) refused.
@@ -403,8 +452,10 @@ class LiveAgent:
             self.metrics.audio_s += len(pcm) / 2 / 24000
             if voiced(pcm):
                 self.last_voice_t = self.s.clock.now()
+            playing = self.s.clock.now() < self.playing_until + GATE_TAIL_S
             try:
-                await self.backend.send_audio(pcm, 24000)
+                for chunk in self.gate.feed(pcm, playing):
+                    await self.backend.send_audio(chunk, 24000)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -578,6 +629,7 @@ class LiveAgent:
             await s.emit("live.activity", who="user", active=ev.active)
         elif ev.kind == "interrupted":
             # Discard the partial reply before either turn_complete or the next reply arrives.
+            self._log_cut("the live model reported an interruption")
             self.agent_text = ""
             self.playing_until = NOT_PLAYING
             self.metrics.interrupts += 1
@@ -592,6 +644,14 @@ class LiveAgent:
         elif ev.kind == "error":
             self.metrics.errors.append(ev.text[:200])
 
+    def _log_cut(self, why: str) -> None:
+        """One line in brain.log for a reply that did not play to its end:
+        why, how much was left, and whether the microphone had speech. No words."""
+        left = self.playing_until - self.s.clock.now()
+        if left > 0:
+            mic = "you were talking" if self.gate.open else "no clear speech from the microphone"
+            print(f"Live: reply cut off with {left:.1f} s left: {why} ({mic})", file=sys.stderr, flush=True)
+
     async def _barge_in(self) -> None:
         """The user started talking on a full-duplex backend, which sends no
         `interrupted` and cancels nothing itself: tool calls still running
@@ -604,6 +664,7 @@ class LiveAgent:
                 self._barged.add(cid)
                 task.cancel()
         if s.clock.now() < self.playing_until + PLAYBACK_SLACK_S:
+            self._log_cut("the live model heard speech")
             self.playing_until = NOT_PLAYING
             self.agent_text = ""
             self.metrics.interrupts += 1

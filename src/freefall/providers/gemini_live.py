@@ -79,6 +79,8 @@ class LiveSessionConfig:
     disable_automatic_vad: bool = False
     silence_duration_ms: int | None = None
     prefix_padding_ms: int | None = None
+    # START_SENSITIVITY_LOW | START_SENSITIVITY_HIGH; None = the server default (HIGH).
+    start_sensitivity: str | None = None
     turn_coverage: str | None = None
     media_resolution: str | None = None
     thinking_level: str | None = None
@@ -148,6 +150,8 @@ def build_setup_message(
         aad["silenceDurationMs"] = int(cfg.silence_duration_ms)
     if cfg.prefix_padding_ms is not None:
         aad["prefixPaddingMs"] = int(cfg.prefix_padding_ms)
+    if cfg.start_sensitivity:
+        aad["startOfSpeechSensitivity"] = cfg.start_sensitivity
     if aad:
         rt_cfg["automaticActivityDetection"] = aad
     if cfg.turn_coverage:

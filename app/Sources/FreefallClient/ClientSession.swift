@@ -179,7 +179,11 @@ public final class ClientSession {
     /// held, or Live on). The app owns the microphone, so it answers; nil
     /// counts Live alone. Read on the main thread, where brain events land.
     public var microphoneOpen: (() -> Bool)?
-    lazy var voice = VoicePlayer()
+    lazy var voice: VoicePlayer = {
+        let v = VoicePlayer()
+        v.onLog = { [weak self] line in DispatchQueue.main.async { self?.events.log(line) } }
+        return v
+    }()
     var lastState: ClientState?
     var lastFocus: (role: String, title: String, context: String)?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
