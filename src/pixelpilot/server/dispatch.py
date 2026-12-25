@@ -415,6 +415,11 @@ class WireSink(Executor):
             await s.emit("say", text=CLIPBOARD_NOTICE)
         if cmd.verb == "scroll":  # "again" / "a little more" repeat it (instant.py)
             s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
+            if cmd.args["dy"] and s.current in s.user_tasks:
+                s.scroll_context.before(frame, "down" if cmd.args["dy"] > 0 else "up")
+        elif cmd.verb in ("open", "press", "click", "double", "el_press"):
+            s.scroll_context.clear()
+            s.last_scroll = None
         at = reply.get("at")
         client_t = (
             float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None
@@ -544,6 +549,7 @@ def client_to_session(at, frame):
 
 
 class SessionBrain(Brain):
+    revisit = None  # an earlier view matched this user request
     recording: Recording | None = None
     _recoveries = 0
     _refused_line = None  # the last action line, when the client refused it
@@ -660,6 +666,26 @@ class SessionBrain(Brain):
         await self._start_cmd(cmd, frame)
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
+        view = self.revisit
+        if view and not self._stopping() and (cmd.verb in MUTATING or cmd.verb in ("point", "done")):
+            trail = self.executor.s.scroll_context
+            expired = not trail.sync() or view.epoch != trail.epoch
+            if expired or view.refuses(cmd):
+                if assessment:
+                    assessment.cancel()
+                self._not_run(cmd)
+                timing.extra["skipped"] = True
+                self._done_summary = None
+                self._refused_turn = True
+                view.attempts += 1
+                if view.attempts >= 3:
+                    self.killswitch.trigger("Could not verify the requested item. Please identify it again.")
+                elif expired:
+                    self.killswitch.trigger("The view changed. Please identify the item again.")
+                else:
+                    self.feedback.append("Check the current screen before acting. Scroll once or ask which item.")
+                    self.interrupt("inspect the fresh view")
+                return
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
             # one comes back through this method (cmd id, gate, client ack).
@@ -689,6 +715,14 @@ class SessionBrain(Brain):
                 # takes the overlay back instead of leaving it on that target.
                 with suppress(Exception):
                     await s.emit("computer.safety.finished", cmd_id=s.cmd_id, withdrawn=True)
+        if (view and cmd.verb in MUTATING and not timing.extra.get("error")
+                and not timing.extra.get("skipped") and timing.extra.get("verdict") != "deny"):
+            if cmd.verb == "scroll":
+                view.scrolls += 1
+                view.moved = True
+                view.previous_image = hash(frame.jpeg)
+            else:
+                self.revisit = None
         timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         if timing.extra.get("repeat_skipped") and self._refused_line == cmd.as_written:
@@ -822,7 +856,20 @@ class SessionBrain(Brain):
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
     async def _turn(self, turn):
-        result = await super()._turn(turn)
+        hint = None
+        if self.revisit:
+            frame = self.ring.newest()
+            hint = await self.revisit.prepare(frame)
+            # The planner gets only a direction and a match signal. Never
+            # replay a historical image as the current coordinate space.
+            self.hints.append(hint)
+            self.private_hints.append(hint)
+        try:
+            result = await super()._turn(turn)
+        finally:
+            if hint:
+                self.hints.remove(hint)
+                self.private_hints.remove(hint)
         await self.report_updates()
         return result
 

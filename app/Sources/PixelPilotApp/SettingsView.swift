@@ -458,7 +458,7 @@ struct SettingsView: View {
             if state.offersHandsFree {
                 Section("Hands-free Drive") {
                     Text("Speak without a wake word. While busy, Drive holds one follow-up for 45 seconds. When ready, say “run next” or “discard next”. Say “stop” to cancel and close the mic.")
-                    Text("Speech is recognized on this Mac. Your ChatGPT plan handles commands and screen context. No voice API key is needed.")
+                    Text("Speech is recognized on this Mac. Your ChatGPT plan handles commands and screen context. No voice API key is needed. With Memory on, Drive checks titles locally for 90 seconds after scrolling. Say “forget this page” to clear recent scrolls.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {

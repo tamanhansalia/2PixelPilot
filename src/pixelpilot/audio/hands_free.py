@@ -219,6 +219,8 @@ class HandsFree:
             if s.turn_busy():
                 await self.hold(text)
             else:
+                # A pointer from an earlier push-to-talk is not a fresh pointing gesture.
+                s.request_pointer = None
                 await s.heard(text)
 
     async def decode(self, phrase: Phrase):

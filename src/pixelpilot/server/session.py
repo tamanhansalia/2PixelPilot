@@ -38,6 +38,7 @@ from ..commands import PIXELS
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
+from .scroll_context import ScrollContext
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
 from ..decide import Question, get_decider
@@ -459,6 +460,7 @@ class Session:
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
+        self.scroll_context = ScrollContext(self)
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
@@ -730,6 +732,7 @@ class Session:
                 im.load()
                 w, h = im.size
         if self.frame_guard is not None and not self.frame_guard(payload):
+            self.scroll_context.clear()
             # Dropped before the ring, so no model ever sees it. A tripped
             # guard ends Live and any task at once; a frame of a new size
             # (the capture region changed) needs fresh window rects.
@@ -749,10 +752,12 @@ class Session:
         if self.cfg.ring_size:
             self._validated_jpeg = (payload, w, h)
         prev = self.ring.newest()
-        meta = {"client_ts": ts, "display": self.display}
+        if prev and (prev.width, prev.height) != (w, h):
+            self.scroll_context.clear()
+        meta = {"client_ts": ts, "display": self.display, "scroll_epoch": self.scroll_context.epoch}
         if self._frame_generation:
             meta["hold_generation"] = self._frame_generation if self.frames_held is None else -1
-        self.ring.push(
+        accepted = self.ring.push(
             Frame(
                 payload,
                 w,
@@ -763,6 +768,7 @@ class Session:
             ),
             seq=seq,
         )
+        self.scroll_context.observe(accepted)
 
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
@@ -937,6 +943,10 @@ class Session:
                     raise ValueError("invalid frame metadata")
                 for f in self.ring.latest(self.cfg.ring_size):
                     if f.seq == d["seq"]:
+                        if "display" in d and f.seq == self.ring.seq and self.display != d["display"]:
+                            self.scroll_context.clear()
+                            self.display = d["display"]
+                            f.meta["scroll_epoch"] = self.scroll_context.epoch
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
@@ -1019,7 +1029,11 @@ class Session:
                 self.state.pop("ax_focus", None)
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
+                previous_app = self.state.pop("frontmost_app", None)
                 self.state.pop("frontmost_bundle", None)
+                if previous_app != d.get("frontmost_app"):
+                    self.last_scroll = None
+                gesture = d.pop("user_scroll", None)
                 # And for a hold: the model reads the state as a hint, and a
                 # window that is back is not away any more.
                 self.state.pop("frames_held", None)
@@ -1033,6 +1047,9 @@ class Session:
                         self.mode = "dry-run"
                         if isinstance(self.live, hands_free.HandsFree):
                             await self.live_stop()
+                self.scroll_context.sync()
+                if gesture in ("up", "down") and not self.turn_busy():
+                    self.scroll_context.before(self.ring.newest(), gesture, manual=True)
             case "computer.command.results":
                 for r in d["results"]:
                     # A result without a command id answers nothing this
@@ -1060,6 +1077,7 @@ class Session:
                         raise ValueError("invalid memory")
                     self.recall.turn(d["enabled"])
                 self.memory = text.strip()
+                self.scroll_context.sync()
                 if not self.memory_on:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
                 # The app syncs memory only after it accepted session.created's
@@ -1273,6 +1291,7 @@ class Session:
 
     def forget_history(self):
         """The user cleared the memory: the tasks of this session go too."""
+        self.scroll_context.clear()
         self._history.clear()
         self.guide_history.clear()
 
@@ -1333,6 +1352,11 @@ class Session:
         delegation and MCP clients are still refused (they watch or poll the
         task they asked for), and so are instant commands and routines (they
         run as themselves, now or never)."""
+        if user and key is None and self.mode == "drive" and text.casefold().strip(" .!?") == "forget this page":
+            self.scroll_context.clear()
+            self.last_scroll = None
+            await self.emit("say", text="Cleared recent scrolls.")
+            return
         if user and provider is None and (said := self.recall.command(text)) is not None:
             return await self.tell_memory(said, text, key)
         if (
@@ -1350,6 +1374,9 @@ class Session:
         if key is None and (listed := queue.split(text)) is not None:
             return await self.start_list(listed, mode, provider, decider, user)
         self.validate_mode(mode or self.mode)
+        if mode and mode != self.mode:
+            self.last_scroll = None
+            self.scroll_context.clear()
         if mode and mode != "drive" and isinstance(self.live, hands_free.HandsFree):
             await self.live_stop()
         routine = None
@@ -1370,6 +1397,12 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
+            if user and intent and self.scroll_context.steps:
+                if (intent.kind == "open" and self.scroll_context.matches_name(intent.text)
+                        and not text.rstrip(" .!?").lower().endswith((" app", " application", " folder"))):
+                    intent = None
+                elif intent.kind == "click" and not self.request_pointer and text.strip(" .!?").lower().endswith((" it", " that")):
+                    intent = None
             if intent is not None:
                 if intent.kind == "type":
                     # "type hunter2": the task title holds the value; it is stored as its length.
@@ -1682,6 +1715,9 @@ class Session:
                 self.planning = b
                 try:
                     if routine is None:
+                        planner_name = getattr(getattr(b, "provider", None), "name", "")
+                        if t.id in self.user_tasks and self.scroll_context.steps and planner_name.startswith("chatgpt:"):
+                            b.revisit = await self.scroll_context.lookup(t.title)
                         result = await b.run(t.title)
                     else:
                         result = await routines.replay(b, routine)
@@ -1877,11 +1913,13 @@ class Session:
                 hint = self.open_not_found_hint(intent) if code == "open_not_found" else None
                 # The immediate error may contain a target name. Keep a known
                 # category in History, even when this command skipped the planner.
-                declined = b.gate.confirmation_failure if b.gate.asked_cmd == self.cmd_id else None
+                declined = (b.gate.confirmation_failure if b.gate.asked_cmd is not None
+                            and b.gate.asked_cmd == getattr(self, "cmd_id", None) else None)
                 reason = declined or self.INSTANT_ERRORS.get(code) or refusal_reason(
                     why, bool(failed and failed[0].extra.get("verdict") == "deny")
                 )
-                self.tasks.note(reason, t.id)
+                if not b.cfg.guide:  # Guide already recorded the verb and refusal above.
+                    self.tasks.note(reason, t.id)
                 why = declined or hint or self.INSTANT_ERRORS.get(code, why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
@@ -2034,6 +2072,8 @@ class Session:
 
     async def live_stop(self, notify=True, *, disconnected=False, reason: str | None = None):
         agent, self.live = self.live, None
+        if isinstance(agent, hands_free.HandsFree):
+            self.scroll_context.clear()
         if agent is None:
             return
         starts = self.live_starts
@@ -2167,6 +2207,8 @@ class Session:
         return self.job
 
     async def stop(self, notify=True):
+        self.scroll_context.clear()
+        self.last_scroll = None
         self.stopping = True
         try:
             cancelled = []
@@ -2296,6 +2338,9 @@ class Session:
                 self.validate_mode(args["mode"])
                 if args["mode"] != "drive" and isinstance(self.live, hands_free.HandsFree):
                     await self.live_stop()
+                if self.mode != args["mode"]:
+                    self.last_scroll = None
+                    self.scroll_context.clear()
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":

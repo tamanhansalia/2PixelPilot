@@ -10,6 +10,21 @@ public final class UserInputTap {
     public var onDecision: ((InputArbiter.Decision, ObservedInput) -> Void)?
     /// Every Esc the user presses (not ours): stops speech and clears ink.
     public var onEscape: (() -> Void)?
+    /// Direction only, at the start of a gesture and occasionally during long scrolls.
+    var onScroll: ((String) -> Void)?
+    private var lastScroll: (time: Double, direction: String)?
+
+    func wheel(_ event: CGEvent, at time: Double) {
+        guard onScroll != nil, event.getIntegerValueField(.eventSourceUserData) != PixelPilot.eventTag else { return }
+        let points = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+        let delta = points == 0 ? event.getIntegerValueField(.scrollWheelEventDeltaAxis1) : points
+        guard delta != 0 else { return }
+        let direction = delta < 0 ? "down" : "up"
+        if let lastScroll, direction == lastScroll.direction, time - lastScroll.time < 0.65 { return }
+        lastScroll = (time, direction)
+        onScroll?(direction)
+    }
+
     /// Whether the session is planning or running a command the user can interrupt.
     public var agentBusy: () -> Bool = { false }
     public private(set) var arbiter = InputArbiter()
@@ -90,6 +105,7 @@ public final class UserInputTap {
                 if let t = me.tap { CGEvent.tapEnable(tap: t, enable: true) }
             } else if let o = UserInputTap.observe(type, event, time: me.clock.now()) {
                 me.handle(o)
+                if type == .scrollWheel, !o.isOurs { me.wheel(event, at: o.time) }
             }
             return Unmanaged.passUnretained(event)
         }

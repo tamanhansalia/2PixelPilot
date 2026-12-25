@@ -59,7 +59,7 @@ _POLITE = re.compile(rf"^(?:please\s+|(?:hey\s+)?{SPOKEN_NAME}[,\s]+|can you\s+|
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
 _SCROLL = re.compile(
-    r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
+    r"^scroll\s+(?:(?:it|this|the page|back)\s+)?(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
 )
 _NUM = {"a": 1, "one": 1, "1": 1, "two": 2, "three": 3, "four": 4, "five": 5}
@@ -287,10 +287,25 @@ def match(
             or not _OPEN_NAME.match(name)
             or _ARTICLE.match(name)
             or _TASKY.search(name)
+            # Descriptions of page content must not launch an app or folder.
+            or re.search(r"\b(?:above|below|earlier|previous|upper|lower|video|trailer|thumbnail|poster|link|result|one)$", name, re.I)
             or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
         ):
             return None
         return Intent("open", text=name)
+
+    # A short follow-up keeps the direction and distance of a recent
+    # scroll. Explicit direction always wins. Never trim a longer task.
+    if re.fullmatch(r"scroll(?: (?:it|this|the page))?(?: (?:again|more|back|a bit|a little))?", low):
+        small = low.endswith(("a bit", "a little"))
+        if last_scroll is not None and now is not None:
+            t, dx, dy = last_scroll
+            if 0 <= now - t <= REPEAT_WINDOW_S and (dx or dy):
+                sign = -1 if low.endswith("back") else 1
+                return Intent("repeat", dx=sign * dx, dy=sign * dy, scale=0.5 if small else 1.0)
+        if low.endswith(("back", "again", "more")):
+            return None
+        return Intent("scroll", dy=NOTCH_PX if small else NOTCH_PX * DEFAULT_NOTCHES)
 
     m = _SCROLL.match(low)
     if m:

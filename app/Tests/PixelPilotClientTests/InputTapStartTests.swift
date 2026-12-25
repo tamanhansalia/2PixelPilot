@@ -45,3 +45,23 @@ import Testing
         session.close()
     }
 }
+
+@Test func wheelReportsOnlyUserDirectionAndCoalescesMomentum() throws {
+    let tap = UserInputTap(clock: SessionClock())
+    var gestures: [String] = []
+    tap.onScroll = { gestures.append($0) }
+    let ours = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                     wheel1: -30, wheel2: 0, wheel3: 0))
+    ours.setIntegerValueField(.eventSourceUserData, value: PixelPilot.eventTag)
+    tap.wheel(ours, at: 0)
+    #expect(gestures.isEmpty)
+    let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                     wheel1: -30, wheel2: 0, wheel3: 0))
+    wheel.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: -30)
+    tap.wheel(wheel, at: 1)
+    tap.wheel(wheel, at: 1.1)
+    tap.wheel(wheel, at: 2)
+    wheel.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: 12)
+    tap.wheel(wheel, at: 2.1)
+    #expect(gestures == ["down", "down", "up"])
+}

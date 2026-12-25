@@ -307,6 +307,15 @@ public final class ClientSession {
             t.onDecision = { [weak self] d, _ in
                 DispatchQueue.main.async { self?.userInput(d) }
             }
+            t.onScroll = { [weak self] direction in
+                // Never wait for AX, recognition or a reply on the event tap.
+                DispatchQueue.main.async {
+                    guard let self, self.brainVerified, self.config.ownerToken != nil,
+                          self.config.mode == .drive, self.config.driveConsent,
+                          self.scrollMemoryEnabled, !self.stopped, !self.busy, self.framesHeld == nil else { return }
+                    self.publishState(manualScroll: direction)
+                }
+            }
             t.onEscape = { [weak self] in
                 DispatchQueue.main.async { self?.escapePressed() }
             }
@@ -780,14 +789,18 @@ public final class ClientSession {
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
+    private var scrollMemoryEnabled = false
+
     /// Planner context from the local memory ("" clears it on the brain).
     public func setMemory(_ text: String) {
+        scrollMemoryEnabled = !text.isEmpty
         send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
     }
 
     /// The Memory switch, for a brain that keeps the memory itself
     /// (`session.created.memory`). It is off there until this turns it on.
     public func setMemory(enabled: Bool) {
+        scrollMemoryEnabled = enabled
         send(EventType.memorySet, ["text": "", "enabled": .bool(enabled)] as JSONValue)
     }
 
@@ -1025,7 +1038,7 @@ public final class ClientSession {
         publishState(force: true)
     }
 
-    func publishState(force: Bool = false) {
+    func publishState(force: Bool = false, manualScroll: String? = nil) {
         guard mayTalk else { return }
         let front = Apps.frontmost
         let p = Displays.pointer
@@ -1069,11 +1082,12 @@ public final class ClientSession {
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
-        guard coarse != lastState else { return }
+        guard manualScroll != nil || coarse != lastState else { return }
         lastState = coarse
         var data = (try? JSONValue.from(s)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            if let manualScroll { o["user_scroll"] = .string(manualScroll) }
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))
