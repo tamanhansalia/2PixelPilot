@@ -74,6 +74,14 @@ struct SettingsView: View {
         }
         .tint(P.action)
         .frame(width: 720, height: 540)
+        .onAppear { openRequestedPane() }
+        .onChange(of: state.settingsPaneRequest) { _, _ in openRequestedPane() }
+    }
+
+    func openRequestedPane() {
+        guard let name = state.settingsPaneRequest else { return }
+        if let p = Pane.allCases.first(where: { String(describing: $0) == name }) { pane = p }
+        state.settingsPaneRequest = nil
     }
 
     /// The app and how it is doing, at the top of the sidebar (like the
@@ -135,11 +143,27 @@ struct SettingsView: View {
                     Text("Show the companion")
                     Text("The pointer that shows where 2PixelPilot is working.")
                 }
-                Toggle(isOn: $state.drawingOn) {
-                    Text("Draw on my screen")
-                    Text("Boxes, arrows and short notes. Esc clears them.")
+                Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                    .disabled(!state.showBuddy)
+                Picker("Pointer speed", selection: $state.cursorSpeed) {
+                    Text("Slow").tag(Theme.Buddy.Speed.slow)
+                    Text("Normal").tag(Theme.Buddy.Speed.normal)
+                    Text("Fast").tag(Theme.Buddy.Speed.fast)
                 }
-            } header: { Text("On Screen") }
+                .pickerStyle(.segmented)
+                .disabled(!state.showBuddy)
+            } header: { Text("Companion") }
+            Section {
+                Toggle(isOn: $state.drawingOn) {
+                    Text("Let 2PixelPilot draw on my screen")
+                    Text("Boxes, arrows, numbered steps, notes and written answers. Esc clears them; click one to dismiss it.")
+                }
+                Toggle(isOn: $state.drawingsVisible) {
+                    Text("Let the model see its drawings")
+                    Text("On: the drawings are in the screenshots, so the model can check where it drew. Private mode never includes them.")
+                }
+                .disabled(!state.drawingOn)
+            } header: { Text("Drawing on Screen") }
             shortcutsSection
             Section {
                 LabeledContent {
@@ -218,6 +242,9 @@ struct SettingsView: View {
                         state.companion.stop = s
                     }
                 }
+            }
+            LabeledContent("Confirm / cancel") {
+                HStack(spacing: 6) { Keycap(text: "Return"); Keycap(text: "Esc") }
             }
             if let note = state.shortcutNote { Text(note).foregroundStyle(P.cutaway) }
             if state.companion.talk != .defaultTalk {
@@ -364,6 +391,7 @@ struct SettingsView: View {
                 })) {
                     ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
                 }
+                LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(.callout.monospaced()).foregroundStyle(.secondary) }
             } header: {
                 Text("Input")
             } footer: {
@@ -402,6 +430,15 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(!state.voiceOn)
+                LabeledContent("Rate") {
+                    HStack(spacing: 8) {
+                        Text("Slow").font(.caption).foregroundStyle(.secondary)
+                        Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
+                            .accessibilityLabel("Speech rate")
+                        Text("Fast").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!state.voiceOn)
                 LabeledContent("Test") {
                     Button("Play Sample") { state.playTestReply() }
                         .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
@@ -417,8 +454,33 @@ struct SettingsView: View {
                         : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            liveSection
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
+    }
+
+    /// Live mode's own voice model (not the planner): which one, and its key.
+    var liveSection: some View {
+        let spec = state.liveSpec
+        let choice = LiveProviders.choices.first { $0.spec == spec } ?? LiveProviders.choices[0]
+        return Section {
+            Picker(selection: Binding(get: { spec }, set: { new in
+                guard new != spec else { return }
+                state.liveProvider = new
+                state.brainSettingsChanged()  // the brain gets that model's key
+            })) {
+                ForEach(LiveProviders.choices, id: \.spec) { c in Text(c.name).tag(c.spec) }
+            } label: {
+                Text("Live voice")
+                Text("Live talks with you hands-free. It uses its own voice model, not the model that plans each step.")
+            }
+            keyRow(choice.company, account: choice.keyAccount)
+        } header: {
+            Text("Live Mode")
+        } footer: {
+            Text("While Live is on, your voice and screen stream to \(choice.company == "Gemini" ? "Google" : "OpenAI"). A ChatGPT plan cannot run Live: it needs a Gemini or OpenAI API key.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     // MARK: - Privacy & Safety
@@ -428,9 +490,29 @@ struct SettingsView: View {
             LabeledContent("Mode") {
                 ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).fixedSize()
             }
+            LabeledContent {
+                HStack(spacing: 8) {
+                    Text("Careful").font(.caption).foregroundStyle(.secondary)
+                    Slider(value: $state.speed, in: 0...1, step: 0.5).frame(width: 150)
+                        .accessibilityLabel("Speed")
+                    Text("Fast").font(.caption).foregroundStyle(.secondary)
+                }
+            } label: {
+                Text("Speed")
+                Text("Careful waits for the screen to settle after every step.")
+            }
             Toggle(isOn: $state.confirmRisky) {
                 Text("Ask before sending, deleting, paying or entering a password")
                 Text("Off: it still asks before quitting an app or closing a window or tab.")
+            }
+            LabeledContent {
+                HStack(spacing: 6) {
+                    Text("\(state.countdown) s").monospacedDigit().foregroundStyle(.secondary)
+                    Stepper("Countdown", value: $state.countdown, in: 1...10).labelsHidden()
+                }
+            } label: {
+                Text("Countdown")
+                Text("How long a confirmation waits. If you don't choose Now, 2PixelPilot does not do it.")
             }
             Toggle(isOn: $state.driveConsent) {
                 Text("Allow Drive mode")
@@ -462,6 +544,14 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Sent to") { Text(state.sendingText).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
+                Toggle(isOn: $state.hidePasswordManagers) {
+                    Text("Hide password managers")
+                    Text("On: the visible part of 1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access, Passwords and password prompt windows is black in every frame. Browser extension popups are not covered.")
+                }
+                Toggle(isOn: $state.letModelSeePixelPilot) {
+                    Text("Let the model see 2PixelPilot")
+                    Text("Off: the companion, pills and popover are hidden from screen capture.")
+                }
             } header: {
                 Text("What Leaves Your Mac")
             } footer: {
@@ -469,7 +559,9 @@ struct SettingsView: View {
                     Text(state.captureMode == .screen
                          ? "Every window on the display you are using streams to the model while 2PixelPilot runs, plus your voice and the text of the app you are using."
                          : "Only that app's windows are sent; everything else is blacked out, and 2PixelPilot reads and acts in that app only.")
-                    Text("Password managers and password prompts are always blacked out. 2PixelPilot's own windows are never sent.")
+                    Text((state.hidePasswordManagers ? "Password managers and password prompts are blacked out. "
+                                                     : "Password managers are not hidden. ")
+                         + (state.letModelSeePixelPilot ? "2PixelPilot's own windows are sent too." : "2PixelPilot's own windows are never sent."))
                     if state.companion.memoryEnabled {
                         Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
                     }

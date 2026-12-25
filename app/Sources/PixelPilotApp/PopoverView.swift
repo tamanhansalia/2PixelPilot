@@ -259,7 +259,13 @@ struct PopoverView: View {
                     Text("Mode")
                     Spacer(minLength: 8)
                     Picker("Mode", selection: Binding(get: { state.mode }, set: { m in
-                        if m != .drive || state.driveConsent { state.mode = m }
+                        if m != .drive || state.driveConsent {
+                            state.mode = m
+                        } else {
+                            // Drive is its own opt-in: open the page with its switch.
+                            state.settingsPaneRequest = "privacy"
+                            openSettings()
+                        }
                     })) {
                         ForEach(InputMode.allCases, id: \.self) { m in
                             Text(m == .drive && !state.driveConsent ? "Drive (off)" : m.title).tag(m)

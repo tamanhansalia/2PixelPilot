@@ -143,6 +143,19 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 /// the offline fake stay reachable from `pixelpilot-client` for development only.
 public enum LiveProviders {
     public static let appDefault = "gemini-live:gemini-live-1"
+    public static let openAIRealtime = "openai-realtime:gpt-realtime-2.1"
+
+    /// The Live models offered in Settings > Voice, with whose key each needs.
+    public static let choices: [(spec: String, name: String, company: String, keyAccount: String)] = [
+        (appDefault, "Gemini Live", "Gemini", "GEMINI_API_KEY"),
+        (openAIRealtime, "OpenAI Realtime", "OpenAI", "OPENAI_API_KEY"),
+    ]
+
+    /// With nothing picked: Gemini Live, or OpenAI Realtime when only an
+    /// OpenAI key is saved, so Live works with the key there is.
+    public static func automatic(geminiKey: Bool, openAIKey: Bool) -> String {
+        !geminiKey && openAIKey ? openAIRealtime : appDefault
+    }
     public static let appVendors: Set<String> = ["gemini-live", "gemini", "gemini-duplex", "openai-realtime", "realtime", "openai"]
 
     /// `spec` when the app may use it, else the default.

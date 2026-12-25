@@ -89,7 +89,8 @@ def live_start_reason(exc: BaseException, spec: str) -> str:
     vendor = split_spec(spec)[0] if ":" in spec else spec
     if vendor in LIVE_KEYS and text.startswith("no ") and "API key" in text:
         company, account = LIVE_KEYS[vendor]
-        return f"Live needs a {company} API key: add one in Settings > Models ({account}), then turn Live on again"
+        return (f"Live needs a {company} API key: add one in Settings > Models ({account}), "
+                "or pick another Live voice in Settings > Voice, then turn Live on again")
     return " ".join(redact(f"{type(exc).__name__}: {text}").split())[:300]
 
 

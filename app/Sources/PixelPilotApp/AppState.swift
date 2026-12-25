@@ -388,6 +388,15 @@ final class AppState: ObservableObject {
         }
     }
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
+    /// The Live model in use: the one picked in Settings > Voice; with no
+    /// pick, Gemini Live, or OpenAI Realtime when only an OpenAI key is saved
+    /// (a ChatGPT plan cannot run Live).
+    var liveSpec: String {
+        if defaults.string(forKey: "liveProvider") != nil { return LiveProviders.forApp(liveProvider) }
+        return LiveProviders.automatic(geminiKey: keyIsSaved("GEMINI_API_KEY"), openAIKey: keyIsSaved("OPENAI_API_KEY"))
+    }
+    /// A Settings page another window asks for (the popover's Drive, for one).
+    @Published var settingsPaneRequest: String?
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
     /// "Use my ChatGPT plan": is the user's Codex CLI there and signed in (category only).
@@ -536,19 +545,16 @@ final class AppState: ObservableObject {
         }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
-        // No longer in Settings: always the defaults, whatever an older
-        // version saved (password managers are always hidden, for one). The
-        // saved values are read by nothing and left in place, so going back
-        // to an older version brings back what the user had chosen.
-        countdown = 3
+        let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
+        countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        followCursor = true
-        speed = 0.5
-        letModelSeePixelPilot = false
-        hidePasswordManagers = true
+        followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        speed = d.object(forKey: "speed") as? Double ?? 0.5
+        letModelSeePixelPilot = d.bool(forKey: "seePixelPilot")
+        hidePasswordManagers = d.object(forKey: "hidePasswordManagers") as? Bool ?? true
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
-        drawingsVisible = true
-        cursorSpeed = .normal
+        drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
+        cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
         onboarded = d.bool(forKey: "onboarded")
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
@@ -564,7 +570,7 @@ final class AppState: ObservableObject {
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
         voiceEngine = SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system  // cloud is opt-in
         voiceName = d.string(forKey: "voiceName") ?? ""
-        voiceRate = 0.5
+        voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         // Only the app's own store reads and writes the task history file: a
         // test's AppState never touches the user's history (public #1445).
@@ -640,7 +646,7 @@ final class AppState: ObservableObject {
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? liveSpec : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
@@ -751,7 +757,7 @@ final class AppState: ObservableObject {
     /// of that process only: the selected provider's, the Live model's, and
     /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
     var keyAccountsForBrain: [String] {
-        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
+        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: liveSpec)
     }
 
     /// What to say when the app uses a brain it did not start.
@@ -1105,7 +1111,7 @@ final class AppState: ObservableObject {
             // A reconnect keeps Live on, unless the voice now stays on this Mac.
             if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal {
                 self.liveRan = false
-                s.startLive(provider: LiveProviders.forApp(self.liveProvider))
+                s.startLive(provider: self.liveSpec)
             } else if self.live {
                 self.endLive(notify: false)
             }
@@ -1478,7 +1484,7 @@ final class AppState: ObservableObject {
         live = true
         liveDetail = "Starting"
         liveRan = false
-        if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
+        if let session, status == .connected { session.startLive(provider: liveSpec) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
     }
 

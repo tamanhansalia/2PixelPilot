@@ -42,6 +42,15 @@ import Testing
         #expect(LiveProviders.forApp("gemini-live:gemini-4-live") == "gemini-live:gemini-4-live")
     }
 
+    @Test func withNothingPickedLiveUsesTheKeyThereIs() {
+        // A ChatGPT plan cannot run Live: with only an OpenAI key, OpenAI Realtime.
+        #expect(LiveProviders.automatic(geminiKey: false, openAIKey: true) == LiveProviders.openAIRealtime)
+        #expect(LiveProviders.automatic(geminiKey: true, openAIKey: true) == LiveProviders.appDefault)
+        #expect(LiveProviders.automatic(geminiKey: false, openAIKey: false) == LiveProviders.appDefault)
+        // Every choice offered in Settings is one the app may start.
+        for c in LiveProviders.choices { #expect(LiveProviders.forApp(c.spec) == c.spec) }
+    }
+
     @Test func defaultIsGeminiLive1AndDuplexIsAChoice() {
         #expect(LiveProviders.appDefault == "gemini-live:gemini-live-1")
         #expect(LiveProviders.forApp("gemini-duplex:gemini-live-duplex-1") == "gemini-duplex:gemini-live-duplex-1")
