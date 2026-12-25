@@ -32,16 +32,18 @@ enum OB {
         })
     }
 
-    static let ink = color(inkHex)
-    static let ink2 = color(ink2Hex)
-    static let surface = color(surfaceHex)
-    static let card = color(cardHex)
+    // System colours, so the setup window sits in macOS (and its glass) like
+    // Settings does. The hex pairs above stay for the contrast tests.
+    static let ink = Color.primary
+    static let ink2 = Color.secondary
+    static let surface = Color(nsColor: .windowBackgroundColor)
+    static let card = Color(nsColor: .quaternarySystemFill)
     static let cardOn = color(cardOnHex)
     static let action = color(actionHex)
     static let actionText = color(actionTextHex)
     static let accentText = color(accentTextHex)
     static let ok = color(okHex)
-    static let line = color(lineHex)
+    static let line = Color(nsColor: .separatorColor)
     static let heroInk = color(heroInkHex)
 
     /// Text drawn on a background; the contrast test walks this list.

@@ -50,7 +50,7 @@ struct SettingsView: View {
     @ViewState var keyDraft = KeychainDraft()
 
     var body: some View {
-        NavigationSplitView {
+        GlassSidebarLayout(width: 226) {
             List(selection: $pane) {
                 appCard.padding(.bottom, 6)
                 ForEach(Pane.allCases) { p in
@@ -59,7 +59,7 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(210)
+            .scrollContentBackground(.hidden)
         } detail: {
             Group {
                 switch pane ?? .general {

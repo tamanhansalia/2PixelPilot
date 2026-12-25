@@ -36,7 +36,7 @@ enum AppRender {
         for (name, make) in shots {
             for dark in [false, true] {
                 let file = out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
-                if let png = snapshot(make(), dark: dark), (try? png.write(to: file)) != nil {
+                if let png = snapshot(make(), dark: dark, titled: name != "popover"), (try? png.write(to: file)) != nil {
                     print("wrote \(file.path)")
                 } else {
                     print("failed \(file.path)")
@@ -59,13 +59,21 @@ enum AppRender {
     }
 
     /// One view at its own size in a window off every screen, as PNG at 2x.
-    static func snapshot(_ view: some View, dark: Bool, size: CGSize? = nil) -> Data? {
+    static func snapshot(_ view: some View, dark: Bool, size: CGSize? = nil, titled: Bool = true) -> Data? {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         NSApplication.shared.appearance = appearance
         let host = NSHostingView(rootView: view)
         let fit = size ?? host.fittingSize
         let w = FrontWindow(contentRect: NSRect(x: -20000, y: -20000, width: fit.width, height: fit.height),
-                            styleMask: [.borderless], backing: .buffered, defer: false)
+                            styleMask: titled ? [.titled, .closable, .miniaturizable, .fullSizeContentView] : [.borderless],
+                            backing: .buffered, defer: false)
+        if titled {
+            // As the app's own windows: buttons on the content, no title text.
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            AppWindows.addToolbar(w)
+            w.setContentSize(fit)
+        }
         w.appearance = appearance
         w.backgroundColor = dark ? NSColor(hex: 0x262624) : NSColor(hex: 0xFAF9F5)
         w.contentView = host
@@ -74,7 +82,19 @@ enum AppRender {
         // Let SwiftUI lay out, load lists and run its first updates.
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
         host.layoutSubtreeIfNeeded()
-        return png(of: host)
+        return windowPNG(w) ?? png(of: host)
+    }
+
+    /// The window as the window server composites it, Liquid Glass included
+    /// (a layer render leaves glass out). Only this app's own window is read.
+    static func windowPNG(_ w: NSWindow) -> Data? {
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        let capture = unsafeBitCast(sym, to: Capture.self)
+        // optionIncludingWindow; boundsIgnoreFraming | bestResolution
+        guard let image = capture(.null, 1 << 3, UInt32(w.windowNumber), (1 << 0) | (1 << 3))?.takeRetainedValue(),
+              image.width > 1 else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 
     /// The view's layers drawn into a 2x bitmap: AppKit draws filled

@@ -183,6 +183,15 @@ public struct FloatingSurface<S: Shape>: ViewModifier {
     public func body(content: Content) -> some View {
         let solid = Theme.Accessibility.reduceTransparency || Theme.Accessibility.increaseContrast
             || ProcessInfo.processInfo.environment["PIXELPILOT_SOLID"] == "1"
+        if #available(macOS 26, *), !solid {
+            // Liquid Glass: the system draws the edge, depth and light.
+            content.glassEffect(.regular, in: shape)
+        } else {
+            materialSurface(content, solid: solid)
+        }
+    }
+
+    func materialSurface(_ content: Content, solid: Bool) -> some View {
         content
             .background {
                 if solid {

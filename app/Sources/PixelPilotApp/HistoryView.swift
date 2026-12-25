@@ -37,17 +37,19 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                ForEach(groups, id: \.0) { g in
-                    Section(g.0) {
-                        ForEach(g.1) { t in row(t).tag(t.id) }
+        GlassSidebarLayout(width: 266) {
+            VStack(spacing: 6) {
+                SearchField(text: $query).padding(.horizontal, 10)
+                List(selection: $selection) {
+                    ForEach(groups, id: \.0) { g in
+                        Section(g.0) {
+                            ForEach(g.1) { t in row(t).tag(t.id) }
+                        }
                     }
                 }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.sidebar)
-            .searchable(text: $query, placement: .sidebar, prompt: "Search")
-            .navigationSplitViewColumnWidth(250)
         } detail: {
             if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
                 detail(t)

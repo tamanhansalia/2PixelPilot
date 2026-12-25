@@ -100,3 +100,77 @@ func formatDuration(_ s: Double) -> String {
     if s < 3600 { return String(format: "%.0f min", s / 60) }
     return String(format: "%.0f h", s / 3600)
 }
+
+// MARK: - Liquid Glass
+
+extension View {
+    /// A pane that floats above the window (a sidebar, a bar of buttons):
+    /// Liquid Glass on macOS 26 and later, a material before.
+    @ViewBuilder func glassPane<S: Shape>(_ shape: S) -> some View {
+        if #available(macOS 26, *) {
+            glassEffect(.regular, in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
+        }
+    }
+
+    /// A button on a floating pane: the glass button styles on macOS 26 and
+    /// later (the prominent one takes the tint), bordered ones before.
+    @ViewBuilder func glassButton(prominent: Bool = false) -> some View {
+        if #available(macOS 26, *) {
+            // Plain glass takes no tint: only the prominent one is clay.
+            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass).tint(nil) }
+        } else {
+            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
+        }
+    }
+}
+
+/// A window with a sidebar floating on Liquid Glass, as in System Settings
+/// on macOS 26: the window buttons sit on the glass, the page on the right.
+struct GlassSidebarLayout<Sidebar: View, Detail: View>: View {
+    var width: CGFloat
+    @ViewBuilder var sidebar: Sidebar
+    @ViewBuilder var detail: Detail
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .padding(.top, 46)  // under the window buttons
+                .frame(maxHeight: .infinity, alignment: .top)
+                .glassPane(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(8)
+                .frame(width: width)
+                .ignoresSafeArea(.container, edges: .top)
+            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// The standard search field (AppKit's), for a sidebar.
+struct SearchField: NSViewRepresentable {
+    @Binding var text: String
+    var prompt = "Search"
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let f = NSSearchField()
+        f.placeholderString = prompt
+        f.delegate = context.coordinator
+        f.sendsSearchStringImmediately = true
+        return f
+    }
+
+    func updateNSView(_ f: NSSearchField, context: Context) {
+        if f.stringValue != text { f.stringValue = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        func controlTextDidChange(_ note: Notification) {
+            if let f = note.object as? NSSearchField { text.wrappedValue = f.stringValue }
+        }
+    }
+}

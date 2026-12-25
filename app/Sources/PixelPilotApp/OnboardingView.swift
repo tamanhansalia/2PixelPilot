@@ -60,14 +60,12 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            OB.surface
             stepPage
                 .id(flow.step)
                 .transition(pageTransition)
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .tint(OB.action)
-        .ignoresSafeArea()
         .onAppear {
             perms.poll()
             mic.refresh()
@@ -171,9 +169,9 @@ struct OnboardingView: View {
     /// Installer-style: the steps down the left, the page on the right, and
     /// Back and Continue at the bottom right.
     var stepPage: some View {
-        HStack(spacing: 0) {
-            sidebar.frame(width: Self.sidebarWidth)
-            Divider()
+        GlassSidebarLayout(width: Self.sidebarWidth) {
+            sidebar
+        } detail: {
             VStack(spacing: 0) {
                 scrolling {
                     VStack(alignment: .leading, spacing: 0) {
@@ -189,12 +187,11 @@ struct OnboardingView: View {
                         stepBody.padding(.top, 18)
                     }
                     .padding(.horizontal, 32)
-                    .padding(.top, 30)
+                    .padding(.top, 6)
                     .padding(.bottom, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Divider()
-                footer.padding(.horizontal, 24).padding(.vertical, 14)
+                footer.padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 18)
             }
         }
     }
@@ -238,11 +235,9 @@ struct OnboardingView: View {
                 .font(.caption).foregroundStyle(OB.ink2)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 28)
-        .padding(.bottom, 18)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 14)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(OB.card)
     }
 
     enum StepState { case done, current, upcoming }
@@ -275,7 +270,7 @@ struct OnboardingView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 7).fill(s == .current ? OB.surface : Color.clear))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(s == .current ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.clear)))
     }
 
     var progressLabel: String {
@@ -312,12 +307,13 @@ struct OnboardingView: View {
             Spacer()
             if flow.canGoBack {
                 Button("Back") { move { $0.back() } }
+                    .glassButton()
                     .controlSize(.large)
                     .keyboardShortcut(.cancelAction)
                     .obControl("Back", hint: "Goes to the previous step. Esc also goes back.")
             }
             Button(primaryTitle) { primary() }
-                .buttonStyle(.borderedProminent)
+                .glassButton(prominent: true)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!primaryEnabled)

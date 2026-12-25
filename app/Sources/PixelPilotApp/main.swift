@@ -257,10 +257,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let screens = NSScreen.screens
         let pointer = CommandBox.visibleFrame(at: NSEvent.mouseLocation, screens: screens.map { ($0.frame, $0.visibleFrame) })
         guard let screen = screen ?? screens.first(where: { $0.visibleFrame == pointer }) ?? NSScreen.main else { return }
-        let host = NSHostingController(rootView: commandView(on: screen).background(P.surface))
+        let host = NSHostingController(rootView: commandView(on: screen))
         host.sizingOptions = [.preferredContentSize]
         host.view.setFrameSize(host.preferredContentSize)  // placed from its real size, as the popover
         let p = NSPanel(contentViewController: host)
+        if #available(macOS 26, *), !Theme.Accessibility.reduceTransparency {
+            // Liquid Glass like the menu-bar popover, not a solid sheet.
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = 16
+            glass.contentView = host.view
+            p.contentView = glass
+            p.isOpaque = false
+            p.backgroundColor = .clear
+        } else {
+            host.view.wantsLayer = true
+            host.view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
         p.styleMask = [.titled, .closable, .fullSizeContentView]
         p.title = AppIdentity.current.name
         p.titleVisibility = .hidden
@@ -475,13 +487,22 @@ enum AppWindows {
         if name == "onboarding" {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
+            addToolbar(w)
         }
         if name == "settings" || name == "history" {
             // Quiet chrome like the mock: no visible title, content runs under the bar.
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
+            addToolbar(w)
         }
         return w
+    }
+
+    /// An empty unified toolbar: it sets the window buttons in from the
+    /// corner, onto the floating glass sidebar, as in System Settings.
+    static func addToolbar(_ w: NSWindow) {
+        w.toolbar = NSToolbar(identifier: "\(w.title).toolbar")
+        w.toolbarStyle = .unified
     }
 }
 
