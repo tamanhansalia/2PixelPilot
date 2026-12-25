@@ -202,9 +202,9 @@ pixelpilot memory remove 4                                               # or: p
 
 Select **ChatGPT plan**, sign in to Codex and enable **Drive**. Under **Settings > Voice**, download an on-device speech model such as Parakeet v3. In the command box, turn on **Hands-free**. This requires the local brain started by the Mac app and microphone permission. No Gemini or OpenAI voice API key is needed.
 
-Say **“Pilot, read the title of this window”** in one phrase, then pause. Wait for the task to finish and start the next request with **“Pilot”** again. To stop the task and close the mic, say **“stop”**, use **Stop** or press **Esc twice**. The Hands-free switch closes the mic. Listening also ends on disconnect and when leaving Drive.
+Say **“read the title of this window”** in one phrase, then pause: no wake word is needed. Starting with **“Pilot”** also works and the name is dropped. Wait for the task to finish before the next request. To stop the task and close the mic, say **“stop”**, use **Stop** or press **Esc twice**. The Hands-free switch closes the mic. Listening also ends on disconnect and when leaving Drive.
 
-The Mac transcribes speech locally and ignores unaddressed conversation except for stop words. Recognized requests follow the usual Drive rules, including confirmations. Codex receives task text and the screen context shared for the task. Anyone within earshot can say the wake word, so turn the mic off when you leave. Cloud Live is a separate option in other modes.
+The Mac transcribes speech locally. Single words that are not commands and filler such as “thank you” start nothing; any other phrase the microphone hears is taken as a request, so turn Hands-free off during calls or while a video plays. Recognized requests follow the usual Drive rules, including confirmations. Codex receives task text and the screen context shared for the task. Anyone within earshot can give a request, so turn the mic off when you leave. Cloud Live is a separate option in other modes.
 
 ## Live mode (preview)
 

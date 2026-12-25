@@ -34,11 +34,20 @@ def utterance(s):
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("Open the browser", ""), ("copilot, open the browser", ""), ("[noise] Pilot!", ""),
+    # No wake word needed: a whole phrase is the request.
+    ("Open the browser", "Open the browser"), ("What is on my screen?", "What is on my screen?"),
+    ("Open Safari and search for the weather.", "Open Safari and search for the weather."),
+    # The name in front is dropped, however the speech model wrote it.
     ("Hey, Pilot. Check mail.", "Check mail."), ("2PixelPilot, show settings", "show settings"),
-    ("Pilot, stop the timer.", "stop the timer."), ("Stop!", "Stop!"),
+    ("Pilate, read the title of this window.", "read the title of this window."),
+    ("Okay Pylot scroll down", "scroll down"), ("Pilot, stop the timer.", "stop the timer."),
+    # Stop always counts; one instant command word does too.
+    ("Stop!", "Stop!"), ("Undo.", "Undo."),
+    # Noise, the name alone, single words and filler start nothing.
+    ("[noise] Pilot!", ""), ("(coughing)", ""), ("Yeah.", ""), ("Okay", ""), ("Thank you.", ""),
+    ("Mm-hmm.", ""), ("Thanks for watching!", ""),
 ])
-def test_only_addressed_commands_or_stop(text, expected):
+def test_requests_need_no_wake_word(text, expected):
     assert hands_free.command(text) == expected
 
 
@@ -48,16 +57,15 @@ def test_two_requests_one_session_and_stop(drive):
         await s.live_start(hands_free.PROVIDER)
         assert s.live.recognizer.name == "parakeet:v3"
         s.live.recognizer.transcribe = AsyncMock(side_effect=[
-            "just talking", "Pilot, read the screen", "Hey pilot, tell me more", "stop."
+            "Thank you.", "read the screen", "Pilate, tell me more", "open Safari and search for the weather", "stop."
         ])
-        for _ in range(4):
+        for _ in range(5):
             await utterance(s)
-        assert [c.args[0] for c in s.start.await_args_list] == ["read the screen", "tell me more"]
+        heard = ["read the screen", "tell me more", "open Safari and search for the weather"]
+        assert [c.args[0] for c in s.start.await_args_list] == heard
         assert all(c.kwargs == {"user": True} for c in s.start.await_args_list)
         assert s.live is None
-        assert [c.kwargs["text"] for c in s.emit.await_args_list if c.args == ("live.transcript",)] == [
-            "read the screen", "tell me more"
-        ]
+        assert [c.kwargs["text"] for c in s.emit.await_args_list if c.args == ("live.transcript",)] == heard
         s.media(HEADER.pack(4, 4, 100) + bytes(1920))
         assert not s.audio
         s.emit.assert_any_await("live.state", on=False, provider=hands_free.PROVIDER)
@@ -114,7 +122,7 @@ def test_busy_requests_discarded_but_stop_still_works(drive):
         s = drive
         await s.live_start(hands_free.PROVIDER)
         s.acting = True
-        s.live.recognizer.transcribe = AsyncMock(side_effect=["Pilot, continue", "Pilot, stop!"])
+        s.live.recognizer.transcribe = AsyncMock(side_effect=["continue with the next step", "Pilot, stop!"])
         await utterance(s)
         assert s.live is not None
         await utterance(s)

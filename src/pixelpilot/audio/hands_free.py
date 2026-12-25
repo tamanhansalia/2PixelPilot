@@ -1,10 +1,18 @@
-"""Hands-free Drive: segment PCM on this computer, then submit addressed speech as a normal request."""
+"""Hands-free Drive: segment PCM on this computer, then submit each spoken request as a normal one.
+
+No wake word is needed: a whole phrase that is not filler starts a task. "Pilot" (or
+"Hey Pilot", "2PixelPilot") in front is still accepted and dropped, with the ways speech
+models write it ("Pilate", "Pylot"): on-device Parakeet hears "Pilot, read ..." as "Pilate, read ...".
+"""
 
 from __future__ import annotations
 
 import asyncio
 import re
+import sys
+import time
 
+from .. import instant
 from . import local_speech
 from .stt import make_stt
 from .utterance import clean_transcript, is_stop
@@ -12,16 +20,41 @@ from .vad import EnergyVAD
 
 PROVIDER = "local-speech:drive"
 RATE = 24000
-_ADDRESS = re.compile(r"^(?:hey[,\s]+)?(?:(?:(?:two|2)\s*)?pixel\s*)?pilot\b[\s,.:;!?\-–—]*", re.I)
+_ADDRESS = re.compile(
+    r"^(?:(?:hey|hi|ok|okay)[,\s]+)?(?:(?:(?:two|to|too|2)\s*)?pixel\s*)?(?:pilots?|pilates?|pylot|pilet)\b"
+    r"[\s,.:;!?\-–—]*",
+    re.I,
+)
+# What an open microphone picks up between requests. Alone, none of it is a request.
+_FILLER = {
+    "thank you", "thank you very much", "thank you so much", "thanks a lot", "thanks for watching",
+    "all right", "oh okay", "okay okay", "oh yeah", "yeah yeah", "mm hmm", "uh huh", "you know", "i see",
+    "i mean", "oh no", "oh my god", "never mind",
+}  # fmt: skip
 
 
 def command(text: str) -> str:
-    """Ignore conversation. A standalone stop works even without an address."""
+    """The request in what was heard, or "" when there is nothing to act on.
+
+    A stop word always counts. After the optional name, whatever follows is
+    the request. Without the name, one word alone is a request only when it
+    is an instant command ("undo"), and filler is none."""
     text = clean_transcript(text)
     if is_stop(text):
         return text
-    match = _ADDRESS.match(text)
-    return clean_transcript(text[match.end() :]) if match else ""
+    if match := _ADDRESS.match(text):
+        return clean_transcript(text[match.end() :])
+    words = re.findall(r"\w+", text.lower())
+    if " ".join(words) in _FILLER:
+        return ""
+    if len(words) < 2 and instant.match(text) is None:
+        return ""
+    return text
+
+
+def note(line: str) -> None:
+    """One line in brain.log. Never the words heard: only what was done with them."""
+    print(f"Hands-free: {line}", file=sys.stderr, flush=True)
 
 
 class HandsFree:
@@ -45,6 +78,7 @@ class HandsFree:
         self.busy = False
         self.pending = None
         local_speech.preload(spec)
+        note(f"listening with {spec} on this computer")
 
     @property
     def backend(self):
@@ -72,15 +106,23 @@ class HandsFree:
         s = self.session
         try:
             while self.active():
+                began = time.perf_counter()
                 text = command(await self.recognizer.transcribe(pcm, RATE))
+                took = f"{len(pcm) / 2 / RATE:.1f} s of speech, recognized in {(time.perf_counter() - began) * 1000:.0f} ms"
                 if not self.active():
                     return
                 if is_stop(text):
+                    note(f"heard stop ({took})")
                     await s.stop()
                     if s.live is self:
                         await s.live_stop()
                     return
-                if text and not busy and not self.pending and not s.turn_busy():
+                if not text:
+                    note(f"nothing to act on ({took})")
+                elif busy or self.pending or s.turn_busy():
+                    note(f"heard a request while a task was running; not started ({took})")
+                else:
+                    note(f"heard a request of {len(text.split())} words; starting it ({took})")
                     await s.emit("live.transcript", role="user", text=text, final=True)
                     if self.active() and not s.turn_busy():
                         await s.heard(text)
@@ -88,7 +130,8 @@ class HandsFree:
                     return
                 pcm, self.pending = self.pending, None
                 busy = True
-        except Exception:
+        except Exception as exc:
+            note(f"speech recognition failed ({type(exc).__name__})")
             if s.live is self:
                 await s.live_stop(reason="Hands-free stopped. Check the on-device speech model in Settings > Voice.")
 

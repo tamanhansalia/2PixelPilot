@@ -457,7 +457,7 @@ struct SettingsView: View {
             }
             if state.offersHandsFree {
                 Section("Hands-free Drive") {
-                    Text("Turn on Hands-free in the command box and say “Pilot” before each request. Say “stop” to stop the task and close the microphone.")
+                    Text("Turn on Hands-free in the command box and say what you need, then pause. No wake word is needed. Say “stop” to stop the task and close the microphone.")
                     Text("Speech is recognized on this Mac. Your ChatGPT plan handles commands and screen context. No voice API key is needed.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
