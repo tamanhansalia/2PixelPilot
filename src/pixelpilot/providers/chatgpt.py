@@ -757,6 +757,9 @@ class ChatGPTProvider:
     supports_images = True
     supports_audio_in = False
     coordinate_space = "pixels"
+    # The tool result is complete when the parser accepts a terminal line.
+    # No need to wait for Codex to write a second, unused chat reply.
+    close_after_done = True
 
     def __init__(
         self,

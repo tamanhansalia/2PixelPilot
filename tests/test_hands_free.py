@@ -166,16 +166,17 @@ def test_an_answer_ends_sooner_than_a_request(drive):
     asyncio.run(run())
 
 
-def test_busy_requests_discarded_but_stop_still_works(drive):
+def test_stop_while_busy_discards_the_held_request(drive):
     async def run():
         s = drive
         await s.live_start(hands_free.PROVIDER)
         s.acting = True
         s.live.recognizer.transcribe = AsyncMock(side_effect=["continue with the next step", "Pilot, stop!"])
         await utterance(s)
-        assert s.live is not None
+        live = s.live
+        assert live.held == "continue with the next step"
         await utterance(s)
-        assert s.live is None
+        assert s.live is None and not live.held
         s.start.assert_not_called()
 
     asyncio.run(run())
@@ -224,5 +225,190 @@ def test_mode_change_ends_listening(drive):
         await drive.call("set_mode", mode="dry-run")
         assert drive.mode == "dry-run"
         assert drive.live is None
+
+    asyncio.run(run())
+
+
+def test_busy_followup_waits_for_explicit_run_next_and_runs_once(drive):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(side_effect=["read the title", "run next", "run next", "run next"])
+        drive.acting = True
+        await utterance(drive)
+        assert live.held == "read the title"
+        assert "run next" in drive.emit.await_args.kwargs["text"]
+        await utterance(drive)
+        drive.acting = False
+        drive.start.assert_not_called()
+        await utterance(drive)
+        await utterance(drive)
+        drive.start.assert_awaited_once_with("read the title", user=True)
+        assert not live.held and live.expiry is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("reason", ["discard", "off", "expire", "stop", "disconnect"])
+def test_held_speech_never_replays_after_cancellation(drive, monkeypatch, reason):
+    async def run():
+        if reason == "expire":
+            monkeypatch.setattr(hands_free, "HOLD_SECONDS", 0.005)
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(side_effect=["check the page", "discard next", "run next"])
+        drive.acting = True
+        await utterance(drive)
+        drive.acting = False
+        if reason == "expire":
+            await asyncio.sleep(.03)
+        elif reason == "discard":
+            await utterance(drive)
+            await utterance(drive)
+        elif reason == "stop":
+            await drive.stop()
+        elif reason == "disconnect":
+            await drive.close()
+        else:
+            await drive.live_stop()
+        assert not live.held and live.expiry is None
+        drive.start.assert_not_called()
+
+    asyncio.run(run())
+
+
+def test_an_early_transcript_does_not_submit_a_partial_request(drive):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(side_effect=["open mail", "open mail settings"])
+        speech, silence = b"\x00\x20" * 960, bytes(1920)
+        for chunk in [speech] * 7 + [silence] * 15:
+            live.feed_audio(chunk)
+            await asyncio.sleep(0)
+        assert live.recognizer.transcribe.await_count == 1
+        drive.start.assert_not_called()
+        for chunk in [speech] * 6 + [silence] * 19:
+            live.feed_audio(chunk)
+            await asyncio.sleep(0)
+        await live.job
+        drive.start.assert_awaited_once_with("open mail settings", user=True)
+        assert live.recognizer.transcribe.await_count == 2
+
+    asyncio.run(run())
+
+
+def test_early_decode_is_cancelled_before_endpoint_on_disconnect(drive):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def slow(*_):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        live.recognizer.transcribe = slow
+        for chunk in [b"\x00\x20" * 960] * 7 + [bytes(1920)] * 10:
+            live.feed_audio(chunk)
+        await asyncio.wait_for(started.wait(), 1)
+        await drive.close()
+        await asyncio.wait_for(cancelled.wait(), 1)
+        drive.start.assert_not_called()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("original", [None, ("old", True)])
+def test_a_delayed_yes_cannot_approve_a_new_prompt(drive, original):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        drive.asking = original
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(return_value="Yes.")
+        job = utterance(drive)
+        current = drive.pending["new"] = asyncio.get_running_loop().create_future()
+        drive.asking = ("new", True)
+        await job
+        assert not current.done()
+        drive.start.assert_not_called()
+
+    asyncio.run(run())
+
+
+def test_held_followup_is_replaced_never_queued_behind_another(drive):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(side_effect=["first request", "second request", "run next"])
+        drive.acting = True
+        await utterance(drive)
+        await utterance(drive)
+        drive.acting = False
+        await utterance(drive)
+        drive.start.assert_awaited_once_with("second request", user=True)
+
+    asyncio.run(run())
+
+
+def test_early_decode_can_be_disabled(drive):
+    async def run():
+        drive.cfg.stt_early = "off"
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(return_value="read the title")
+        for chunk in [b"\x00\x20" * 960] * 7 + [bytes(1920)] * 15:
+            live.feed_audio(chunk)
+            await asyncio.sleep(0)
+        live.recognizer.transcribe.assert_not_called()
+        for _ in range(5):
+            live.feed_audio(bytes(1920))
+        await live.job
+        drive.start.assert_awaited_once_with("read the title", user=True)
+
+    asyncio.run(run())
+
+
+def test_run_next_cannot_answer_a_confirmation(drive):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        await live.hold("read the title")
+        drive.asking = ("q1", True)
+        answer = drive.pending["q1"] = asyncio.get_running_loop().create_future()
+        live.recognizer.transcribe = AsyncMock(return_value="run next")
+        await utterance(drive)
+        assert not answer.done() and live.held == "read the title"
+        drive.start.assert_not_called()
+        await drive.close()
+
+    asyncio.run(run())
+
+
+def test_followup_that_overlaps_cold_recognition_is_held_for_review(drive):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        ready, release = asyncio.Event(), asyncio.Event()
+
+        async def slow(pcm, rate):
+            if not ready.is_set():
+                ready.set()
+                await release.wait()
+                return "read the title"
+            return "summarize the page"
+
+        live.recognizer.transcribe = slow
+        job = utterance(drive)
+        await asyncio.wait_for(ready.wait(), 2)
+        assert utterance(drive) is job
+        release.set()
+        await job
+        drive.start.assert_awaited_once_with("read the title", user=True)
+        assert live.held == "summarize the page"
+        await drive.close()
 
     asyncio.run(run())

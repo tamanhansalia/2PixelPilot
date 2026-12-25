@@ -297,8 +297,8 @@ struct PopoverView: View {
         if state.offersHandsFree {
             if state.handsFree && !state.liveRan { return "Starting on-device speech…" }
             return state.handsFree
-                ? "Listening on this Mac. Say what you need, or “stop”."
-                : "Just say what you need. On-device speech · ChatGPT plan"
+                ? "Listening. Say “run next” for a held request or “stop” to finish."
+                : "Speak without a wake word. On-device speech · ChatGPT plan"
         }
         return state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts"
     }

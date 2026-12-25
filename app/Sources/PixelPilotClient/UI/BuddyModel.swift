@@ -110,6 +110,7 @@ public final class BuddyModel: ObservableObject {
     public var pillRect: CGRect?
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
+    public var onConfirmExpired: ((String) -> Void)?
 
     var flight: Flight?
     var landing: [(Double, () -> Void)] = []
@@ -388,7 +389,16 @@ public final class BuddyModel: ObservableObject {
         }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
-        if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
+        if let c = confirm, c.remaining(at: t) <= 0 {
+            if let onConfirmExpired {
+                confirm = nil
+                cancelPreview()
+                onConfirmExpired(c.id)
+                set(state: .idle)
+            } else {
+                answerConfirm(false)
+            }
+        }
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }

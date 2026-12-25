@@ -134,6 +134,24 @@ def _reported_name(name: str) -> str:
     return _unside(normalize_key(k) or k)
 
 
+def refusal_reason(error, denied=False):
+    """Stable categories only. Client error details can include typed or screen text."""
+    if error == NO_ACKNOWLEDGEMENT:
+        return "No reply from the app. Check what ran before retrying."
+    if error == STOPPED_BEFORE_SEND:
+        return "Interrupted before sending the command."
+    category = error.partition(":")[0] if isinstance(error, str) else ""
+    return {
+        "open_not_found": "App or location not found. Check the name or address.",
+        "off_target_app": "The selected app is not in front.",
+        "stale_target": "The target changed before the command could run.",
+        "no_accessibility": "Accessibility permission is missing.",
+        "permission_denied": "Permission denied by the system.",
+        "secure_input": "Secure input is active.",
+        "timeout": "The app did not respond in time.",
+    }.get(category, "Blocked by the safety check." if denied else "The app could not perform the command.")
+
+
 class WireGate(SafetyGate):
     def __init__(self, session, decider):
         self.s = session
@@ -182,10 +200,12 @@ class WireGate(SafetyGate):
         return super().mouse_held(set(held) | self.reported_held())
 
     asked_cmd = None  # the last command the user was asked about
+    confirmation_failure = None
 
     async def ask(self, cmd, verdict):
         s = self.s
         self.asked_cmd = s.cmd_id
+        self.confirmation_failure = None
         key = uuid.uuid4().hex
         await s.label("Waiting for you")
         # A floor on the target names what the line lands on: `press space
@@ -216,8 +236,9 @@ class WireGate(SafetyGate):
         finally:
             s.asking = None
         answer = "approved" if approved is True else "declined" if approved is False else "not answered"
-        # The verb and the gate's own reason: never the text of the line.
-        log(f"asked before {cmd.verb}: {answer} ({verdict.reason or 'no reason given'})")
+        if approved is not True:
+            self.confirmation_failure = "Confirmation declined." if approved is False else "Confirmation timed out."
+        log(f"asked before {cmd.verb}: {answer}")
         await s.label("Working")
         return approved is True
 
@@ -674,7 +695,7 @@ class SessionBrain(Brain):
             # The app refused this same line last time: skipping it now and
             # taking the `done` after it would end the task as if it had run.
             self._done_summary = None
-            self.killswitch.trigger("command failed or denied")
+            self.killswitch.trigger("The same command was refused twice.")
             return
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
             # The repeat guard skipped it, or a stop landed while it was gated
@@ -722,8 +743,10 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                log(f"stopping the task: {cmd.verb} did not run ({(error or 'declined or blocked').split(':')[0]})")
-                self.killswitch.trigger(timing.extra.get("stop_reason") or "command failed or denied")
+                confirmation = self.gate.confirmation_failure if self.gate.asked_cmd == s.cmd_id else None
+                reason = confirmation or refusal_reason(error, timing.extra.get("verdict") == "deny")
+                log(f"stopping the task: {cmd.verb} — {reason}")
+                self.killswitch.trigger(timing.extra.get("stop_reason") or reason)
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
@@ -763,7 +786,7 @@ class SessionBrain(Brain):
             self._recoveries += 1
             self.feedback.append(why)
         else:
-            self.killswitch.trigger("command failed or denied")
+            self.killswitch.trigger("The text is too long for one command.")
         return True
 
     async def report(self, timing):

@@ -11,9 +11,11 @@ import asyncio
 import re
 import sys
 import time
+from dataclasses import dataclass
 
 from .. import instant
 from . import local_speech
+from .early import EarlyTranscriber, check_mode
 from .stt import make_stt
 from .utterance import clean_transcript, is_stop
 from .vad import EnergyVAD
@@ -42,6 +44,7 @@ _AGREE_PHRASES = ("go ahead", "do it", "please do", "kar do", "theek hai")
 ANSWER_WORDS = 5
 # Silence that ends a request, and the shorter one that ends an answer (ms).
 HANGOVER_MS, ANSWER_HANGOVER_MS = 680, 500
+HOLD_SECONDS = 45
 
 SPEECH_HINT = (
     "This task was spoken and written down by speech recognition on this computer, so words may be misheard "
@@ -93,6 +96,14 @@ def note(line: str) -> None:
     print(f"Hands-free: {line}", file=sys.stderr, flush=True)
 
 
+@dataclass
+class Phrase:
+    pcm: bytes
+    busy: bool
+    question: tuple[str, bool] | None
+    early: EarlyTranscriber | None = None
+
+
 class HandsFree:
     name = PROVIDER
 
@@ -112,7 +123,13 @@ class HandsFree:
         self.vad = EnergyVAD(rate=RATE, hangover_ms=HANGOVER_MS)
         self.job = None
         self.busy = False
-        self.pending = None
+        self.question = None
+        self.use_early = check_mode(session.cfg.stt_early) != "off"  # this recognizer always runs locally
+        self.early: EarlyTranscriber | None = None
+        self.decoding: EarlyTranscriber | None = None
+        self.pending: Phrase | None = None
+        self.held = ""
+        self.expiry: asyncio.TimerHandle | None = None
         local_speech.preload(spec)
         note(f"listening with {spec} on this computer")
 
@@ -127,67 +144,150 @@ class HandsFree:
     def feed_audio(self, payload: bytes):
         if not self.active():
             return
-        # A one-word answer to a question on screen needs a shorter wait for
-        # the end of speech than a request with pauses in it.
-        self.vad.hangover_ms = ANSWER_HANGOVER_MS if self.session.asking else HANGOVER_MS
-        for event in self.vad.feed(payload, emit_speech=False):
+        s = self.session
+        self.vad.hangover_ms = ANSWER_HANGOVER_MS if s.asking else HANGOVER_MS
+        events = self.vad.feed(payload, emit_speech=False)
+        if not events and self.early:
+            self.early.feed(payload, self.vad.utterance)
+        for event in events:
             if event.kind == "start":
-                self.busy = self.session.turn_busy()
-            elif event.kind == "end" and len(event.pcm) < self.vad.max_utterance_s * RATE * 2:
-                # Never submit a cut-off command or build up a backlog.
+                self.busy, self.question = s.turn_busy(), s.asking
+                if self.use_early and (self.job is None or self.job.done()):
+                    # Use the quiet tail to decode locally. EarlyTranscriber throws
+                    # away the snapshot if even a soft final word arrives later.
+                    self.early = EarlyTranscriber(self.recognizer, RATE)
+                    self.early.feed(self.vad.utterance(), self.vad.utterance)
+            elif event.kind == "end":
+                early, self.early = self.early, None
+                if len(event.pcm) >= self.vad.max_utterance_s * RATE * 2:
+                    if early:
+                        early.cancel()
+                    continue
+                if early:
+                    early.feed(payload, event.pcm)
+                phrase = Phrase(event.pcm, self.busy or s.turn_busy(), self.question, early)
                 if self.job is None or self.job.done():
-                    self.job = asyncio.create_task(self.recognize(event.pcm, self.busy or self.session.turn_busy()))
+                    self.decoding = early
+                    self.job = asyncio.create_task(self.recognize(phrase))
                 else:
-                    # Keep at most one more phrase for Stop, including during a cold model load.
-                    self.pending = event.pcm
+                    # Never queue unbounded microphone audio behind a cold load.
+                    self.pending = phrase
 
-    async def recognize(self, pcm: bytes, busy: bool):
+    def clear_held(self):
+        self.held = ""
+        if self.expiry:
+            self.expiry.cancel()
+            self.expiry = None
+
+    async def notice(self, text: str):
+        # Local overlay only. This must not start another turn or speak into the mic.
+        await self.session.emit("live.transcript", role="agent", text=text, final=True)
+
+    async def hold(self, text: str):
+        replacing = bool(self.held)
+        self.clear_held()
+        self.held = text
+        self.expiry = asyncio.get_running_loop().call_later(HOLD_SECONDS, self.clear_held)
+        prefix = "Replaced held request" if replacing else f"Held for {HOLD_SECONDS} seconds"
+        preview = text if len(text) <= 120 else text[:117] + "…"
+        await self.notice(f'{prefix} — “{preview}”. When ready, say “run next” or “discard next”.')
+        note("held one follow-up locally for explicit review")
+
+    async def submit(self, text: str, busy: bool):
+        s = self.session
+        if not self.active() or s.asking:
+            return
+        words = " ".join(_words(text))
+        if words == "discard next":
+            self.clear_held()
+            await self.notice("No request held.")
+            return
+        if words == "run next":
+            if not self.held:
+                await self.notice("No request held. Say your request again.")
+                return
+            if busy or s.turn_busy():
+                await self.notice("Still busy. Say “run next” when ready.")
+                return
+            text = self.held
+        elif busy or s.turn_busy():
+            await self.hold(text)
+            return
+        self.clear_held()
+        await s.emit("live.transcript", role="user", text=text, final=True)
+        if self.active() and not s.asking:
+            if s.turn_busy():
+                await self.hold(text)
+            else:
+                await s.heard(text)
+
+    async def decode(self, phrase: Phrase):
+        began = time.perf_counter()
+        heard = await phrase.early.take() if phrase.early else None
+        self.decoding = None
+        if heard is None:
+            heard = await self.recognizer.transcribe(phrase.pcm, RATE)
+        wait = (time.perf_counter() - began) * 1000
+        note(f"{len(phrase.pcm) / 2 / RATE:.1f} s of sound, {wait:.0f} ms after end of speech")
+        return heard
+
+    async def recognize(self, phrase: Phrase):
         s = self.session
         try:
             while self.active():
-                began = time.perf_counter()
-                heard = await self.recognizer.transcribe(pcm, RATE)
-                text = command(heard)
-                took = f"{len(pcm) / 2 / RATE:.1f} s of sound, recognized in {(time.perf_counter() - began) * 1000:.0f} ms"
+                heard = await self.decode(phrase)
                 if not self.active():
                     return
-                answer = yes_no(heard) if s.asking else None
+                text = command(heard)
+                # A late answer belongs only to the exact prompt visible when
+                # speech began. It must never approve the next operation.
+                question = phrase.question
+                answer = yes_no(heard) if question and question == s.asking else None
                 if answer is not None:
-                    # The app is waiting for a yes or a no. A no always counts. A yes
-                    # counts unless the question is one that must be clicked
-                    # (credentials, a signature, a payment).
-                    key, by_voice = s.asking
+                    key, by_voice = question
                     if answer and not by_voice:
-                        note(f"heard yes, but this question needs a click ({took})")
+                        await self.notice("This action needs a click to approve.")
                     else:
-                        note(f"heard {'yes' if answer else 'no'} to the question on screen ({took})")
                         s.resolve(key, answer)
                 elif is_stop(text):
-                    note(f"heard stop ({took})")
                     await s.stop()
                     if s.live is self:
                         await s.live_stop()
                     return
-                elif not text:
-                    note(f"nothing to act on: {len(_words(heard))} word(s), none a request ({took})")
-                elif busy or self.pending or s.turn_busy():
-                    note(f"heard a request while a task was running; not started ({took})")
-                else:
-                    note(f"heard a request of {len(text.split())} words; starting it ({took})")
-                    await s.emit("live.transcript", role="user", text=text, final=True)
-                    if self.active() and not s.turn_busy():
-                        await s.heard(text)
+                elif question or s.asking:
+                    note("ignored a non-answer or an answer to an expired question")
+                elif text:
+                    # Decode an overlapping phrase before dispatching anything.
+                    # Stop preempts the first command, even during model startup.
+                    if self.pending:
+                        following, self.pending = self.pending, None
+                        later = command(await self.decode(following))
+                        if not self.active():
+                            return
+                        if is_stop(later):
+                            await s.stop()
+                            if s.live is self:
+                                await s.live_stop()
+                            return
+                        await self.submit(text, phrase.busy)
+                        if later and not following.question and not s.asking:
+                            await self.submit(later, True)
+                    else:
+                        await self.submit(text, phrase.busy)
                 if self.pending is None:
                     return
-                pcm, self.pending = self.pending, None
-                busy = True
+                phrase, self.pending = self.pending, None
         except Exception as exc:
-            note(f"speech recognition failed ({type(exc).__name__})")
+            note(f"voice input failed ({type(exc).__name__})")
             if s.live is self:
                 await s.live_stop(reason="Hands-free stopped. Check the on-device speech model in Settings > Voice.")
 
     def cancel_tools(self):
-        self.pending = None
+        self.clear_held()
+        for early in (self.early, self.decoding):
+            if early:
+                early.cancel()
+        self.early = self.decoding = self.pending = None
         self.vad = EnergyVAD(rate=RATE, hangover_ms=HANGOVER_MS)
         if self.job and self.job is not asyncio.current_task() and not self.job.done():
             self.job.cancel()

@@ -324,6 +324,9 @@ public final class ClientSession {
         connection.connect()
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
+        overlay?.model.onConfirmExpired = { [weak self] id in
+            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: false, timedOut: true))
+        }
         overlay?.model.onConfirm = { [weak self] id, ok in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
         }

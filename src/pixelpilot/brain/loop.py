@@ -2682,6 +2682,12 @@ class Brain:
                 if "\n" in chunk:
                     parsed = parser.feed(chunk)
                     handle(parsed, now, line_start)
+                    if done_queued and not guard.missing and getattr(self.provider, "close_after_done", False):
+                        # The parser already ignores every line after done. Close only
+                        # this ephemeral turn, then wait for dispatch and verify as usual.
+                        # Do not mark the task stopped or skip pending confirmations.
+                        await stream.aclose()
+                        break
                     line_start = now if parser.buffer.strip() else None
                 else:
                     parser.feed(chunk)

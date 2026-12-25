@@ -523,6 +523,8 @@ def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
             assert c["line"] == 'open "Nonexistent"'
             await ack(ws, c, ok=False, error="open_not_found")
             assert "no app or folder" in (await until(ws, "error", code="instant"))["message"]
+            stopped = await until(ws, "task.updated", state="stopped")
+            assert "no app or folder by that name" in stopped["notes"]
 
     asyncio.run(run())
 

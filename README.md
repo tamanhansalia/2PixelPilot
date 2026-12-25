@@ -202,9 +202,11 @@ pixelpilot memory remove 4                                               # or: p
 
 Select **ChatGPT plan**, sign in to Codex and enable **Drive**. Under **Settings > Voice**, download an on-device speech model such as Parakeet v3. In the command box, turn on **Hands-free**. This requires the local brain started by the Mac app and microphone permission. No Gemini or OpenAI voice API key is needed.
 
-Say **“read the title of this window”** in one phrase, then pause: no wake word is needed. Starting with **“Pilot”** also works and the name is dropped. Wait for the task to finish before the next request. To stop the task and close the mic, say **“stop”**, use **Stop** or press **Esc twice**. The Hands-free switch closes the mic. Listening also ends on disconnect and when leaving Drive.
+Say **“read the title of this window”** and pause. No wake word is needed. You can still start with **“Pilot”**. Say **“stop”**, use **Stop** or press **Esc twice** to stop the task and close the microphone. Switching off Hands-free, leaving Drive or disconnecting also ends listening.
 
-The Mac transcribes speech locally. Single words that are not commands and filler such as “thank you” start nothing; any other phrase the microphone hears is taken as a request, so turn Hands-free off during calls or while a video plays. Recognized requests follow the usual Drive rules, including confirmations. Codex receives task text and the screen context shared for the task. Anyone within earshot can give a request, so turn the mic off when you leave. Cloud Live is a separate option in other modes.
+- While Drive is working, it holds one follow-up on this Mac for 45 seconds. A newer request replaces it. When ready, say **“run next”** to submit it against the current screen or **“discard next”** to clear it. Held requests never run automatically.
+- During a confirmation, answer **“yes”** or **“no”** before the countdown ends. Wait until the question closes before giving another request. Sensitive actions such as payments require a click to approve.
+- The Mac transcribes audio locally. Codex receives submitted requests and the screen context shared for each task. Nearby speech can start a task or answer a question, so turn Hands-free off during calls, video playback or when you leave. Cloud Live is separate.
 
 ## Live mode (preview)
 

@@ -52,7 +52,7 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..elements import ElementStore
 from ..types import Frame
-from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, refusal_reason, scripted
 from . import routines
 from .memory import SessionMemory
 
@@ -1042,7 +1042,7 @@ class Session:
                         self.resolve(current, r)
             case "confirm.reply":
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
-                    self.resolve(d["confirm_id"], d["approved"] is True)
+                    self.resolve(d["confirm_id"], None if d.get("timed_out") is True else d["approved"] is True)
             case "computer.input.nack":
                 await self.stop()
                 if d.get("scope") == "escape":
@@ -1875,7 +1875,14 @@ class Session:
                 )
                 code = why.split(":")[0]
                 hint = self.open_not_found_hint(intent) if code == "open_not_found" else None
-                why = hint or self.INSTANT_ERRORS.get(code, why)
+                # The immediate error may contain a target name. Keep a known
+                # category in History, even when this command skipped the planner.
+                declined = b.gate.confirmation_failure if b.gate.asked_cmd == self.cmd_id else None
+                reason = declined or self.INSTANT_ERRORS.get(code) or refusal_reason(
+                    why, bool(failed and failed[0].extra.get("verdict") == "deny")
+                )
+                self.tasks.note(reason, t.id)
+                why = declined or hint or self.INSTANT_ERRORS.get(code, why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
                 status = "done"

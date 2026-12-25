@@ -20,8 +20,10 @@ import Testing
             var finished = false
             synth.write(u) { buffer in
                 guard !finished else { return }
-                guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else {
-                    finished = true  // an empty buffer marks the end
+                // The final buffer is empty on older macOS versions and
+                // holds a single frame on macOS 27.3, even for a nonempty reply.
+                guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 1 else {
+                    finished = true
                     done.resume()
                     return
                 }

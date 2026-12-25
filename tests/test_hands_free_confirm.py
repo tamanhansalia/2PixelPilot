@@ -36,7 +36,7 @@ async def speak(ws, seq):
         await ws.send(HEADER.pack(4, seq + 0.04 * i, seq * 100 + i) + pcm)
 
 
-async def run(lines, monkeypatch):
+async def run(lines, monkeypatch, *, timeout=False, expected_reason=None):
     """Play `lines` (what the recognizer hears, one per question after the
     first, which is the task) and return (final state, events, session)."""
     monkeypatch.setattr(hands_free.local_speech, "preload", Mock())
@@ -82,11 +82,16 @@ async def run(lines, monkeypatch):
                         await speak(ws, 1)
                     elif ev["type"] == "confirm.request":
                         asked.append(d["summary"])
-                        await speak(ws, 1 + len(asked))
+                        if timeout:
+                            await send(ws, "confirm.reply", confirm_id=d["confirm_id"], timed_out=True, approved=False)
+                        else:
+                            await speak(ws, 1 + len(asked))
                     elif ev["type"] == "computer.commands":
                         for c in d["cmds"]:
                             await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
                     elif ev["type"] == "task.updated" and d.get("state") in ("done", "stopped", "failed"):
+                        if expected_reason:
+                            assert expected_reason in str(d["notes"])
                         return d["state"], asked, planners, s.live is not None
 
 
@@ -104,7 +109,27 @@ def test_a_spoken_yes_lets_the_task_type_and_press_return(monkeypatch):
 
 
 def test_a_spoken_no_stops_the_task_and_keeps_listening(monkeypatch):
-    state, asked, _, listening = asyncio.run(run(["search the song beast mode", "No."], monkeypatch))
+    state, asked, _, listening = asyncio.run(
+        run(["search the song beast mode", "No."], monkeypatch, expected_reason="Confirmation declined.")
+    )
     assert state == "stopped"
     assert len(asked) == 1
     assert listening
+
+
+def test_a_confirmation_expiring_reports_the_timeout_in_history(monkeypatch):
+    state, asked, _, listening = asyncio.run(
+        run(["search the song beast mode"], monkeypatch, timeout=True, expected_reason="Confirmation timed out.")
+    )
+    assert state == "stopped" and listening and len(asked) == 1
+
+
+def test_a_terminal_line_cannot_skip_a_pending_confirmation(monkeypatch):
+    # Simulate the Codex stream closing immediately after a terminal line
+    # while dispatch still has to ask for permission to type.
+    monkeypatch.setattr(FakeProvider, "close_after_done", True, raising=False)
+    monkeypatch.setitem(globals(), "SCRIPT", ['type "beast mode song"\ndone "typed"\n'])
+    state, asked, _, listening = asyncio.run(
+        run(["search the song beast mode", "No."], monkeypatch, expected_reason="Confirmation declined.")
+    )
+    assert state == "stopped" and listening and len(asked) == 1
