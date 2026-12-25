@@ -73,4 +73,46 @@ public enum ControlPermission {
                 "Confirm with Touch ID or your password.",
                 "Click Quit & Reopen when macOS asks."]
     }
+
+    /// Under the steps, from macOS 27.3: what to do when the app is not where
+    /// the steps say. The file window behind + opens on Applications; on the
+    /// Override page (`menu`) + shows a menu first.
+    public static func notListed(app: String = AppIdentity.current.name, place: AppPlace, menu: Bool) -> String {
+        let find = menu ? "Not under +? Click Choose App…, then" : "Not in the list? Click +, then"
+        switch place {
+        case .applications: return "\(find) pick \(app) in Applications."
+        case .elsewhere: return "\(find) drag this icon into the window that opens. The list itself takes no drops."
+        case .hidden: return "macOS cannot list this copy: it runs from a temporary folder. Move \(app) to Applications and open it there."
+        }
+    }
+}
+
+/// Where this copy of the app is, as far as the privacy lists care.
+public enum AppPlace: Equatable, Sendable {
+    /// In /Applications, where the + button of a privacy list opens.
+    case applications
+    /// Somewhere else macOS finds it: listed, but to be looked for behind +.
+    case elsewhere
+    /// macOS finds no app with this id, as in a temporary folder. System
+    /// Settings then leaves its row out, even once the app has asked.
+    case hidden
+
+    /// `found`: the paths macOS gives for the app's bundle id.
+    public init(path: String, found: [String]) {
+        if path.hasPrefix("/Applications/") { self = .applications } else { self = found.isEmpty ? .hidden : .elsewhere }
+    }
+}
+
+/// Permission setup survives the Quit & Reopen macOS asks for after Screen
+/// Recording: reopened soon after, the app shows what is still to allow.
+public enum PermissionSetup {
+    public static let key = "permissionSetupStarted"
+    static let window: TimeInterval = 10 * 60
+
+    public static func begin(_ d: UserDefaults, now: Date = Date()) { d.set(now.timeIntervalSince1970, forKey: key) }
+    public static func end(_ d: UserDefaults) { d.removeObject(forKey: key) }
+    public static func inProgress(_ d: UserDefaults, now: Date = Date()) -> Bool {
+        guard let t = d.object(forKey: key) as? Double else { return false }
+        return (0..<window).contains(now.timeIntervalSince1970 - t)
+    }
 }

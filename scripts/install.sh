@@ -5,6 +5,8 @@
 #   scripts/install.sh --debug    faster debug build of the app
 #   scripts/install.sh --brain    only the Python brain (no Swift build)
 #   scripts/install.sh --open     open 2PixelPilot.app when done
+#   PIXELPILOT_VARIANT=dev scripts/install.sh
+#                                 2PixelPilot Dev, put in the Applications folder (make dev)
 #   PIXELPILOT_SIGNING=adhoc scripts/install.sh
 #                                 ad-hoc signature (make app-adhoc)
 #
@@ -16,7 +18,8 @@
 # which fetches Python for you). Installs pinned dependencies only, into
 # .venv inside this folder. Writes one small file that tells the app where
 # its brain lives: ~/Library/Application Support/2PixelPilot/brain.json.
-# Nothing is installed system-wide and no key is asked for here.
+# Only 2PixelPilot Dev goes to the Applications folder; nothing else is
+# installed system-wide and no key is asked for here.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -28,7 +31,7 @@ for arg in "$@"; do
     --debug) PIXELPILOT_CONFIG=debug; export PIXELPILOT_CONFIG ;;
     --brain) APP_BUILD=0 ;;
     --open) OPEN=1 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (see --help)"; exit 2 ;;
   esac
 done
@@ -101,22 +104,51 @@ if [ "$APP_BUILD" = 1 ]; then
   PIXELPILOT_SIGNING="${PIXELPILOT_SIGNING:-stable}" "$ROOT/app/scripts/bundle.sh"
 fi
 
+# 2PixelPilot Dev goes to the Applications folder. macOS finds no app that sits
+# in a temporary folder, and System Settings then leaves it out of the privacy
+# lists without a word; the + button there opens on Applications too.
+BUILT="$ROOT/app/build/$APP_TITLE.app"
+APP="$BUILT"
+if [ "$APP_BUILD" = 1 ] && [ "${PIXELPILOT_VARIANT:-}" = dev ]; then
+  APPS="${PIXELPILOT_APPLICATIONS:-/Applications}"
+  [ -w "$APPS" ] || APPS="$HOME/Applications"
+  mkdir -p "$APPS"
+  APP="$APPS/$APP_TITLE.app"
+  step "$APP"
+  # A copy still running would keep the old build (and only come to the front).
+  running() { pgrep -f "/$APP_TITLE.app/Contents/MacOS/" >/dev/null 2>&1; }
+  if running; then
+    osascript -e "tell application id \"io.github.tamanhansalia.pixelpilot.app.dev\" to quit" >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5; do running || break; sleep 1; done
+    # macOS may not let this terminal ask the app to quit.
+    if running; then pkill -f "/$APP_TITLE.app/Contents/MacOS/" 2>/dev/null || true; sleep 1; fi
+  fi
+  # Whole copy first, then swap, so a failed copy leaves the old app in place.
+  rm -rf "$APPS/.$APP_TITLE.new"
+  ditto "$BUILT" "$APPS/.$APP_TITLE.new"
+  codesign --verify --strict "$APPS/.$APP_TITLE.new" || fail "the copy in $APPS is damaged; the old app was kept"
+  rm -rf "$APP"
+  mv "$APPS/.$APP_TITLE.new" "$APP"
+  rm -rf "$BUILT"  # one copy only: two with the same id confuse the privacy lists
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
+  echo "    installed, so System Settings can list it"
+fi
+
 # ---------------------------------------------------------------- done
 END=$(date +%s)
 step "Ready in $((END - START)) s"
 if [ "$APP_BUILD" = 1 ]; then
-  echo "    open \"app/build/$APP_TITLE.app\"     the app starts its brain by itself"
+  echo "    open \"${APP#"$ROOT/"}\"     the app starts its brain by itself"
 fi
 echo "    make doctor                     check permissions and keys, with fixes in plain words"
 echo "    make brain                      run the brain by hand (for the CLI or another client)"
 if [ "$OPEN" = 1 ] && [ "$APP_BUILD" = 1 ]; then
-  BUILT="$ROOT/app/build/$APP_TITLE.app"
   # A copy still running from the last build would only come to the front.
-  if pgrep -f "$BUILT/Contents/MacOS/" >/dev/null 2>&1; then
-    osascript -e "tell application \"$BUILT\" to quit" >/dev/null 2>&1 || true
-    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$BUILT/Contents/MacOS/" >/dev/null 2>&1 || break; sleep 1; done
+  if pgrep -f "$APP/Contents/MacOS/" >/dev/null 2>&1; then
+    osascript -e "tell application \"$APP\" to quit" >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$APP/Contents/MacOS/" >/dev/null 2>&1 || break; sleep 1; done
   fi
   # macOS may not let this terminal ask the app to quit.
-  pkill -f "$BUILT/Contents/MacOS/" 2>/dev/null && sleep 1
-  open "$BUILT"
+  pkill -f "$APP/Contents/MacOS/" 2>/dev/null && sleep 1
+  open "$APP"
 fi

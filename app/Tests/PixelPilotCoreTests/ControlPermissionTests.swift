@@ -54,6 +54,33 @@ import Testing
         }
     }
 
+    /// System Settings leaves out an app macOS cannot find, as `make dev` from a temporary folder showed.
+    @Test func aCopyMacOSCannotFindIsToldToMove() {
+        let app = "2PixelPilot Dev", tmp = "/private/tmp/x/app/build/2PixelPilot Dev.app", inApps = "/Applications/2PixelPilot Dev.app"
+        #expect(AppPlace(path: inApps, found: [inApps]) == .applications)
+        #expect(AppPlace(path: inApps, found: []) == .applications)  // just installed: macOS may still be reading it
+        #expect(AppPlace(path: "/Users/a/2PixelPilot/app/build/2PixelPilot.app", found: ["/Users/a/2PixelPilot/app/build/2PixelPilot.app"]) == .elsewhere)
+        #expect(AppPlace(path: tmp, found: []) == .hidden)
+        #expect(ControlPermission.notListed(app: app, place: .hidden, menu: false).contains("Move 2PixelPilot Dev to Applications"))
+        #expect(ControlPermission.notListed(app: app, place: .applications, menu: false)
+            == "Not in the list? Click +, then pick 2PixelPilot Dev in Applications.")
+        #expect(ControlPermission.notListed(app: app, place: .applications, menu: true)
+            == "Not under +? Click Choose App…, then pick 2PixelPilot Dev in Applications.")
+    }
+
+    @Test func setupGoesOnAfterQuitAndReopenButNotTheNextDay() throws {
+        let suite = "pixelpilot-permission-setup-test"
+        let d = try #require(UserDefaults(suiteName: suite))
+        defer { d.removePersistentDomain(forName: suite) }
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(!PermissionSetup.inProgress(d, now: t))
+        PermissionSetup.begin(d, now: t)
+        #expect(PermissionSetup.inProgress(d, now: t.addingTimeInterval(60)))
+        #expect(!PermissionSetup.inProgress(d, now: t.addingTimeInterval(86_400)))
+        PermissionSetup.end(d)
+        #expect(!PermissionSetup.inProgress(d, now: t.addingTimeInterval(60)))
+    }
+
     @Test func theProblemTextSaysAddOnTheOverridePageAndTurnOnElsewhere() {
         let added = InputReadiness.accessibility(controlName: ControlPermission.overrideName, page: ControlPermission.overrideName)
         #expect(added.full.contains("click + and pick 2PixelPilot") && !added.full.contains("turn it off and on"))
