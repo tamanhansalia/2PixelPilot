@@ -169,7 +169,7 @@ struct PermissionHelperView: View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(Array(helper.kind.steps.enumerated()), id: \.offset) { i, s in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(i + 1)").font(T.headline).foregroundStyle(P.canopy).frame(width: 12)
+                    Text("\(i + 1)").font(T.headline).foregroundStyle(P.accentText).frame(width: 12)
                     Text(s).font(T.body).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)

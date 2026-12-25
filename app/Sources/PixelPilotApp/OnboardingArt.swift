@@ -27,7 +27,7 @@ private struct SkyChip: View {
         .padding(.horizontal, 13).frame(height: 32)
         .background(Capsule().fill(paper.opacity(on ? 1 : 0.88)))
         .overlay(Capsule().stroke(on ? orange : Color.clear, lineWidth: 2))
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
         .fixedSize()
     }
 }
@@ -49,7 +49,7 @@ private struct MiniWindow<Content: View>: View {
         }
         .frame(width: width, height: height)
         .background(RoundedRectangle(cornerRadius: 10).fill(paper))
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 8)
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
     }
 }
 
@@ -109,29 +109,25 @@ struct PermissionsArt: View {
             tile("rectangle.dashed.badge.record", "See", granted[1])
             tile("mic.fill", "Hear", granted[2])
         }
-        .environment(\.colorScheme, .light)
     }
 
     func tile(_ icon: String, _ word: String, _ on: Bool) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 30, weight: .semibold)).foregroundStyle(paperInk)
-                .frame(width: 78, height: 78)
-                .background(RoundedRectangle(cornerRadius: 20).fill(paper))
-                .overlay(alignment: .topTrailing) {
-                    Image(systemName: on ? "checkmark.circle.fill" : "circle.dashed")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(on ? Color(nsColor: NSColor(hex: 0x3B6E3F)) : paperInk2)
-                        .background(Circle().fill(paper))
-                        .offset(x: 7, y: -7)
-                }
-                .shadow(color: .black.opacity(0.14), radius: 10, y: 5)
-            Text(word).font(.system(size: 13, weight: .bold)).foregroundStyle(paperInk)
-                .padding(.horizontal, 9).frame(height: 22).background(Capsule().fill(paper.opacity(0.9)))
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 24, weight: .regular)).foregroundStyle(OB.ink)
+                .frame(width: 64, height: 64)
+                .background(RoundedRectangle(cornerRadius: 14).fill(OB.surface))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(on ? OB.action : OB.line, lineWidth: on ? 1.5 : 1))
+            HStack(spacing: 5) {
+                Image(systemName: on ? "checkmark" : "circle.dotted").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(on ? OB.accentText : OB.ink2)
+                Text(word).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(OB.ink)
+            }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// The practice directory with the Drop doing the search (first try).
+/// The practice directory with the companion doing the search (first try).
 struct PracticeStage: View {
     let phase: GuidePhase
 
@@ -139,7 +135,7 @@ struct PracticeStage: View {
     // (header 14 + 17, gap 10, field 28 high).
     static let card = CGRect(x: 150, y: 22, width: 380, height: 126)
     static let field = CGPoint(x: 150 + 16 + 150, y: 22 + 14 + 17 + 10 + 14)
-    /// Near the button's right edge, so the Drop does not hide its label.
+    /// Near the button's right edge, so the companion does not hide its label.
     static let search = CGPoint(x: 150 + 16 + 230 + 8 + 66, y: 22 + 14 + 17 + 10 + 20)
     static let rest = CGPoint(x: 610, y: 116)
 
@@ -200,7 +196,7 @@ struct PracticeStage: View {
             .padding(.horizontal, 16).padding(.top, 14)
             .frame(width: Self.card.width, height: Self.card.height, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 12).fill(paper))
-            .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
+            .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
             .offset(x: Self.card.minX, y: Self.card.minY)
 
             if phase == .asked {
@@ -208,11 +204,11 @@ struct PracticeStage: View {
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
                     .padding(.horizontal, 12).frame(height: 32)
                     .background(Capsule().fill(paper))
-                    .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
+                    .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
                     .fixedSize()
                     .offset(x: 470, y: 64)
             }
-            // The Drop's tip sits on the target.
+            // The companion's tip sits on the target.
             BuddyView(state: buddy).scaleEffect(1.4)
                 .frame(width: 28, height: 28)
                 .offset(x: target.x - 4, y: target.y - 4)

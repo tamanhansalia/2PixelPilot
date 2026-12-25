@@ -255,7 +255,7 @@ struct PopoverView: View {
     }
 
     /// Under the talk hint: the shortcut was changed for this Mac, or the
-    /// chosen one is held by macOS or another app (also in Settings > Shortcuts).
+    /// chosen one is held by macOS or another app (also in Settings > General).
     func shortcutNotice(_ note: String, dismissable: Bool) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "keyboard").font(.system(size: 10)).foregroundStyle(P.hold)
@@ -384,7 +384,7 @@ struct PopoverView: View {
                 .foregroundStyle(s.status == .todo ? P.ink3 : P.ink).lineLimit(1)
             Spacer()
             if s.status == .waiting {
-                Text("in \(state.countdown) s").font(T.mono).foregroundStyle(P.hold)
+                Text("in \(state.countdown) s").font(T.mono).foregroundStyle(P.holdText)
             } else if s.totalMs > 0 {
                 Text(String(format: "%.1f s", s.totalMs / 1000)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
             }

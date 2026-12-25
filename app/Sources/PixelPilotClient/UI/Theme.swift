@@ -27,8 +27,12 @@ public enum Theme {
         public static let sky = dynamic(0x5F7E9F, 0x8FA9C6)
         public static let hold = dynamic(0xC99A3C, 0xE0B060)
         public static let holdDeep = dynamic(0xA87A22, 0xC8962E)
+        /// Waiting and warning text (6.1:1 on paper, 7.6:1 on charcoal); `hold` is for marks only.
+        public static let holdText = dynamic(0x7A5A12, 0xE0B060)
         public static let cutaway = dynamic(0xB9443E, 0xF08A80)
         public static let landed = dynamic(0x4F8A4F, 0x8FC28A)
+        /// Done and ready text (5.7:1 on paper); `landed` is for marks only.
+        public static let landedText = dynamic(0x3B6E3F, 0x8FC28A)
         public static let ink = dynamic(0x1F1E1D, 0xFAF9F5)
         public static let ink2 = dynamic(0x5E5D59, 0xC2C0B6)
         public static let ink3 = dynamic(0x6A6963, 0xA3A198)
@@ -108,7 +112,7 @@ public enum Theme {
         public static let breathPeriod: Double = 3.6
         public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) / speed.factor }
 
-        /// How fast the companion glides to a target (Settings > Drawings).
+        /// How fast the companion glides to a target (Settings > General).
         public enum Speed: String, CaseIterable, Sendable {
             case slow, normal, fast
             public var factor: Double { self == .slow ? 0.65 : self == .fast ? 1.6 : 1 }

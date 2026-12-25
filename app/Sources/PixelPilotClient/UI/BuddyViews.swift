@@ -185,7 +185,7 @@ public struct LabelPill: View {
             let phase = time.truncatingRemainder(dividingBy: 1.1) / 1.1
             t.overlay(
                 LinearGradient(stops: [.init(color: .clear, location: max(0, phase - 0.25)),
-                                       .init(color: Theme.Palette.sky, location: phase),
+                                       .init(color: Theme.Palette.canopy, location: phase),
                                        .init(color: .clear, location: min(1, phase + 0.25))],
                                startPoint: .leading, endPoint: .trailing)
                     .mask(t)
@@ -236,7 +236,7 @@ public struct ConfirmPill: View {
             // No Return shortcut: a Return still on its way from the agent's
             // own typed line must never approve. Esc still cancels.
             Button("Now") { onApprove(Self.buttonSource()) }
-                .buttonStyle(PillTextButton(color: Theme.Palette.canopy, filled: false))
+                .buttonStyle(PillTextButton(color: Theme.Palette.accentText, filled: false))
         }
         .padding(.leading, 6)
         .padding(.trailing, 6)

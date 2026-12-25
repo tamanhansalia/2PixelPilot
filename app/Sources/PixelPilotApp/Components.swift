@@ -130,8 +130,7 @@ struct PrimaryButton: ButtonStyle {
             .padding(.horizontal, 12)
             .frame(height: 28)
             .background(RoundedRectangle(cornerRadius: Theme.Radius.button)
-                .fill(LinearGradient(colors: [P.canopyHi, configuration.isPressed ? P.canopyDeep : P.canopy], startPoint: .top, endPoint: .bottom)))
-            .shadow(color: P.canopy.opacity(0.35), radius: 4, y: 2)
+                .fill(P.action).brightness(configuration.isPressed ? -0.08 : 0))
     }
 }
 

@@ -145,20 +145,20 @@ public enum BrainLaunch {
         let place = localEndpoint(url).map { "port \($0.port)" } ?? "the brain's port"
         return "A 2PixelPilot brain this app did not start is using \(place), so 2PixelPilot did not connect to it. "
             + "Quit that brain, or to use a brain you started yourself, turn off Start the brain automatically "
-            + "in Settings > Brain."
+            + "in Settings > Models."
     }
 
     /// The brain URL's port and the next `count` are all held by other programs.
     public static func portsTakenMessage(port: Int, count: Int) -> String {
         "Port \(port) and the next \(count) are used by other programs (not a 2PixelPilot brain), so 2PixelPilot's brain "
             + "could not start. Quit one of them (to see which: lsof -nP -iTCP:\(port) -sTCP:LISTEN), "
-            + "or set another port in Settings > Brain."
+            + "or set another port in Settings > Models."
     }
 
     /// What the app says when auto-start is on but the brain it started is
     /// not there to prove itself; it opens no session then.
     public static let ownBrainMissingNote = "The brain 2PixelPilot started is not running, so 2PixelPilot did not connect. Retry, "
-        + "or to use a brain you started yourself, turn off Start the brain automatically in Settings > Brain."
+        + "or to use a brain you started yourself, turn off Start the brain automatically in Settings > Models."
 
     /// Constant-time comparison of two proofs.
     public static func proofsMatch(_ a: String, _ b: String) -> Bool {

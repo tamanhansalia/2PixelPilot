@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PixelPilotCore
 
-/// Pointer tolerance (Settings > Safety): drift just below and just above
+/// Pointer tolerance (Settings > Privacy): drift just below and just above
 /// each tolerance, Standard equal to the rule before the setting existed,
 /// and Background always on Standard.
 @Suite struct PointerToleranceTests {

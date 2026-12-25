@@ -170,10 +170,10 @@ public enum SystemShortcuts {
 
     /// Shown in the popover on the launch where a saved ⌃Space was changed.
     public static func movedNote(from old: Shortcut = Shortcut.defaultTalk, to new: Shortcut = fallbackTalk) -> String {
-        "Your talk shortcut is now \(new.display). macOS uses \(old.display) to switch the keyboard input source on this Mac. Change it in Settings > Shortcuts."
+        "Your talk shortcut is now \(new.display). macOS uses \(old.display) to switch the keyboard input source on this Mac. Change it in Settings > General."
     }
 
-    /// Shown in Settings > Shortcuts and the popover when the chosen shortcut is one macOS holds.
+    /// Shown in Settings > General and the popover when the chosen shortcut is one macOS holds.
     public static func note(_ s: Shortcut) -> String {
         "\(s.display) also switches the keyboard input source on this Mac. Pick another shortcut, for example \(fallbackTalk.display)."
     }

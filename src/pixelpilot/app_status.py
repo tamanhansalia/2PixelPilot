@@ -142,7 +142,7 @@ def report(
         )
     if talk:
         fixes.append(
-            f"2PixelPilot.app's talk shortcut does not work: {talk} Pick another in 2PixelPilot > Settings > Shortcuts."
+            f"2PixelPilot.app's talk shortcut does not work: {talk} Pick another in 2PixelPilot > Settings > General."
         )
     return lines, fixes
 

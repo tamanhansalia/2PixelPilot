@@ -155,7 +155,7 @@ public struct InputArbiter: Sendable {
     public func idleFor(now: Double) -> Double { lastUserInput.map { now - $0 } ?? .infinity }
 }
 
-/// How much pointer motion counts as "you took control" (Settings > Safety).
+/// How much pointer motion counts as "you took control" (Settings > Privacy).
 /// Gamepad and assistive pointers (head pointers, joysticks, eye trackers)
 /// drift and jitter by themselves, which Standard can read as a takeover.
 ///

@@ -170,7 +170,7 @@ private func floating(_ size: CGSize, on visible: CGRect) -> CGRect {
         .contains("already used by another app") == true)
     // Every note says where to fix it.
     #expect(CommandBox.openShortcutProblem(open: open, talk: open, stop: nil, systemHeld: false)?
-        .contains("Settings > Shortcuts") == true)
+        .contains("Settings > General") == true)
 }
 
 @Test func everyPixelPilotShortcutNeedsItsOwnKeys() {

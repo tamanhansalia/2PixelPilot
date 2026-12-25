@@ -42,7 +42,7 @@ public struct SessionConfig {
     /// Guide never acts, so the user's own clicks (following the pointer)
     /// never stop it.
     public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .background && mode != .guide) }
-    /// How much pointer motion counts as a takeover (Settings > Safety).
+    /// How much pointer motion counts as a takeover (Settings > Privacy).
     /// Applies in Drive and Dry-run; Background keeps Standard.
     public var pointerTolerance: PointerTolerance = .standard
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
@@ -74,7 +74,7 @@ public struct SessionConfig {
     /// Demo model (which never looks at the frame), so the test proves the
     /// brain and the session without recording anything.
     public var blankFrames = false
-    /// The model sees its own drawings in the frames (Settings > Drawings,
+    /// The model sees its own drawings in the frames (Settings > General,
     /// on by default). Full-screen capture only: Private mode frames never
     /// hold the drawing layer.
     public var drawingsVisible = true

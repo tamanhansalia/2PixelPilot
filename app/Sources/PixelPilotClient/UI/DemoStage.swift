@@ -43,7 +43,7 @@ public struct DemoStageView: View {
             .frame(width: 360, height: 190)
             .background(
                 RoundedRectangle(cornerRadius: 12).fill(.white)
-                    .shadow(color: Color(white: 0, opacity: 0.18), radius: 20, y: 12)
+                    .shadow(color: Color(white: 0, opacity: 0.08), radius: 10, y: 4)
             )
             .environment(\.colorScheme, .light)
             .offset(x: -60, y: -20)

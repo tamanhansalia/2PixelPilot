@@ -2,20 +2,20 @@ import PixelPilotClient
 import PixelPilotCore
 import SwiftUI
 
-/// Settings: 700 x 520, sidebar + grouped forms.
+/// Settings: four pages, sidebar + grouped forms, 700 x 520.
+/// General (startup, the companion, shortcuts, help), Models (provider, model,
+/// keys, the brain under Advanced), Voice, and Privacy (safety, what is sent,
+/// memory, app notes, permissions).
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
+        case general = "General", models = "Models", voice = "Voice", privacy = "Privacy"
         var id: String { rawValue }
-        var icon: (String, Color) {
+        var icon: String {
             switch self {
-            case .general: return ("gearshape.fill", .gray)
-            case .voice: return ("mic.fill", P.canopy)
-            case .models: return ("cpu", P.sky)
-            case .safety: return ("shield.fill", P.hold)
-            case .shortcuts: return ("command", .gray)
-            case .privacy: return ("lock.fill", P.landed)
-            case .about: return ("info", .gray)
+            case .general: return "gearshape"
+            case .models: return "cpu"
+            case .voice: return "waveform"
+            case .privacy: return "hand.raised"
             }
         }
     }
@@ -29,6 +29,7 @@ struct SettingsView: View {
     @ViewState var noteText = ""
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
+    @ViewState var showAdvanced = false
 
     var body: some View {
         NavigationSplitView {
@@ -36,141 +37,117 @@ struct SettingsView: View {
                 Label {
                     Text(p.rawValue).font(T.body)
                 } icon: {
-                    Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
+                    Image(systemName: p.icon).font(.system(size: 13, weight: .regular)).foregroundStyle(P.ink2)
+                        .frame(width: 18)
                 }
                 .tag(p)
             }
-            .navigationSplitViewColumnWidth(170)
+            .navigationSplitViewColumnWidth(168)
         } detail: {
             Group {
                 switch pane ?? .general {
                 case .general: general
                 case .models: models
-                case .safety: safety
-                case .privacy: privacy
-                case .shortcuts: shortcuts
                 case .voice: voice
-                case .about: about
+                case .privacy: privacy
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(P.surface)
             .toggleStyle(CanopySwitch())
             .safeAreaInset(edge: .top, spacing: 0) {
-                Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
+                Text((pane ?? .general).rawValue).font(T.display).foregroundStyle(P.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 14)
+                    .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 2)
+                    .background(P.surface)
             }
         }
         .tint(P.canopy)
         .frame(width: 700, height: 520)
     }
 
+    // MARK: - General
+
     var general: some View {
         Form {
-            Section(header: FormHeader("Behaviour")) {
-                LabeledContent("Input mode") {
-                    ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("Speed").accessibilityHidden(true)
-                        Spacer()
-                        Text("Careful").font(T.caption).foregroundStyle(P.ink3)
-                        Slider(value: $state.speed, in: 0...1, step: 0.5).frame(width: 150)
-                            .accessibilityLabel("Speed")
-                        Text("Fast").font(T.caption).foregroundStyle(P.ink3)
-                    }
-                    Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
-                }
-                Toggle("Show the buddy", isOn: $state.showBuddy)
-                Toggle("Follow my cursor when idle", isOn: $state.followCursor)
-            }
-            Section(header: FormHeader("Drawing on screen")) {
+            startupSection
+            Section(header: FormHeader("On screen")) {
+                Toggle("Show the companion", isOn: $state.showBuddy)
                 Toggle(isOn: $state.drawingOn) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Let 2PixelPilot draw on my screen")
-                        Text("Boxes, arrows, numbered steps, notes and written answers. Esc clears them; click one to dismiss it.")
-                            .font(T.callout).foregroundStyle(P.ink2)
+                        Text("Boxes, arrows and short notes. Esc clears them.").font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                Toggle(isOn: $state.drawingsVisible) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Let the model see its drawings")
-                        Text("On: the drawings are in the screenshots, so the model can check where it drew. Private mode never includes them.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-                Picker("Pointer speed", selection: $state.cursorSpeed) {
-                    Text("Slow").tag(Theme.Buddy.Speed.slow)
-                    Text("Normal").tag(Theme.Buddy.Speed.normal)
-                    Text("Fast").tag(Theme.Buddy.Speed.fast)
-                }
-                .pickerStyle(.segmented)
             }
-            startupSection
-            safetySection
-            brainSection
-            Section(header: FormHeader("Setup")) {
-                LabeledContent("Onboarding") {
-                    Button("Run onboarding again") { state.runOnboarding() }
+            shortcutsSection
+            Section(header: FormHeader("Help")) {
+                LabeledContent("Something not working?") {
+                    HStack(spacing: 8) {
+                        if let reportNote { Text(reportNote).font(T.caption).foregroundStyle(P.ink2) }
+                        Button("Copy a report") { reportNote = state.pasteboard.write(state.diagnosticReport()) ? "Copied" : "Could not copy" }
+                    }
+                }
+                Text(DiagnosticReport.contents).font(T.callout).foregroundStyle(P.ink2)
+                LabeledContent("Setup") {
+                    Button("Run setup again") { state.runOnboarding() }
                         .accessibilityHint("Opens the first-run setup from the start. Your settings and consent stay.")
                 }
             }
-        }
-    }
-
-    var safetySection: some View {
-        Section(header: FormHeader("Safety")) {
-            Toggle(isOn: $state.confirmRisky) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Off: 2PixelPilot asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
+            Section {
+                HStack(spacing: 12) {
+                    PilotMark(size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("2PixelPilot \(PixelPilot.version)").font(T.headline).foregroundStyle(P.ink)
+                        Text("Based on Freefall by Walid Boulanouar and its contributors, under the MIT licence.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                    Spacer()
+                    Link("Freefall", destination: URL(string: "https://github.com/walidboulanouar/freefall")!)
+                        .font(T.callout)
                 }
-            }
-            Stepper(value: $state.countdown, in: 1...10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
-                    Text("How long a confirmation waits. If you don't choose Now, 2PixelPilot does not do it.").font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            Toggle(isOn: $state.driveConsent) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Allow Drive mode")
-                    Text("Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
-            VStack(alignment: .leading, spacing: 4) {
-                Picker("Pointer tolerance", selection: $state.pointerTolerance) {
-                    ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }
 
-    var brainSection: some View {
-        Section(header: FormHeader("Brain")) {
-            LabeledContent("Brain") {
-                HStack(spacing: 8) {
-                    statusDot
-                    TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
-                    if state.offersRetry { Button("Retry") { state.connect() } }
+    var shortcutsSection: some View {
+        Section(header: FormHeader("Shortcuts")) {
+            LabeledContent("Talk (hold)") {
+                ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
+                                 clearable: false) { s in
+                    if let s { state.companion.talk = s }
                 }
             }
-            if let note = state.brainNote {
-                Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
-            }
-            Toggle(isOn: $state.autoStartBrain) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Start the brain automatically")
-                    Text("When nothing answers at a local brain URL, 2PixelPilot starts one with your model and keys.")
-                        .font(T.callout).foregroundStyle(P.ink2)
+            LabeledContent("Open the command box") {
+                ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
+                                 clearable: true) { s in
+                    state.companion.open = s
                 }
             }
+            if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+            LabeledContent("Stop everything") {
+                HStack(spacing: 6) {
+                    Keycap(text: "Esc Esc")
+                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
+                                     clearable: true) { s in
+                        state.companion.stop = s
+                    }
+                }
+            }
+            if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+            Text("Esc twice always stops everything. Shortcuts macOS already uses are refused.")
+                .font(T.callout).foregroundStyle(P.ink2)
+            if state.companion.talk != .defaultTalk {
+                Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
+            }
+        }
+    }
+
+    // MARK: - Models
+
+    var modelSection: some View {
+        Section(header: FormHeader("Model")) {
             LabeledContent("Provider") {
                 Picker("", selection: Binding(get: { state.provider }, set: { name in
                     state.provider = name
@@ -186,6 +163,30 @@ struct SettingsView: View {
             ChatGPTFastRow(state: state)
             ModelPicksNote(provider: state.provider, model: state.model)
             ChatGPTPlanRow(state: state)
+        }
+    }
+
+    var brainSection: some View {
+        Section {
+            DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                LabeledContent("Brain address") {
+                    HStack(spacing: 8) {
+                        statusDot
+                        TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
+                        if state.offersRetry { Button("Retry") { state.connect() } }
+                    }
+                }
+                if let note = state.brainNote {
+                    Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+                }
+                Toggle(isOn: $state.autoStartBrain) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Start the brain automatically")
+                        Text("When nothing answers at a local address, 2PixelPilot starts one with your model and keys.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+            }
         }
     }
 
@@ -209,7 +210,7 @@ struct SettingsView: View {
 
     var models: some View {
         Form {
-            brainSection
+            modelSection
             Section(header: FormHeader("API keys")) {
                 Picker("Key", selection: $keyAccount) {
                     ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
@@ -232,16 +233,44 @@ struct SettingsView: View {
                     }
                 }
                 if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(P.cutaway) }
-                Text("Keys stay in your login Keychain. 2PixelPilot hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                Text("Keys stay in your login Keychain and go only to the brain 2PixelPilot starts on this Mac: never over the network, never to files or logs.")
                     .font(T.callout).foregroundStyle(P.ink2)
+            }
+            brainSection
+        }
+    }
+
+    var safetySection: some View {
+        Section(header: FormHeader("Safety")) {
+            LabeledContent("Mode") {
+                ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
+            }
+            Toggle(isOn: $state.confirmRisky) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ask before sending, deleting, paying or entering a password")
+                    Text("Off: 2PixelPilot still asks before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
+            Toggle(isOn: $state.driveConsent) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Allow Drive mode")
+                    Text("Drive uses your real mouse and keyboard.").font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
+            LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Pointer tolerance", selection: $state.pointerTolerance) {
+                    ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }
 
-    var safety: some View { Form { safetySection } }
-
     var privacy: some View {
         Form {
+            safetySection
             Section(header: FormHeader("What leaves your Mac")) {
                 Picker("Share", selection: $state.captureMode) {
                     Text("Whole screen").tag(CaptureMode.screen)
@@ -267,11 +296,8 @@ struct SettingsView: View {
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            Section(header: FormHeader("What the model sees")) {
-                Toggle("Let the model see 2PixelPilot", isOn: $state.letModelSeePixelPilot)
-                Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
-                Toggle("Hide password managers", isOn: $state.hidePasswordManagers)
-                Text("On: the visible part of 1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access, Passwords and password prompt windows is black in every frame. Browser extension popups are not covered.")
+            Section {
+                Text("Password managers and password prompts are always blacked out before a frame is sent. 2PixelPilot's own windows are never sent.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             MemorySection(state: state, memories: state.memories)
@@ -319,45 +345,11 @@ struct SettingsView: View {
         }
     }
 
-    var shortcuts: some View {
-        Form {
-            Section(header: FormHeader("Keys")) {
-                LabeledContent("Push to talk (hold)") {
-                    ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
-                                     clearable: false) { s in
-                        if let s { state.companion.talk = s }
-                    }
-                }
-                LabeledContent("Open the command box") {
-                    ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
-                                     clearable: true) { s in
-                        state.companion.open = s
-                    }
-                }
-                if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
-                LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
-                LabeledContent("Also stop with") {
-                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
-                                     clearable: true) { s in
-                        state.companion.stop = s
-                    }
-                }
-                LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
-                if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
-                Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
-                    .font(T.callout).foregroundStyle(P.ink2)
-                if state.companion.talk != .defaultTalk {
-                    Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
-                }
-            }
-        }
-    }
-
     @ViewState var microphoneList: [AudioInputDevice] = []
 
     var voice: some View {
         Form {
-            Section(header: FormHeader("Voice")) {
+            Section(header: FormHeader("Microphone")) {
                 Picker("Microphone", selection: Binding(get: { state.companion.microphoneUID ?? "" },
                                                         set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
                     Text("System default").tag("")
@@ -366,15 +358,14 @@ struct SettingsView: View {
                         Text("Not connected (system default)").tag(uid)
                     }
                 }
-                LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
+                Text("The microphone opens only while you hold the talk keys, or while Live is on.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Voice stays on this Mac")
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
+                        Text("Speech is turned into text on this Mac (\(BrainLaunch.Voice.localURL)), never by a cloud service. Live mode stays off while this is on.")
                             .font(T.callout).foregroundStyle(P.ink2)
                         if let m = LocalSpeechModel.named(state.speechModel) {
                             // The model wins over this switch, so off here does not mean Live can start.
@@ -389,15 +380,13 @@ struct SettingsView: View {
                 })) {
                     ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
                 }
-                Text("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain 2PixelPilot starts.")
-                    .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
             Section(header: FormHeader("Spoken replies")) {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Speak replies")
-                        Text("Off by default. Answers are always written on screen; this reads them out loud too.")
+                        Text("Answers are always written on screen; this reads them out loud too.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
@@ -414,15 +403,6 @@ struct SettingsView: View {
                     } else {
                         ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
                     }
-                }
-                .disabled(!state.voiceOn)
-                HStack {
-                    Text("Rate").accessibilityHidden(true)
-                    Spacer()
-                    Text("Slow").font(T.caption).foregroundStyle(P.ink3)
-                    Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
-                        .accessibilityLabel("Speech rate")
-                    Text("Fast").font(T.caption).foregroundStyle(P.ink3)
                 }
                 .disabled(!state.voiceOn)
                 LabeledContent("Test") {
@@ -455,8 +435,7 @@ struct SettingsView: View {
             Toggle(isOn: $state.updateDaily) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Check for updates once a day")
-                    Text("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: 2PixelPilot checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
-                        .font(T.callout).foregroundStyle(P.ink2)
+                    Text("Only tells you; nothing downloads without your OK.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
         }
@@ -519,31 +498,6 @@ struct SettingsView: View {
         .onAppear {
             appNotes.refreshChoices()
             appNotes.refresh()
-        }
-    }
-
-    var about: some View {
-        Form {
-            Section {
-                HStack(spacing: 12) {
-                    PilotMark(size: 36)
-                    VStack(alignment: .leading) {
-                        Text("2PixelPilot").font(T.title)
-                        Text("Version \(PixelPilot.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-            }
-            Section(header: FormHeader("Credits")) {
-                Text("Based on Freefall by Walid Boulanouar and its contributors, under the MIT licence.").font(T.callout).foregroundStyle(P.ink2)
-                Link("Freefall on GitHub", destination: URL(string: "https://github.com/walidboulanouar/freefall")!)
-            }
-            Section(header: FormHeader("Something not working?")) {
-                HStack {
-                    Button("Copy a report") { reportNote = state.pasteboard.write(state.diagnosticReport()) ? "Copied" : "Could not copy" }
-                    if let reportNote { Text(reportNote).font(T.caption).foregroundStyle(P.ink2) }
-                }
-                Text(DiagnosticReport.contents).font(T.callout).foregroundStyle(P.ink2)
-            }
         }
     }
 }

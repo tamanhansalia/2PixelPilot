@@ -192,6 +192,9 @@ final class AppState: ObservableObject {
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
+    /// Settings removed in the redesign; their saved values are cleared at launch.
+    static let retiredSettings = ["countdown", "followCursor", "speed", "seePixelPilot", "hidePasswordManagers",
+                                  "drawingsVisible", "cursorSpeed", "voiceRate"]
     @Published var letModelSeePixelPilot: Bool { didSet { defaults.set(letModelSeePixelPilot, forKey: "seePixelPilot") } }
     /// Settings > Privacy: black out password manager windows in every frame (on by default).
     @Published var hidePasswordManagers: Bool {
@@ -536,16 +539,19 @@ final class AppState: ObservableObject {
         }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
-        let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
-        countdown = min(10, max(1, storedCountdown))
+        // No longer in Settings: always the defaults. A value saved by an
+        // older version is dropped, so what Settings says is what happens
+        // (password managers are always hidden, for one).
+        for gone in Self.retiredSettings { d.removeObject(forKey: gone) }
+        countdown = 3
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        followCursor = d.object(forKey: "followCursor") as? Bool ?? true
-        speed = d.object(forKey: "speed") as? Double ?? 0.5
-        letModelSeePixelPilot = d.bool(forKey: "seePixelPilot")
-        hidePasswordManagers = d.object(forKey: "hidePasswordManagers") as? Bool ?? true
+        followCursor = true
+        speed = 0.5
+        letModelSeePixelPilot = false
+        hidePasswordManagers = true
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
-        drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
-        cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
+        drawingsVisible = true
+        cursorSpeed = .normal
         onboarded = d.bool(forKey: "onboarded")
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
@@ -561,7 +567,7 @@ final class AppState: ObservableObject {
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
         voiceEngine = SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system  // cloud is opt-in
         voiceName = d.string(forKey: "voiceName") ?? ""
-        voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
+        voiceRate = 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         // Only the app's own store reads and writes the task history file: a
         // test's AppState never touches the user's history (public #1445).
@@ -851,7 +857,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let url = BrainLaunch.sessionURL(brainURL) else {
-            let why = "Enter a valid ws:// or wss:// address in Settings > Brain."
+            let why = "Enter a valid ws:// or wss:// address in Settings > Models."
             status = .unreachable(why)
             brainNote = why
             failPending(why)
@@ -861,7 +867,7 @@ final class AppState: ObservableObject {
         if firstLook, !OnboardingFlow.firstLookAllowed(autoStartBrain: autoStartBrain, brainURL: url.absoluteString,
                                                        sessionOpen: false) {
             status = .off
-            failPending("The first look needs 2PixelPilot to start its own brain on this Mac (Settings > Brain).")
+            failPending("The first look needs 2PixelPilot to start its own brain on this Mac (Settings > Models).")
             return
         }
         status = .connecting

@@ -2,7 +2,7 @@ import Foundation
 import PixelPilotClient
 import PixelPilotCore
 
-/// "Copy a report" (Settings > About, and the card that shows a problem).
+/// "Copy a report" (Settings > General, and the card that shows a problem).
 /// What goes in, and what never does, is `DiagnosticReport`'s job; this
 /// gathers the app's side of it.
 extension AppState {

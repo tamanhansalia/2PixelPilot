@@ -124,7 +124,7 @@ public struct CompanionNotice: Equatable, Sendable {
         return CompanionNotice(
             short: "Can't reach the brain",
             full: "2PixelPilot could not reach the brain after \(tries) tries" + (why.isEmpty ? "" : " (\(why))")
-                + ". Check Settings > Brain, or ask again to try once more.")
+                + ". Check Settings > Models, or ask again to try once more.")
     }
 
     // MARK: - Live
