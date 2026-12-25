@@ -38,8 +38,8 @@ def wxs() -> ET.Element:
 
 def test_the_package_keeps_its_identity():
     pkg = wxs().find(f"{W}Package")
-    # The same upgrade code, so a new MSI upgrades the v0.2.0 one in place.
-    assert pkg.get("UpgradeCode") == "8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
+    # Its own upgrade code, never Freefall's: this MSI must not replace an installed Freefall.
+    assert pkg.get("UpgradeCode") == "34FB12F2-3FD7-43C2-BCC7-AD2F24B82B14"
     assert pkg.get("Scope") == "perMachine" and pkg.get("Name") == pkg.get("Manufacturer") == "2PixelPilot"
     assert pkg.find(f"{W}MajorUpgrade") is not None
 

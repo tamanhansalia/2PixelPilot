@@ -103,6 +103,9 @@ def test_noise_tags_are_not_a_request():
         "멈춰",
         "Стоп!",
         "रुको",
+        "Stop, Pixel Pilot.",
+        "Hey 2PixelPilot, stop!",
+        "two pixel pilot stop",
     ],
 )
 def test_stop_words(text):

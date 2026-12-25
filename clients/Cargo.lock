@@ -477,74 +477,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
-name = "pixelpilot-client-core"
-version = "0.3.1"
-dependencies = [
- "pixelpilot-lines",
- "pixelpilot-protocol",
- "getrandom",
- "serde",
- "serde_json",
- "tungstenite",
-]
-
-[[package]]
-name = "pixelpilot-gate"
-version = "0.3.1"
-dependencies = [
- "fancy-regex",
- "pixelpilot-lines",
- "pixelpilot-pycompat",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pixelpilot-lines"
-version = "0.3.1"
-dependencies = [
- "pixelpilot-pycompat",
- "serde_json",
-]
-
-[[package]]
-name = "pixelpilot-linux"
-version = "0.3.1"
-dependencies = [
- "pixelpilot-client-core",
- "jpeg-encoder",
- "pipewire",
- "serde",
- "serde_json",
- "x11rb",
- "zbus",
-]
-
-[[package]]
-name = "pixelpilot-protocol"
-version = "0.3.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pixelpilot-pycompat"
-version = "0.3.1"
-dependencies = [
- "fancy-regex",
-]
-
-[[package]]
-name = "pixelpilot-windows"
-version = "0.3.1"
-dependencies = [
- "pixelpilot-client-core",
- "windows",
-]
-
-[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -879,6 +811,74 @@ dependencies = [
  "bindgen",
  "libspa-sys",
  "system-deps",
+]
+
+[[package]]
+name = "pixelpilot-client-core"
+version = "0.3.1"
+dependencies = [
+ "getrandom",
+ "pixelpilot-lines",
+ "pixelpilot-protocol",
+ "serde",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
+name = "pixelpilot-gate"
+version = "0.3.1"
+dependencies = [
+ "fancy-regex",
+ "pixelpilot-lines",
+ "pixelpilot-pycompat",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pixelpilot-lines"
+version = "0.3.1"
+dependencies = [
+ "pixelpilot-pycompat",
+ "serde_json",
+]
+
+[[package]]
+name = "pixelpilot-linux"
+version = "0.3.1"
+dependencies = [
+ "jpeg-encoder",
+ "pipewire",
+ "pixelpilot-client-core",
+ "serde",
+ "serde_json",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
+name = "pixelpilot-protocol"
+version = "0.3.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pixelpilot-pycompat"
+version = "0.3.1"
+dependencies = [
+ "fancy-regex",
+]
+
+[[package]]
+name = "pixelpilot-windows"
+version = "0.3.1"
+dependencies = [
+ "pixelpilot-client-core",
+ "windows",
 ]
 
 [[package]]

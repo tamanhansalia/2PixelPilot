@@ -34,6 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from .act.keys import parse_combo
+from .audio.utterance import SPOKEN_NAME
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
@@ -53,7 +54,7 @@ _TASKY = re.compile(
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
-_POLITE = re.compile(r"^(?:please\s+|hey\s+pixelpilot[,\s]+|pixelpilot[,\s]+|can you\s+|could you\s+)+", re.I)
+_POLITE = re.compile(rf"^(?:please\s+|(?:hey\s+)?{SPOKEN_NAME}[,\s]+|can you\s+|could you\s+)+", re.I)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)

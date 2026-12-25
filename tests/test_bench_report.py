@@ -71,11 +71,15 @@ def test_every_step_has_its_raw_run_and_every_run_is_shown(report):
 
 def test_the_prose_carries_no_number_of_its_own(report):
     """Numbers come from the run files only: the hand-written text (titles,
-    what changed, section intros) has no digits."""
+    what changed, section intros) has no digits but the 2 in our name."""
+
+    def digits(text):
+        return re.search(r"\d", text.replace("2PixelPilot", ""))
+
     for sec in report.SECTIONS:
-        assert not re.search(r"\d", sec.title + sec.intro), sec.title
+        assert not digits(sec.title + sec.intro), sec.title
         for step in sec.steps:
-            assert not re.search(r"\d", step.title + step.what), step.title
+            assert not digits(step.title + step.what), step.title
 
 
 def test_a_run_file_change_shows_on_the_page(report, tmp_path):

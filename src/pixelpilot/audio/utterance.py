@@ -201,7 +201,9 @@ _STOP_WORDS = {
     "отмена",
 }
 _STOP_WORDS = {_norm(w) for w in _STOP_WORDS}
-_POLITE = r"hey|ok|okay|please|pixelpilot|s'il te plait|por favor|bitte|من فضلك"
+# Our name as speech to text writes it: "Pixel Pilot", "2PixelPilot", "two pixel pilot".
+SPOKEN_NAME = r"(?:(?:2|two) ?)?pixel ?pilot"
+_POLITE = rf"hey|ok|okay|please|{SPOKEN_NAME}|s'il te plait|por favor|bitte|من فضلك"
 _LEAD = re.compile(rf"^(?:(?:{_POLITE})\s+)+")
 _TRAIL = re.compile(rf"(?:\s+(?:{_POLITE}))+$")
 
