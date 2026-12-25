@@ -128,7 +128,7 @@ extension OnboardingView {
                                                      : "Try \u{201C}\(AppState.instantDemoText)\u{201D} again") {
                     state.runFirstLook()
                 }
-                .buttonStyle(OBTextButton(accent: true))
+                .buttonStyle(.borderless).foregroundStyle(OB.accentText)
                 .disabled(state.firstLook || !state.firstLookAvailable)
                 .obControl("See it work first: try \(AppState.instantDemoText)", hint: Self.firstLookHint)
                 if let line = firstLookLine {
@@ -151,7 +151,7 @@ extension OnboardingView {
                 }
             } else {
                 Button("Just looking? Use the Demo model") { pick("Demo") }
-                    .buttonStyle(OBTextButton(accent: true))
+                    .buttonStyle(.borderless).foregroundStyle(OB.accentText)
                     .obControl("Just looking? Use the Demo model", hint: "A scripted model with no key and no network, for a first look")
             }
         }
@@ -168,7 +168,7 @@ extension OnboardingView {
                     .obLabel("Signed in on this Mac").accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Check again") { state.checkAgentAccounts() }
-                    .buttonStyle(OBTextButton(accent: true))
+                    .buttonStyle(.borderless).foregroundStyle(OB.accentText)
                     .disabled(checkingAccounts && !state.agentAccounts.isEmpty)
                     .obControl("Check again", hint: "Asks the Codex, Claude and Antigravity command line tools again whether they are signed in")
             }
@@ -243,7 +243,7 @@ extension OnboardingView {
                     .obLabel("\(cli.accountName): selected")
             } else {
                 Button(cli.buttonTitle) { use(cli) }
-                    .buttonStyle(OBSecondaryButton())
+                    .buttonStyle(.bordered)
                     .obControl(cli.buttonTitle, hint: cli.cardLine)
             }
         }
@@ -267,7 +267,7 @@ extension OnboardingView {
                 Label("Configure manually", systemImage: showManual ? "chevron.down" : "chevron.right")
                     .labelStyle(.titleAndIcon)
             }
-            .buttonStyle(OBTextButton())
+            .buttonStyle(.borderless).foregroundStyle(OB.ink2)
             .obControl("Configure manually", hint: "An API key, kept in the Keychain, or a model running on this Mac",
                        value: showManual ? "Open" : "Closed")
             if showManual {
@@ -301,7 +301,7 @@ extension OnboardingView {
             HStack(spacing: 10) {
                 if hasKey && !keyForm.draft.replacing {
                     OBStatusTag(on: true, onText: keyForm.phase == .done(.notVerified) ? "Key saved, not verified" : "Key saved in Keychain")
-                    Button("Replace") { keyForm.beginReplacement() }.buttonStyle(OBTextButton(accent: true))
+                    Button("Replace") { keyForm.beginReplacement() }.buttonStyle(.borderless).foregroundStyle(OB.accentText)
                         .obControl("Replace key", hint: "Paste a new \(chosen.name) key")
                 } else {
                     Group {
@@ -315,7 +315,7 @@ extension OnboardingView {
                     }
                     .obControl("\(chosen.name) API key", hint: "Checked with \(chosen.name), then saved to the login Keychain, never to a file. Return does this.")
                     Button(keyForm.checking ? "Checking" : "Check and save", action: checkAndSaveKey)
-                        .buttonStyle(OBSecondaryButton())
+                        .buttonStyle(.bordered)
                         .disabled(!keyForm.draft.canSave || keyForm.checking)
                         .obControl("Check and save key", hint: "Asks \(chosen.name) whether the key works (a free request, no screenshot), then saves it to the login Keychain")
                 }
@@ -332,7 +332,7 @@ extension OnboardingView {
                                 state.keySaved(account: account)
                             }
                         }
-                        .buttonStyle(OBTextButton(accent: true))
+                        .buttonStyle(.borderless).foregroundStyle(OB.accentText)
                             .obControl("Save without checking", hint: "Saves the key to the login Keychain without asking \(chosen.name)")
                     }
                 }

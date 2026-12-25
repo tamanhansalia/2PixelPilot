@@ -36,7 +36,8 @@ struct OnboardingView: View {
     var previewGrants: [Bool]?
     var finish: () -> Void
 
-    static let size = CGSize(width: 720, height: 700)
+    static let size = CGSize(width: 880, height: 700)
+    static let sidebarWidth: CGFloat = 220
     /// The practice stage's height (PracticeStage coordinates).
     static let practiceHeight: CGFloat = 168
 
@@ -65,6 +66,7 @@ struct OnboardingView: View {
                 .transition(pageTransition)
         }
         .frame(width: Self.size.width, height: Self.size.height)
+        .tint(OB.action)
         .ignoresSafeArea()
         .onAppear {
             perms.poll()
@@ -126,7 +128,7 @@ struct OnboardingView: View {
 
     var primaryTitle: String {
         switch flow.step {
-        case .share: return "I understand"
+        case .share: return "I Understand"
         case .practice: return "Done"
         default: return "Continue"
         }
@@ -153,39 +155,52 @@ struct OnboardingView: View {
 
     // MARK: - Layout
 
-    /// The sky band with art; the agent and voice pages carry the most and have none.
+    /// The picture above a step, in a card: who gets what (share), and the
+    /// practice directory. The other steps carry their own content.
     var heroHeight: CGFloat {
         switch flow.step {
-        case .agent, .voice: return 0
-        case .share: return 160
-        case .permissions: return 132
-        case .practice: return Self.practiceHeight
+        case .agent, .voice, .permissions: return 0
+        case .share: return 150
+        case .practice: return Self.practiceHeight * Self.practiceScale
         }
     }
 
+    /// The practice stage is drawn at 720 points wide and shown smaller here.
+    static let practiceScale: CGFloat = 0.8
+
+    /// Installer-style: the steps down the left, the page on the right, and
+    /// Back and Continue at the bottom right.
     var stepPage: some View {
-        VStack(spacing: 0) {
-            topBar.padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 12)
-            if heroHeight > 0 {
-                hero.frame(height: heroHeight).frame(maxWidth: .infinity).clipped().accessibilityHidden(true)
-            }
-            scrolling {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                    stepBody.padding(.top, 14)
+        HStack(spacing: 0) {
+            sidebar.frame(width: Self.sidebarWidth)
+            Divider()
+            VStack(spacing: 0) {
+                scrolling {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        if heroHeight > 0 {
+                            hero.frame(height: heroHeight).frame(maxWidth: .infinity)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(OB.card))
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(OB.line, lineWidth: 1))
+                                .padding(.top, 18)
+                                .accessibilityHidden(true)
+                        }
+                        stepBody.padding(.top, 18)
+                    }
+                    .padding(.horizontal, 32)
+                    .padding(.top, 30)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 40)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
+                footer.padding(.horizontal, 24).padding(.vertical, 14)
             }
-            Rectangle().fill(OB.line).frame(height: 1).accessibilityHidden(true)
-            footer.padding(.horizontal, 40).padding(.vertical, 14)
         }
     }
 
     /// A ScrollView in the app (large text never clips); plain in the PNG
-    /// renderer, which cannot draw AppKit-backed views.
+    /// renderer, so a page is drawn top-down in one piece.
     @ViewBuilder func scrolling<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         if isStatic {
             content().frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
@@ -194,38 +209,73 @@ struct OnboardingView: View {
         }
     }
 
-    /// "2PixelPilot" and the three steps, as pills. The step in progress is
-    /// filled; finished ones carry a check (never colour alone).
-    var topBar: some View {
-        HStack(spacing: 12) {
-            Text("2PixelPilot").font(.system(.title3, design: .serif, weight: .semibold)).foregroundStyle(OB.ink)
-                .accessibilityHidden(true)
-            Spacer()
-            HStack(spacing: 2) {
-                ForEach(OnboardingTab.allCases, id: \.self) { tab in tabPill(tab) }
+    /// The app, then the three steps and the optional practice, each with its
+    /// state as a symbol and a word for VoiceOver (never colour alone).
+    var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                PilotMark(size: 20)
+                    .frame(width: 38, height: 38)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.Palette.stratos))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("2PixelPilot").font(.headline).foregroundStyle(OB.ink)
+                    Text("Setup").font(.caption).foregroundStyle(OB.ink2)
+                }
             }
-            .padding(3)
-            .background(Capsule().fill(OB.card))
-            .overlay(Capsule().stroke(OB.line, lineWidth: 1))
+            .accessibilityHidden(true)
+            .padding(.bottom, 26)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(OnboardingTab.allCases, id: \.self) { tab in
+                    stepItem(tab.name, number: tab.number, state: tabState(tab))
+                }
+                stepItem("Try It", number: OnboardingTab.allCases.count + 1,
+                         state: flow.step == .practice ? .current : .upcoming, optional: true)
+            }
             .accessibilityElement(children: .ignore)
             .obLabel(progressLabel)
+            Spacer()
+            Label("Esc twice stops everything", systemImage: "keyboard")
+                .font(.caption).foregroundStyle(OB.ink2)
+                .accessibilityHidden(true)
         }
+        .padding(.horizontal, 18)
+        .padding(.top, 28)
+        .padding(.bottom, 18)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(OB.card)
     }
 
-    func tabPill(_ tab: OnboardingTab) -> some View {
-        let current = flow.step.tab == tab
-        let done = flow.step.tab.map { tab.rawValue < $0.rawValue } ?? true
-        return HStack(spacing: 5) {
-            if done && !current {
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-            } else {
-                Text("\(tab.number)").font(.system(.callout, weight: .bold)).monospacedDigit()
+    enum StepState { case done, current, upcoming }
+
+    func tabState(_ tab: OnboardingTab) -> StepState {
+        guard let now = flow.step.tab else { return .done }  // practice: all three done
+        return tab == now ? .current : tab.rawValue < now.rawValue ? .done : .upcoming
+    }
+
+    func stepItem(_ name: String, number: Int, state s: StepState, optional: Bool = false) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                switch s {
+                case .done:
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(OB.action)
+                case .current:
+                    Circle().fill(OB.action).frame(width: 18, height: 18)
+                    Text("\(number)").font(.system(size: 10, weight: .bold)).foregroundStyle(OB.actionText)
+                case .upcoming:
+                    Circle().stroke(OB.line, lineWidth: 1.5).frame(width: 17, height: 17)
+                    Text("\(number)").font(.system(size: 10, weight: .semibold)).foregroundStyle(OB.ink2)
+                }
             }
-            Text(tab.name).font(.system(.callout, weight: current ? .semibold : .medium))
+            .frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name).font(.body.weight(s == .current ? .semibold : .regular))
+                    .foregroundStyle(s == .upcoming ? OB.ink2 : OB.ink)
+                if optional { Text("Optional").font(.caption).foregroundStyle(OB.ink2) }
+            }
+            Spacer(minLength: 0)
         }
-        .foregroundStyle(current ? OB.actionText : OB.ink2)
-        .padding(.horizontal, 12).frame(minHeight: 28)
-        .background(Capsule().fill(current ? OB.action : Color.clear))
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 7).fill(s == .current ? OB.surface : Color.clear))
     }
 
     var progressLabel: String {
@@ -237,7 +287,7 @@ struct OnboardingView: View {
     var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(copy.title)
-                .font(.system(size: titleSize, weight: .medium, design: .serif)).tracking(-0.3)
+                .font(.system(size: titleSize, weight: .bold))
                 .foregroundStyle(OB.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .obLabel(copy.title)
@@ -250,26 +300,25 @@ struct OnboardingView: View {
     }
 
     var footer: some View {
-        HStack(spacing: 14) {
-            if flow.canGoBack {
-                Button { move { $0.back() } } label: {
-                    Label("Back", systemImage: "chevron.left").labelStyle(.titleAndIcon)
-                }
-                .buttonStyle(OBTextButton())
-                .keyboardShortcut(.cancelAction)
-                .obControl("Back", hint: "Goes to the previous step. Esc also goes back.")
-            }
-            Spacer()
-            if let note = footerNote {
-                Text(note).font(.system(.callout, weight: .medium)).foregroundStyle(OB.ink2)
-            }
+        HStack(spacing: 10) {
             if flow.canSkip {
                 Button("Skip") { move { $0.skip(facts) } }
-                    .buttonStyle(OBTextButton())
+                    .buttonStyle(.borderless).foregroundStyle(OB.ink2)
                     .obControl("Skip", hint: skipHint)
             }
+            if let note = footerNote {
+                Text(note).font(.callout).foregroundStyle(OB.ink2)
+            }
+            Spacer()
+            if flow.canGoBack {
+                Button("Back") { move { $0.back() } }
+                    .controlSize(.large)
+                    .keyboardShortcut(.cancelAction)
+                    .obControl("Back", hint: "Goes to the previous step. Esc also goes back.")
+            }
             Button(primaryTitle) { primary() }
-                .buttonStyle(OBPrimaryButton())
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!primaryEnabled)
                 .obControl(primaryTitle, hint: primaryHint + ". Return also does this.")
@@ -300,7 +349,7 @@ struct OnboardingView: View {
         case .permissions:
             return grantedCount == 3
                 ? Copy(title: "All allowed", subtitle: "2PixelPilot can see, hear and act. Nothing more to do here.")
-                : Copy(title: "Let 2PixelPilot see, hear and act", subtitle: "Allowed ones fold away. Each button opens the right page in System Settings.")
+                : Copy(title: "Let 2PixelPilot see, hear and act", subtitle: "Each button opens the right page in System Settings. Come back here when it is on.")
         case .voice: return Copy(title: "Talk to it", subtitle: "Pick a speech model to keep your voice on this Mac. Answers appear written on screen.")
         case .practice: return Copy(title: "Try it safely", subtitle: "Optional. A practice app, right here; nothing on your Mac is touched.")
         }
@@ -349,7 +398,7 @@ struct OnboardingView: View {
                 privateAppRow
                 Text(state.sendingText + ".").font(.callout).foregroundStyle(OB.ink2)
             } else {
-                Text(Disclosure.privateModeHint + " Turn it on here or later in Settings > Privacy.")
+                Text(Disclosure.privateModeHint + " Turn it on here or later in Settings > Privacy & Safety.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -397,75 +446,66 @@ struct OnboardingView: View {
 
     @ViewBuilder var permissionsStep: some View {
         let focus = PermissionFocus.rows(grants)
-        VStack(spacing: 10) {
+        VStack(spacing: 0) {
             ForEach(0..<3, id: \.self) { i in
-                if focus[i] == .done {
-                    permissionDone(Self.permissionInfo[i])
-                } else {
-                    permissionRow(i, current: focus[i] == .current)
-                }
+                permissionRow(i, state: focus[i])
+                if i < 2 { Divider().padding(.leading, 62) }
             }
         }
+        .background(RoundedRectangle(cornerRadius: 12).fill(OB.card))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(OB.line, lineWidth: 1))
         if grantedCount < 3 {
-            Text("Not now? Continue, and turn them on later in Settings > Privacy. If macOS asks to quit and reopen, setup comes back here.")
+            Text("Not now? Continue, and turn them on later in Settings > Privacy & Safety. If macOS asks to quit and reopen, setup comes back here.")
                 .font(.callout).foregroundStyle(OB.ink2).padding(.top, 12).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// An allowed permission, folded to one line.
-    func permissionDone(_ p: PermissionInfo) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: p.icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(OB.ink2)
-                .frame(width: 28).accessibilityHidden(true)
-            Text(p.name).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
-            Spacer()
-            OBStatusTag(on: true, onText: "Allowed")
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12).fill(OB.card))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(OB.ok, lineWidth: 1.5))
-        .accessibilityElement(children: .ignore)
-        .obLabel("\(p.name): allowed")
-    }
-
-    func permissionRow(_ i: Int, current: Bool) -> some View {
+    /// One permission: what it is for, then Allowed, or the button that opens
+    /// its page (filled for the one to do next).
+    func permissionRow(_ i: Int, state focus: PermissionFocus) -> some View {
         let p = Self.permissionInfo[i]
         let isMic = i == 2
-        let button = isMic && mic.status == .notDetermined ? "Allow" : "Open Settings"
+        let button = isMic && mic.status == .notDetermined ? "Allow…" : "Open Settings…"
         let settingsHint = i == 0 ? ControlPermission.settingsHint() : "Opens Privacy & Security > \(p.name). Turn on \(AppIdentity.current.name) there."
         return HStack(spacing: 14) {
-            Image(systemName: p.icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(OB.ink)
-                .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: 10).fill(OB.surface))
+            Image(systemName: p.icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(focus == .done ? OB.ok : Theme.Palette.stratos))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(p.name).font(.system(.title3, design: .serif, weight: .semibold)).foregroundStyle(OB.ink)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.name).font(.headline).foregroundStyle(OB.ink)
                 Text(p.why).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-                if isMic, let note = micNote { Text(note).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink) }
-                if i == 0, let note = ControlPermission.note() {
+                if focus != .done, isMic, let note = micNote { Text(note).font(.callout.weight(.semibold)).foregroundStyle(OB.ink) }
+                if focus != .done, i == 0, let note = ControlPermission.note() {
                     Text(note).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .obLabel(focus == .done ? "\(p.name): allowed. \(p.why)" : "\(p.name): not allowed yet. \(p.why)")
             Spacer(minLength: 8)
-            OBStatusTag(on: false, onText: "Allowed", offText: current ? "Next" : "Not yet")
-                .accessibilityElement(children: .ignore)
-                .obLabel("\(p.name): not allowed yet")
-            Button(button) {
-                if isMic {
-                    Task { await mic.resolve { PermissionsModel.open(p.pane) } }
-                } else {
-                    PermissionsModel.open(p.pane)
+            if focus == .done {
+                OBStatusTag(on: true, onText: "Allowed").accessibilityHidden(true)
+            } else {
+                let open = {
+                    if isMic {
+                        Task { await mic.resolve { PermissionsModel.open(p.pane) } }
+                    } else {
+                        PermissionsModel.open(p.pane)
+                    }
                 }
+                Group {
+                    if focus == .current {
+                        Button(button, action: open).buttonStyle(.borderedProminent)
+                    } else {
+                        Button(button, action: open).buttonStyle(.bordered)
+                    }
+                }
+                .disabled(isMic && mic.requesting)
+                .obControl(button == "Allow…" ? "Allow \(p.name)" : "Open System Settings for \(p.name)",
+                           hint: (button == "Allow…" ? "macOS asks you once" : settingsHint) + (focus == .current ? "" : ". Not yet allowed."))
             }
-            .buttonStyle(current ? AnyButtonStyle(OBPrimaryButton()) : AnyButtonStyle(OBSecondaryButton()))
-            .disabled(isMic && mic.requesting)
-            .obControl(button == "Allow" ? "Allow \(p.name)" : "Open System Settings for \(p.name)",
-                       hint: button == "Allow" ? "macOS asks you once" : settingsHint)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(current ? OB.cardOn : OB.card))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(current ? OB.action : OB.line, lineWidth: current ? 2 : 1))
+        .padding(.horizontal, 14).padding(.vertical, 12)
     }
 
     var micNote: String? {
@@ -479,44 +519,47 @@ struct OnboardingView: View {
     // MARK: - Practice (optional)
 
     @ViewBuilder var practiceStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 Button { runGuide() } label: {
-                    Label(guide == .idle ? "Show me" : "Run again", systemImage: "play.fill").labelStyle(.titleAndIcon)
+                    Label(guide == .idle ? "Show Me" : "Run Again", systemImage: "play.fill").labelStyle(.titleAndIcon)
                 }
-                .buttonStyle(OBSecondaryButton())
+                .buttonStyle(.bordered)
+                .controlSize(.large)
                 .disabled(guide.running)
                 .obControl(guide == .idle ? "Show me" : "Run again",
                            hint: "2PixelPilot searches a practice directory in the picture above. Nothing on your Mac is touched.")
-                Text(guide.caption).font(.system(.body, weight: .medium)).foregroundStyle(OB.ink2)
+                Text(guide.caption).foregroundStyle(OB.ink2)
                     .obLabel("Practice: \(guide.caption)")
-            }
-            HStack(spacing: 10) {
-                Button(hasKey ? "Or try a dry run on your own screen" : "Or try \u{201C}\(AppState.instantDemoText)\u{201D} on your screen") {
+                Spacer(minLength: 8)
+                Button(hasKey ? "Try a dry run on your screen" : "Try \u{201C}\(AppState.instantDemoText)\u{201D} on your screen") {
                     hasKey ? state.runDemo() : state.runInstantDemo()
                 }
-                .buttonStyle(OBTextButton(accent: true))
+                .buttonStyle(.borderless).foregroundStyle(OB.accentText)
                 .disabled(!flow.maySend(facts) || state.demo == .running)
                 .obControl(hasKey ? "Try a dry run on your own screen" : "Try \(AppState.instantDemoText) on your screen",
                            hint: "Dry run: 2PixelPilot looks and plans on your real screen, and clicks nothing. Uses the model you picked.")
-                if let line = demoLine { Text(line).font(.callout).foregroundStyle(OB.ink2).lineLimit(2) }
             }
-            HStack(spacing: 12) {
-                Text("Mode").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-                OBSegments(label: "Mode", options: [(InputMode.background, "Background: acts for you"),
-                                                    (.guide, "Guide: points, you click")],
-                           selection: $state.mode)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                safetyRow(lead: HStack(spacing: 4) { OBKeycap(text: "esc", small: true); OBKeycap(text: "esc", small: true) },
+            if let line = demoLine { Text(line).font(.callout).foregroundStyle(OB.ink2).lineLimit(2) }
+            OBGroup {
+                HStack(spacing: 12) {
+                    rowIcon("cursorarrow.click.2")
+                    Text("Mode").foregroundStyle(OB.ink)
+                    Spacer(minLength: 8)
+                    OBSegments(label: "Mode", options: [(InputMode.background, "Background: acts for you"),
+                                                        (.guide, "Guide: points, you click")],
+                               selection: $state.mode)
+                }
+                safetyRow(lead: HStack(spacing: 3) { OBKeycap(text: "esc", small: true); OBKeycap(text: "esc", small: true) },
                           text: "Press Esc twice to stop everything, any time.",
                           spoken: "Press Escape twice to stop everything, any time.")
-                safetyRow(lead: Image(systemName: "hand.raised.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(OB.ink),
+                safetyRow(lead: rowIcon("hand.raised.fill"),
                           text: state.confirmRisky
                             ? "It asks first before sends, deletes, purchases, payments and passwords."
-                            : "Asking first is off. Turn it on in Settings > Privacy.")
+                            : "Asking first is off. Turn it on in Settings > Privacy & Safety.")
+                openLine
             }
-            VStack(spacing: 10) {
+            OBGroup {
                 OBSwitch(title: "Open 2PixelPilot at login", detail: launchNote,
                          isOn: Binding(get: { launchAtLogin }, set: { on in
                              state.loginItem.set(on)
@@ -526,16 +569,20 @@ struct OnboardingView: View {
                 OBSwitch(title: "Remember me and my tasks", detail: "Kept on this Mac. What helps with a request goes with it.",
                          isOn: $state.companion.memoryEnabled, hint: "Memory of what you tell 2PixelPilot about yourself and of your earlier tasks")
             }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
-            openLine
         }
+    }
+
+    func rowIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: 26, height: 26)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.Palette.stratos))
+            .accessibilityHidden(true)
     }
 
     func safetyRow<Lead: View>(lead: Lead, text: String, spoken: String? = nil) -> some View {
         HStack(spacing: 12) {
-            lead.frame(width: 78, alignment: .leading).accessibilityHidden(true)
-            Text(text).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
+            lead.accessibilityHidden(true)
+            Text(text).foregroundStyle(OB.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -549,10 +596,10 @@ struct OnboardingView: View {
         let open = state.workingOpenShortcut
         let fallback = "Open 2PixelPilot any time from its menu-bar icon, or open the app again from Finder."
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                if let open { OBKeycap(text: open.display) }
+            HStack(spacing: 12) {
+                if let open { OBKeycap(text: open.display, small: true) } else { rowIcon("menubar.arrow.up.rectangle") }
                 Text(open == nil ? fallback : "opens 2PixelPilot from any app, even when its menu-bar icon is hidden.")
-                    .font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
+                    .foregroundStyle(OB.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let note = state.openShortcutNote {
@@ -591,28 +638,19 @@ struct OnboardingView: View {
 
     @ViewBuilder var hero: some View {
         ZStack {
-            OB.sky(scheme)
             switch flow.step {
             case .agent, .voice: EmptyView()
             case .share: ShareArt(recipients: state.shownRecipients, privateApp: state.captureMode == .app ? (state.sharedApp ?? "One app") : nil)
-            case .permissions: PermissionsArt(granted: grants)
-            case .practice: PracticeStage(phase: guide)
+            case .permissions: EmptyView()
+            case .practice:
+                PracticeStage(phase: guide)
+                    .scaleEffect(Self.practiceScale)
+                    .frame(width: 720 * Self.practiceScale, height: Self.practiceHeight * Self.practiceScale)
             }
         }
     }
 }
 
-/// A button style chosen at run time (the current permission is the primary one).
-struct AnyButtonStyle: ButtonStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: ButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
-// MARK: - The practice run
-
-/// The scripted first try: Background mode on a practice directory drawn in
-/// the window. No model, no capture, no event is posted.
 enum GuidePhase: Int, CaseIterable {
     case idle, asked, clickField, typing, pressSearch, done
 

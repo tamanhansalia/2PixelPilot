@@ -3,8 +3,8 @@ import PixelPilotClient
 import PixelPilotCore
 import SwiftUI
 
-/// `PixelPilotApp --render-onboarding DIR`: every onboarding screen to PNG with
-/// SwiftUI's ImageRenderer, light and dark, at 2x. Needs no visible screen,
+/// `PixelPilotApp --render-onboarding DIR`: every onboarding screen to PNG,
+/// light and dark, at 2x, drawn off screen (AppRender.snapshot). Needs no visible screen,
 /// no window server capture, no brain, no microphone. A throwaway Keychain
 /// service is used so no real key is read, and settings live in a throwaway suite.
 @MainActor
@@ -114,25 +114,19 @@ enum OnboardingRender {
         AppState.store = store
         HistoryStore.enabled = false
         defer { store.removePersistentDomain(forName: suite) }
+        AppRender.drawAsFront()
         let state = AppState.shared
         var ok = true
         for shot in shots {
             for scheme in [ColorScheme.light, .dark] {
                 reset(state)
                 shot.setup(state)
-                let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-                app.appearance = appearance
                 let view = OnboardingView(state: state, flow: .walked(to: shot.step), guide: shot.guide,
                                           previewGrants: shot.grants, speechPreview: shot.speech,
                                           keyCheck: shot.keyCheck, manualOpen: shot.manualOpen)
                     .environment(\.onboardingStatic, true)
-                    .environment(\.colorScheme, scheme)
-                let r = ImageRenderer(content: view)
-                r.scale = 2
-                var image: CGImage?
-                (appearance ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance { image = r.cgImage }
                 let file = out.appendingPathComponent("\(shot.name)-\(scheme == .dark ? "dark" : "light").png")
-                guard let image, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+                guard let png = AppRender.snapshot(view, dark: scheme == .dark, size: OnboardingView.size),
                       (try? png.write(to: file)) != nil else {
                     print("failed \(file.path)")
                     ok = false

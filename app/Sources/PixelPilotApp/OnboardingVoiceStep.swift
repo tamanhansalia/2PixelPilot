@@ -40,7 +40,7 @@ extension OnboardingView {
                     Button { state.playTestReply() } label: {
                         Label("Play a test reply", systemImage: "speaker.wave.2.fill").labelStyle(.titleAndIcon)
                     }
-                    .buttonStyle(OBSecondaryButton())
+                    .buttonStyle(.bordered)
                     .obControl("Play a test reply", hint: "Speaks one sample line in the chosen voice. No microphone needed.")
                 }
                 Text(voiceNote).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
@@ -126,19 +126,19 @@ extension OnboardingView {
             if speech.available && !speech.needsRuntime && !isStatic { ProgressView().controlSize(.small) }
         case .missing, .failed:
             Button(s == .missing ? "Download" : "Try again") { download(m) }
-                .buttonStyle(OBSecondaryButton())
+                .buttonStyle(.bordered)
                 .disabled(speech.working != nil || speech.needsRuntime || !speech.available)
                 .obControl("Download \(m.name)", hint: "Downloads \(m.size) once from Hugging Face, checks every file, then keeps your voice on this Mac")
         case .downloading:
             Button("Cancel") { speech.cancel() }
-                .buttonStyle(OBSecondaryButton())
+                .buttonStyle(.bordered)
                 .obControl("Cancel download", hint: "Stops the \(m.name) download. Nothing half-downloaded is kept.")
         case .ready:
             if inUse {
                 OBStatusTag(on: true, onText: "In use").obLabel("\(m.name): in use")
             } else {
                 Button("Use") { state.speechModel = m.id }
-                    .buttonStyle(OBSecondaryButton())
+                    .buttonStyle(.bordered)
                     .obControl("Use \(m.name)", hint: "Already on this Mac. Turns your speech into text here.")
             }
         }
@@ -165,7 +165,7 @@ extension OnboardingView {
                 OBStatusTag(on: true, onText: "In use").obLabel("Cloud speech to text: in use")
             } else {
                 Button("Use") { state.speechModel = "" }
-                    .buttonStyle(OBSecondaryButton())
+                    .buttonStyle(.bordered)
                     .obControl("Use cloud speech to text", hint: "Sends your voice with your request instead of keeping it on this Mac")
             }
         }
