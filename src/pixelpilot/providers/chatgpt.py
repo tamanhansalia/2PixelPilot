@@ -742,6 +742,15 @@ def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[s
     return TOOL_PREAMBLE + system, items
 
 
+class CodexConnection:
+    """An accepted session's active process. Never cache a failed launch or a turn."""
+
+    def __init__(self, binary: str | None, workdir: str | None):
+        self.key = (binary, workdir)
+        self.lock = asyncio.Lock()
+        self.client: CodexClient | None = None
+
+
 class ChatGPTProvider:
     """Plans with the user's ChatGPT plan through their own Codex CLI."""
 
@@ -767,26 +776,31 @@ class ChatGPTProvider:
         self.workdir = workdir
         self.effort = effort
         self.speed = speed
+        self.connection = CodexConnection(codex_bin, workdir)
         self._argv = argv
         self._factory = transport_factory
         self.turn_timeout_s = turn_timeout_s
         self.timing = StreamTiming()
 
-    def _launch(self) -> list[str]:
-        if self._argv is None:
-            if not self.codex_bin:
-                raise ProviderError(ownership_issue() or INSTALL_HINT)
-            self._argv = launch_argv(self.codex_bin)
-        return self._argv
-
     async def _client(self) -> CodexClient:
-        argv = await asyncio.to_thread(self._launch) if self._argv is None else self._argv
-        if self.workdir:
-            Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
-        client = await shared_client(argv, self.workdir, self._factory)
-        if not client.account:
-            raise ProviderError(f"the Codex CLI is not signed in. {SIGN_IN_HINT}")
-        return client
+        # The app-server pool is keyed by argv. Building argv costs two CLI
+        # subprocesses, so share discovery with a simultaneous warm-up too.
+        async with self.connection.lock:
+            client = self.connection.client
+            if client is not None and not client.closed and client.loop is asyncio.get_running_loop():
+                return client
+            argv = self._argv  # injected by transport tests
+            if argv is None:
+                if not self.codex_bin:
+                    raise ProviderError(ownership_issue() or INSTALL_HINT)
+                argv = await asyncio.to_thread(launch_argv, self.codex_bin)
+            if self.workdir:
+                Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
+            client = await shared_client(argv, self.workdir, self._factory)
+            if not client.account:
+                raise ProviderError(f"the Codex CLI is not signed in. {SIGN_IN_HINT}")
+            self.connection.client = client
+            return client
 
     async def warm(self) -> None:
         """Start the shared app-server now (no thread, no turn, nothing sent

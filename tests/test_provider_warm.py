@@ -7,6 +7,7 @@ mid-start leaves no process; other planners start nothing. Stub Codex only."""
 import asyncio
 import json
 import stat
+import statistics
 import sys
 import time
 from tempfile import TemporaryDirectory
@@ -73,10 +74,10 @@ async def session(hub, work):
             return await work(ws, next(iter(hub.sessions)))
 
 
-async def run_task(ws, text="open a new Safari tab"):
+async def run_task(ws, text="open a new Safari tab", *, seq=1):
     """Send a task, acknowledge its commands; seconds from sending it to
     its first command, and the final task state."""
-    await ws.send(jpeg_frame())
+    await ws.send(jpeg_frame(seq))
     t0 = time.monotonic()
     first = None
     await send(ws, "input.text.append", text=text)
@@ -262,3 +263,72 @@ def test_the_first_audio_of_a_request_starts_the_warm_up_once():
     # The next request opens the connections again (a pause past the pool's
     # keepalive); the app-server was started once and is shared.
     assert asyncio.run(go()) == ([1], [1, 1])
+
+
+async def start_warming(ws, s):
+    await send(ws, "memory.set", text="")
+    async with asyncio.timeout(5):
+        while s.warming is None:
+            await asyncio.sleep(0.01)
+
+
+def discovery_counts(codex):
+    calls = [row["argv"] for row in codex.entries() if "argv" in row]
+    return sum(a[:1] == ["features"] for a in calls), sum("mcp" in a for a in calls)
+
+
+def test_warm_and_separate_tasks_share_discovery_but_never_turns(codex):
+    cfg = config(codex)
+    cfg.provider, cfg.codex_speed = "chatgpt:gpt-stub-terra", "fast"
+    times_ms = []
+
+    async def work(ws, s):
+        await start_warming(ws, s)
+        await asyncio.wait_for(s.warming, 20)
+        for i in range(20):
+            first, state = await run_task(ws, text=f"help me with task {i}", seq=i + 1)
+            assert first is not None and state == "done"
+            times_ms.append(first * 1000)
+
+    async def go():
+        try:
+            await session(Hub(cfg), work)
+        finally:
+            await chatgpt.close_all()
+
+    asyncio.run(go())
+    # Run with pytest -s for the offline benchmark. Subprocess counts are
+    # deterministic even when timings vary with the machine's load.
+    counts = discovery_counts(codex)
+    print(
+        f"20 warm tasks, Codex stub, features/mcp calls {counts}. "
+        f"First command p50 {statistics.median(times_ms):.2f} ms, p95 {sorted(times_ms)[18]:.2f} ms"
+    )
+    assert counts == (1, 1)
+    assert len(app_servers(codex)) == 1
+    starts = [e["in"]["params"] for e in codex.entries() if e.get("in", {}).get("method") == "thread/start"]
+    assert len(starts) == 20
+    assert all(p["ephemeral"] and p["model"] == "gpt-stub-terra" and p["serviceTier"] == "priority" for p in starts)
+
+
+def test_concurrent_start_rechecks_on_restart_and_keeps_model_overrides(codex):
+    async def work(ws, s):
+        await start_warming(ws, s)
+        first = s.brain(planning=True).provider
+        second = s.brain(planning=True).provider
+        assert first is not second and first.timing is not second.timing
+        await asyncio.gather(first.warm(), second.warm(), s.warming)
+        assert discovery_counts(codex) == (1, 1)
+        assert s.brain(provider="fake:demo", planning=True).provider.name == "fake:demo"
+        await chatgpt.close_all()
+        await s.brain(planning=True).provider.warm()
+        assert discovery_counts(codex) == (2, 2)
+        assert len(app_servers(codex)) == 2
+
+    async def go():
+        try:
+            await asyncio.wait_for(session(Hub(config(codex)), work), 20)
+        finally:
+            await chatgpt.close_all()
+
+    asyncio.run(go())

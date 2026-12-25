@@ -384,6 +384,7 @@ class Session:
         # Set when the speech setting itself cannot work (Session.speech): the
         # same reason is reported for every recording instead of rebuilding it.
         self.speech_error: SpeechSetting | None = None
+        self.codex_connection = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.connecting = None  # model server connections being opened (warm_connections)
         self.display = 0
@@ -645,6 +646,20 @@ class Session:
                 bases.append(base)
         await asyncio.gather(*(_http.warm(base) for base in bases))
 
+    def planner(self, spec):
+        """Keep each task's model, settings and timing separate. Reuse only
+        the verified local connection for the selected Codex planner."""
+        route = get_provider(spec, self.cfg)
+        if spec == self.cfg.provider and split_spec(spec)[0] in WARM_VENDORS:
+            from ..providers.chatgpt import ChatGPTProvider
+
+            if isinstance(route, ChatGPTProvider):
+                if self.codex_connection is None or self.codex_connection.key != route.connection.key:
+                    self.codex_connection = route.connection
+                else:
+                    route.connection = self.codex_connection
+        return route
+
     async def warm_provider(self):
         """Get the configured planner ready while the user is still speaking:
         for Codex, start its app-server now (shared, so a request that comes
@@ -652,7 +667,7 @@ class Session:
         process starts; nothing about the screen is sent. Any failure is left
         for the first request to report, as before."""
         try:
-            await get_provider(self.cfg.provider, self.cfg).warm()
+            await self.planner(self.cfg.provider).warm()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1188,7 +1203,7 @@ class Session:
         sync_held(sink.held, self.state.get("held", []))
         guide = self.mode == "guide"
         b = SessionBrain(
-            provider=model or get_provider(provider or cfg.provider, cfg),
+            provider=model or self.planner(provider or cfg.provider),
             decider=decision,
             ring=self.ring,
             executor=sink,
