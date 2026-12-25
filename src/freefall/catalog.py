@@ -49,6 +49,7 @@ class Model:
     tools: bool
     context: int = 0
     tested: bool = False
+    fast: bool = False  # has a Fast speed (ChatGPT plan models, model_list.py)
 
     def drives_freefall(self) -> bool:
         return self.vision and self.tools
@@ -76,6 +77,8 @@ def _openrouter(entry: dict[str, Any]) -> Model | None:
     outputs = arch.get("output_modalities") or ["text"]
     if "text" not in outputs:
         return None
+    if str(entry.get("id") or "").endswith(":batch"):
+        return None  # answers later, from a queue: no use for a live task
     params = entry.get("supported_parameters") or []
     return Model(
         id=str(entry["id"]),

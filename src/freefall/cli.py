@@ -98,6 +98,7 @@ def _config_from_args(args) -> Config:
         "stt_language": getattr(args, "stt_language", None),
         "runs_dir": getattr(args, "runs_dir", None),
         "pointer": getattr(args, "pointer", None),
+        "codex_speed": getattr(args, "codex_speed", None),
     }
     extra = {"app_provider": args.app_provider} if getattr(args, "app_provider", None) else {}
     cfg = load_config(getattr(args, "config", None), overrides, **extra)
@@ -1549,12 +1550,16 @@ def cmd_bench(args) -> int:
 
 # ---------------------------------------------------------------------- models
 def cmd_models(args) -> int:
-    """Public model list of OpenRouter or Vercel AI Gateway, no key sent."""
-    from . import catalog
+    """The models a provider offers: a public catalog (OpenRouter, Vercel, no
+    key sent) or what the user's own account or computer has (model_list.py)."""
+    from . import catalog, model_list
 
     cfg = _config_from_args(args)
     try:
-        cat = catalog.load(args.catalog_vendor, cfg, refresh=args.refresh)
+        if args.catalog_vendor in catalog.CATALOG_VENDORS:
+            cat = catalog.load(args.catalog_vendor, cfg, refresh=args.refresh)
+        else:
+            cat = model_list.load(args.catalog_vendor, cfg)
     except (catalog.CatalogError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -1568,10 +1573,10 @@ def cmd_models(args) -> int:
         f"(catalog from {cat.date}, {cat.source})"
     )
     for m in models:
-        mark = "  tested with Freefall" if m.tested else ""
+        mark = "  tested with Freefall" if m.tested else "  has Fast" if m.fast else ""
         caps = ",".join(c for c, on in (("images", m.vision), ("tools", m.tools)) if on) or "-"
         print(f"  {cat.vendor}:{m.id:<48} {caps:<13}{mark}")
-    if not args.vision or not args.tools:
+    if cat.vendor in catalog.CATALOG_VENDORS and not (args.vision and args.tools):
         print(f"Freefall needs both: freefall models --provider {cat.vendor} --vision --tools")
     return 0
 
@@ -1658,9 +1663,15 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     d.set_defaults(func=cmd_doctor)
 
-    m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")
+    from .model_list import VENDORS as LISTED_VENDORS
+
+    m = sub.add_parser(
+        "models",
+        help="list the models a provider offers you; a key is sent only to its own provider, "
+        "and none to OpenRouter or Vercel AI Gateway",
+    )
     m.add_argument("--config", help="TOML config path")
-    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel"])
+    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=LISTED_VENDORS)
     m.add_argument("--vision", action="store_true", help="only models that take images")
     m.add_argument("--tools", action="store_true", help="only models that call tools")
     m.add_argument("--json", action="store_true", help="machine-readable output (for the app's model picker)")
@@ -1710,6 +1721,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="the app's model choice: used unless the config file or the environment sets provider",
     )
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
+    serve.add_argument(
+        "--codex-speed",
+        choices=["standard", "fast"],
+        help="speed of a ChatGPT plan model (chatgpt:); fast uses more of your plan",
+    )
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.add_argument(

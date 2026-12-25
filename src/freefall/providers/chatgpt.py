@@ -52,6 +52,10 @@ from .base import Delta, Frame, Message, ProviderError, StreamTiming, ToolSpec
 TOOL_NAME = "freefall_commands"
 MAX_LINES_PER_CALL = 24
 MAX_LINE_CHARS = 2000
+MAX_MODEL_PAGES = 10
+# `codex_speed` -> Codex's service tier. "priority" is what Codex lists as Fast;
+# a model without it runs at its normal speed.
+SERVICE_TIERS = {"standard": "default", "fast": "priority"}
 
 TOOL_DESCRIPTION = (
     "Hand Freefall the next command lines to run on the user's Mac. Each string is one command in the "
@@ -752,6 +756,7 @@ class ChatGPTProvider:
         codex_bin: str | None = None,
         workdir: str | None = None,
         effort: str = "low",
+        speed: str = "",
         argv: list[str] | None = None,
         transport_factory: Callable[[list[str], str | None], Transport] | None = None,
         turn_timeout_s: float = 90.0,
@@ -761,6 +766,7 @@ class ChatGPTProvider:
         self.codex_bin = codex_bin
         self.workdir = workdir
         self.effort = effort
+        self.speed = speed
         self._argv = argv
         self._factory = transport_factory
         self.turn_timeout_s = turn_timeout_s
@@ -802,7 +808,23 @@ class ChatGPTProvider:
             p["cwd"] = self.workdir
         if self.model:
             p["model"] = self.model
+        if tier := SERVICE_TIERS.get(self.speed):
+            p["serviceTier"] = tier
         return p
+
+    async def models(self) -> list[dict]:
+        """The models this ChatGPT plan offers in Codex (`model/list` rows)."""
+        client = await self._client()
+        rows: list[dict] = []
+        cursor = None
+        for _ in range(MAX_MODEL_PAGES):
+            page = await client.request("model/list", {"cursor": cursor} if cursor else {}, timeout=20)
+            page = page if isinstance(page, dict) else {}
+            rows += [r for r in page.get("data") or [] if isinstance(r, dict)]
+            cursor = page.get("nextCursor")
+            if not cursor:
+                break
+        return rows
 
     async def stream(
         self,
@@ -959,4 +981,5 @@ def create(model: str, config: Any) -> ChatGPTProvider:
         codex_bin=find_codex(config),
         workdir=str(data_dir / "chatgpt-workdir"),
         effort=getattr(config, "codex_effort", "low"),
+        speed=getattr(config, "codex_speed", ""),
     )

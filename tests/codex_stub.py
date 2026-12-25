@@ -180,6 +180,31 @@ def serve():
                 out({"id": rid, "result": {"data": data[:1], "nextCursor": "p2"}})
             else:
                 out({"id": rid, "result": {"data": data[1:] if params.get("cursor") else data, "nextCursor": None}})
+        elif method == "model/list":  # two pages, a hidden model and one that takes no images
+            if params.get("cursor") is None:
+                data = [
+                    {
+                        "id": "gpt-stub-terra",
+                        "model": "gpt-stub-terra",
+                        "displayName": "Stub Terra",
+                        "hidden": False,
+                        "inputModalities": ["text", "image"],
+                        "serviceTiers": [{"id": "priority", "name": "Fast", "description": "1.5x speed"}],
+                    },
+                    {
+                        "id": "gpt-stub-old",
+                        "model": "gpt-stub-old",
+                        "hidden": True,
+                        "inputModalities": ["text", "image"],
+                    },
+                ]
+                out({"id": rid, "result": {"data": data, "nextCursor": "p2"}})
+            else:
+                data = [
+                    {"id": "gpt-stub-text", "model": "gpt-stub-text", "hidden": False, "inputModalities": ["text"]},
+                    {"id": "gpt-stub-slow", "model": "gpt-stub-slow", "hidden": False, "serviceTiers": []},
+                ]
+                out({"id": rid, "result": {"data": data, "nextCursor": None}})
         elif method == "thread/start":
             if not locked_down(params):
                 out({"id": rid, "error": {"code": -32600, "message": "stub: thread is not locked down"}})

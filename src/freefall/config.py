@@ -123,6 +123,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
+        # Fast uses more of the user's ChatGPT plan.
+        "codex_speed",
     }
 )
 
@@ -274,6 +276,9 @@ class Config:
     # installed or downloaded by Freefall, and never set by ./freefall.toml.
     codex_bin: str = ""
     codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
+    # "fast" answers sooner and uses more of the plan, "standard" does not. "" =
+    # what the user's own Codex config says. A model without Fast ignores it.
+    codex_speed: str = ""
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for
@@ -673,6 +678,13 @@ def load_config(
             f"stt_early must be auto, on or off, not {cfg.stt_early!r} (check FREEFALL_STT_EARLY or the config file)"
         )
     cfg.stt_early = early
+    speed = str(cfg.codex_speed or "").strip().lower()
+    if speed not in ("", "standard", "fast"):
+        raise ConfigError(
+            f"codex_speed must be standard or fast, not {cfg.codex_speed!r} "
+            "(check --codex-speed, FREEFALL_CODEX_SPEED or the config file)"
+        )
+    cfg.codex_speed = speed
     # public #1220: a planner on this computer keeps the safety check and
     # speech-to-text on it too, unless the user named a hosted one.
     from .safety.egress import keep_local

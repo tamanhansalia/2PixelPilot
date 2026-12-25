@@ -50,6 +50,14 @@ enum Shots {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.contentView = host
+        case "settings-models":  // a ChatGPT plan with its model list; no Codex, no Keychain
+            state.provider = ChatGPTPlan.providerName
+            state.model = "gpt-6.1-terra"
+            state.chatgptSignIn = .chatgpt
+            let list = #"{"models":[{"id":"gpt-6.1-terra","name":"GPT-6.1-Terra","fast":true},{"id":"gpt-6-luna","name":"GPT-6-Luna","fast":true}]}"#
+            ModelLists.shared.tool = { _, _ in .init(executable: "/bin/echo", arguments: [list], environment: [:]) }
+            w = AppWindows.make("settings", state: state)
+            w.contentViewController = NSHostingController(rootView: SettingsView(state: state, pane: .models))
         case _ where name == "onboarding" || name.hasPrefix("onboarding-"):
             // onboarding (agent), onboarding-share, -permissions, -voice, -practice (old names still work)
             let step = OnboardingRender.step(named: String(name.dropFirst("onboarding".count).drop { $0 == "-" }))
