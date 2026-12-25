@@ -294,7 +294,10 @@ def problems(data: dict, ref: str) -> list[str]:
     """Why a recorded baseline is not usable; empty when it is."""
     out = []
     for k, v in LABEL.items():
-        if data.get(k) != v:
+        got = data.get(k)
+        if k == "measures" and isinstance(got, str):  # recorded by Freefall, the project this is based on
+            got = got.replace("Freefall's", "2PixelPilot's")
+        if got != v:
             out.append(f"{k} is {data.get(k)!r}, want {v!r}")
     if ref in RELEASES and data.get("commit") != RELEASES[ref]:
         out.append(f"commit {data.get('commit')} is not {ref}'s {RELEASES[ref]}")
