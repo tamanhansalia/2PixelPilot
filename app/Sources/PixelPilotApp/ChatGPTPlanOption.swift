@@ -298,7 +298,7 @@ struct ChatGPTPlanRow: View {
                 Image(systemName: state.chatgptSignIn.usable ? "checkmark.circle.fill" : "info.circle")
                     .foregroundStyle(state.chatgptSignIn.usable ? P.landed : P.ink3).font(.system(size: 11))
                 Text(state.chatgptSignIn.summary).font(T.caption).foregroundStyle(P.ink3)
-                Button("Check again") { state.checkChatGPTPlan() }.buttonStyle(LinkButton())
+                Button("Check again") { state.checkChatGPTPlan() }.buttonStyle(.borderless).foregroundStyle(P.accentText)
             }
             ChatGPTSignInControls(state: state)
         }
@@ -319,11 +319,11 @@ struct ChatGPTSignInControls: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Finish signing in on the page Codex opened in your browser.").font(T.callout).foregroundStyle(P.ink2)
-                    Button("Cancel") { state.cancelChatGPTSignIn?() }.buttonStyle(LinkButton())
+                    Button("Cancel") { state.cancelChatGPTSignIn?() }.buttonStyle(.borderless).foregroundStyle(P.accentText)
                 }
                 if let page {
                     Button("No page opened? Open the sign-in page") { NSWorkspace.shared.open(page) }
-                        .buttonStyle(LinkButton())
+                        .buttonStyle(.borderless).foregroundStyle(P.accentText)
                         .help(page.absoluteString)
                 }
             }
@@ -331,13 +331,13 @@ struct ChatGPTSignInControls: View {
             HStack(spacing: 8) {
                 Text(why).font(T.callout).foregroundStyle(P.cutaway).fixedSize(horizontal: false, vertical: true)
                 if state.chatgptSignIn != .missing {
-                    Button("Try again") { state.signInToChatGPT() }.buttonStyle(LinkButton())
+                    Button("Try again") { state.signInToChatGPT() }.buttonStyle(.borderless).foregroundStyle(P.accentText)
                 }
             }
         case .idle:
             if state.chatgptSignIn.canSignIn {
                 Button("Sign in with ChatGPT") { state.signInToChatGPT() }
-                    .buttonStyle(SecondaryButton())
+                    .buttonStyle(.bordered)
                     .help("Runs codex login for you, then switches 2PixelPilot to your ChatGPT plan. Codex opens its sign-in page and keeps its own sign-in; 2PixelPilot never sees it.")
             }
         }

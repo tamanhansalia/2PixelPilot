@@ -119,7 +119,7 @@ struct SpeechRecognitionSection: View {
     @StateObject private var models = SpeechModels()
 
     var body: some View {
-        Section(header: FormHeader("Speech recognition")) {
+        Section("Speech recognition") {
             Picker("Understand speech with", selection: $state.speechModel) {
                 Text("Cloud").tag("")
                 ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
@@ -129,7 +129,7 @@ struct SpeechRecognitionSection: View {
             Text(note).font(T.callout).foregroundStyle(P.ink2)
         }
         .onAppear { models.refresh() }
-        Section(header: FormHeader("Models on this Mac")) {
+        Section("Models on this Mac") {
             if models.available {
                 if models.needsRuntime {
                     Text("On-device speech is not part of this brain. 2PixelPilot.dmg includes it; for a source install with Python 3.12 or 3.13, run in the 2PixelPilot folder: make app")

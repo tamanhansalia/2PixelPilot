@@ -2,7 +2,7 @@ import AppKit
 import PixelPilotClient
 import PixelPilotCore
 
-/// Settings > Privacy's per-app notes: runs the brain's `notes --json` with its
+/// Settings > Privacy & Safety's per-app notes: runs the brain's `notes --json` with its
 /// own Python (the bundled one first), off the main thread, and keeps what it
 /// answered. The brain stores the notes; this only shows and edits them.
 final class AppNotesModel: ObservableObject {

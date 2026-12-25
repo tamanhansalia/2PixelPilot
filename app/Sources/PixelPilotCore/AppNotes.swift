@@ -2,7 +2,7 @@ import Foundation
 
 /// Per-app notes (public issue #143): instructions the model follows in one
 /// app only. The brain keeps them (its `notes` command, src/pixelpilot/app_notes.py);
-/// Settings > Privacy lists, adds and removes them through that command with `--json`.
+/// Settings > Privacy & Safety lists, adds and removes them through that command with `--json`.
 public enum AppNotes {
     /// What `notes --json` prints: the outcome, the app name the notes are
     /// stored under, every app's notes, and whether notes are sent at all.

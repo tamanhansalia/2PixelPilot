@@ -39,12 +39,12 @@ struct ShareConsent: View {
                     state.acceptDisclosure()
                     accepted()
                 }
-                .buttonStyle(PrimaryButton())
+                .buttonStyle(.borderedProminent)
                 .disabled(state.captureMode == .app && state.sharedApp == nil)
                 Button(state.captureMode == .screen ? "Use Private mode instead" : "Share the whole screen") {
                     state.captureMode = state.captureMode == .screen ? .app : .screen
                 }
-                .buttonStyle(LinkButton())
+                .buttonStyle(.borderless).foregroundStyle(P.accentText)
             }
         }
         .onAppear { apps = SettingsView.appChoices(state.privateApp) }

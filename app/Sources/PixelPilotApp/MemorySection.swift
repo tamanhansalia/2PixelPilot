@@ -1,7 +1,7 @@
 import PixelPilotCore
 import SwiftUI
 
-/// Settings > Privacy > Memory: the switch, how the user wants 2PixelPilot to
+/// Settings > Privacy & Safety > Memory: the switch, how the user wants 2PixelPilot to
 /// work, every memory and earlier task with a way to forget it.
 struct MemorySection: View {
     @ObservedObject var state: AppState
@@ -17,7 +17,7 @@ struct MemorySection: View {
     var usesOwn: Bool { state.status == .connected ? state.brainMemory == nil : memories.unavailable }
 
     var body: some View {
-        Section(header: FormHeader("Memory")) {
+        Section("Memory") {
             Toggle(isOn: $state.companion.memoryEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Remember me and my tasks")

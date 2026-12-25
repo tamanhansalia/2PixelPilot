@@ -130,16 +130,16 @@ struct PermissionHelperView: View {
             if helper.granted {
                 Label("Allowed", systemImage: "checkmark.circle.fill").font(T.headline).foregroundStyle(P.landed)
                 if let next = helper.next {
-                    Button("Next: \(next.title)") { PermissionsModel.open(next.pane) }.buttonStyle(PrimaryButton())
+                    Button("Next: \(next.title)") { PermissionsModel.open(next.pane) }.buttonStyle(.borderedProminent)
                 }
             } else {
                 if ControlPermission.listsTakeDrops() { dragIn } else { clickThrough }
                 HStack(spacing: 14) {
-                    Button("Open Settings") { PermissionsModel.open(helper.kind.pane) }.buttonStyle(LinkButton())
+                    Button("Open Settings") { PermissionsModel.open(helper.kind.pane) }.buttonStyle(.borderless).foregroundStyle(P.accentText)
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
-                        .buttonStyle(LinkButton())
+                        .buttonStyle(.borderless).foregroundStyle(P.accentText)
                     if helper.kind == .screen {
-                        Button("Quit & Reopen") { Relaunch.now() }.buttonStyle(LinkButton())
+                        Button("Quit & Reopen") { Relaunch.now() }.buttonStyle(.borderless).foregroundStyle(P.accentText)
                     }
                 }
                 .fixedSize()

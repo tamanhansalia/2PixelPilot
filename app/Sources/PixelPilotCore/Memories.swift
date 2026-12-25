@@ -2,7 +2,7 @@ import Foundation
 
 /// The user's memory: facts about them, how they want 2PixelPilot to work, and
 /// their earlier tasks. The brain keeps it (its `memory` command,
-/// src/pixelpilot/memory); Settings > Privacy shows and edits it through that
+/// src/pixelpilot/memory); Settings > Privacy & Safety shows and edits it through that
 /// command with `--json`, as with the per-app notes (AppNotes.swift).
 public enum Memories {
     public struct Fact: Decodable, Equatable, Sendable, Identifiable {

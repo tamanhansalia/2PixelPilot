@@ -42,11 +42,11 @@ public struct SessionConfig {
     /// Guide never acts, so the user's own clicks (following the pointer)
     /// never stop it.
     public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .background && mode != .guide) }
-    /// How much pointer motion counts as a takeover (Settings > Privacy).
+    /// How much pointer motion counts as a takeover (Settings > Privacy & Safety).
     /// Applies in Drive and Dry-run; Background keeps Standard.
     public var pointerTolerance: PointerTolerance = .standard
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
-    /// The brain may keep the user's memory (Settings > Privacy > Memory). Off
+    /// The brain may keep the user's memory (Settings > Privacy & Safety > Memory). Off
     /// for pixelpilot-client, the self-test and a brain on another computer:
     /// nothing about the user is ever stored there.
     public var brainKeepsMemory = false

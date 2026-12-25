@@ -3,7 +3,7 @@ import Foundation
 
 /// Password managers and the system's password windows. Their windows are
 /// blacked out of every frame before encoding, on the whole screen and in
-/// Private mode, unless Settings > Privacy turns it off. Matched by bundle id,
+/// Private mode, unless Settings > Privacy & Safety turns it off. Matched by bundle id,
 /// else by the app's name (case and punctuation ignored), so a renamed copy
 /// of a known app still counts.
 public enum PasswordManagers {

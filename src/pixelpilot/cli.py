@@ -1861,7 +1861,7 @@ def cmd_notes(args) -> int:
 
 
 def _notes_json(args, cfg, store) -> int:
-    """One JSON object for 2PixelPilot.app (Settings > Privacy): the outcome, the
+    """One JSON object for 2PixelPilot.app (Settings > Privacy & Safety): the outcome, the
     app name the notes are stored under, every app's notes, and whether notes
     are sent at all. Exit 0 when the action worked. ASCII only (\\u escapes,
     which Swift decodes): the output survives any locale's stdout encoding."""
@@ -1890,7 +1890,7 @@ def _notes_json(args, cfg, store) -> int:
 
 def cmd_memory(args) -> int:
     """`pixelpilot memory`: show and edit what the brain remembers. With --json,
-    one object for 2PixelPilot.app (Settings > Privacy), in ASCII as _notes_json."""
+    one object for 2PixelPilot.app (Settings > Privacy & Safety), in ASCII as _notes_json."""
     from .memory import MAX_FACTS, MemoryStore, MemoryStoreError
 
     as_json = getattr(args, "json", False)

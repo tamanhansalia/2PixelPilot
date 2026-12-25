@@ -192,11 +192,8 @@ final class AppState: ObservableObject {
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
-    /// Settings removed in the redesign; their saved values are cleared at launch.
-    static let retiredSettings = ["countdown", "followCursor", "speed", "seePixelPilot", "hidePasswordManagers",
-                                  "drawingsVisible", "cursorSpeed", "voiceRate"]
     @Published var letModelSeePixelPilot: Bool { didSet { defaults.set(letModelSeePixelPilot, forKey: "seePixelPilot") } }
-    /// Settings > Privacy: black out password manager windows in every frame (on by default).
+    /// Settings > Privacy & Safety: black out password manager windows in every frame (on by default).
     @Published var hidePasswordManagers: Bool {
         didSet {
             defaults.set(hidePasswordManagers, forKey: "hidePasswordManagers")
@@ -539,10 +536,10 @@ final class AppState: ObservableObject {
         }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
-        // No longer in Settings: always the defaults. A value saved by an
-        // older version is dropped, so what Settings says is what happens
-        // (password managers are always hidden, for one).
-        for gone in Self.retiredSettings { d.removeObject(forKey: gone) }
+        // No longer in Settings: always the defaults, whatever an older
+        // version saved (password managers are always hidden, for one). The
+        // saved values are read by nothing and left in place, so going back
+        // to an older version brings back what the user had chosen.
         countdown = 3
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = true
