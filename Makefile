@@ -1,4 +1,5 @@
-# 2PixelPilot: one-word entry points. Everything stays inside this folder (.venv, app/build).
+# 2PixelPilot: one-word entry points. Everything stays inside this folder (.venv, app/build),
+# except make dev, which puts 2PixelPilot Dev in Applications so System Settings can list it.
 PY := .venv/bin/python
 CLI := $(PY) -m pixelpilot.cli
 
@@ -7,7 +8,7 @@ CLI := $(PY) -m pixelpilot.cli
 help:
 	@echo "make app         Python brain + 2PixelPilot.app in one go (scripts/install.sh), signed with a"
 	@echo "                 stable identity so rebuilds keep macOS permissions (the build says which)"
-	@echo "make dev         build and open 2PixelPilot Dev: its own name, permissions, settings and keys"
+	@echo "make dev         build 2PixelPilot Dev into Applications and open it: its own name, permissions, settings"
 	@echo "make app-debug   same, with a faster debug build of the app"
 	@echo "make app-adhoc   same as make app, ad-hoc signed (permissions drop on each rebuild)"
 	@echo "make forget-signing  delete the local signing identity make app created (its own keychain)"
