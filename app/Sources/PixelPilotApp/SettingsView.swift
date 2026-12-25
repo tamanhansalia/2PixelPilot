@@ -17,12 +17,13 @@ struct SettingsView: View {
             case .privacy: return "hand.raised.fill"
             }
         }
+        /// AppKit's colours: SwiftUI's change shade in the selected row.
         var tile: Color {
             switch self {
-            case .general: return Color(nsColor: NSColor(hex: 0x8E8C86))
-            case .models: return P.action
-            case .voice: return Color(nsColor: NSColor(hex: 0x5F7E9F))
-            case .privacy: return Color(nsColor: NSColor(hex: 0x4F7A52))
+            case .general: return Color(nsColor: .systemGray)
+            case .models: return Color(nsColor: .systemIndigo)
+            case .voice: return Color(nsColor: .systemPink)
+            case .privacy: return Color(nsColor: .systemBlue)
             }
         }
         var blurb: String {

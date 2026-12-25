@@ -25,7 +25,7 @@ struct Keycap: View {
             .padding(.horizontal, 6)
             .frame(height: 20)
             .background(RoundedRectangle(cornerRadius: 5).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(lit ? P.canopy : P.hairlineStrong, lineWidth: lit ? 1.5 : 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(lit ? P.action : P.hairlineStrong, lineWidth: lit ? 1.5 : 0.5))
     }
 }
 
@@ -69,7 +69,7 @@ struct StepGlyph: View {
     var body: some View {
         Group {
             switch status {
-            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(P.canopy)
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(P.landed)
             case .active: ProgressView().controlSize(.mini)
             case .waiting: Image(systemName: "clock.fill").foregroundStyle(P.hold)
             case .todo: Image(systemName: "circle").foregroundStyle(.tertiary)
@@ -118,7 +118,7 @@ extension View {
     /// later (the prominent one takes the tint), bordered ones before.
     @ViewBuilder func glassButton(prominent: Bool = false) -> some View {
         if #available(macOS 26, *) {
-            // Plain glass takes no tint: only the prominent one is clay.
+            // Plain glass takes no tint: only the prominent one has the accent colour.
             if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass).tint(nil) }
         } else {
             if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }

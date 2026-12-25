@@ -75,7 +75,7 @@ enum AppRender {
             w.setContentSize(fit)
         }
         w.appearance = appearance
-        w.backgroundColor = dark ? NSColor(hex: 0x262624) : NSColor(hex: 0xFAF9F5)
+        w.backgroundColor = .windowBackgroundColor
         w.contentView = host
         w.orderFrontRegardless()
         defer { w.orderOut(nil) }

@@ -7,10 +7,10 @@ import SwiftUI
 // All of it is hidden from VoiceOver; every fact it shows is also in text.
 
 private let paper = Color(nsColor: NSColor(hex: 0xFFFFFF))  // the practice window stays white, like a real app
-private let paperInk = Color(nsColor: NSColor(hex: 0x1F1E1D))
-private let paperInk2 = Color(nsColor: NSColor(hex: 0x5E5D59))
-private let paperLine = Color(nsColor: NSColor(hex: 0xDEDCD1))
-private let orange = Color(nsColor: NSColor(hex: 0xB5532F))
+private let paperInk = Color(nsColor: NSColor(hex: 0x1D1D1F))
+private let paperInk2 = Color(nsColor: NSColor(hex: 0x5F5F64))
+private let paperLine = Color(nsColor: NSColor(hex: 0xD9D9DE))
+private let accent = P.action
 
 /// White chip on the sky, with an optional selected ring and check.
 private struct SkyChip: View {
@@ -21,12 +21,12 @@ private struct SkyChip: View {
         HStack(spacing: 6) {
             if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
             Text(text).font(.system(size: 13, weight: .semibold))
-            if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(orange) }
+            if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(accent) }
         }
         .foregroundStyle(paperInk)
         .padding(.horizontal, 13).frame(height: 32)
         .background(Capsule().fill(paper.opacity(on ? 1 : 0.88)))
-        .overlay(Capsule().stroke(on ? orange : Color.clear, lineWidth: 2))
+        .overlay(Capsule().stroke(on ? accent : Color.clear, lineWidth: 2))
         .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
         .fixedSize()
     }
@@ -178,17 +178,17 @@ struct PracticeStage: View {
                     }
                     .padding(.horizontal, 9).frame(width: 230, height: 28)
                     .background(RoundedRectangle(cornerRadius: 7).fill(paper))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .clickField || phase == .typing ? orange : paperLine,
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .clickField || phase == .typing ? accent : paperLine,
                                                                       lineWidth: phase == .clickField || phase == .typing ? 2 : 1))
                     Text("Search").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
                         .frame(width: 76, height: 28)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xF0EEE6))))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? orange : paperLine,
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xF2F2F5))))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? accent : paperLine,
                                                                           lineWidth: phase == .pressSearch ? 2 : 1))
                 }
                 HStack(spacing: 6) {
                     if phase == .done {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: NSColor(hex: 0x3B6E3F)))
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(P.landed)
                     }
                     Text(result).font(.system(size: 12, design: .monospaced)).foregroundStyle(paperInk2)
                 }
@@ -215,7 +215,7 @@ struct PracticeStage: View {
             if phase.running && phase != .asked {
                 Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 26)
-                    .background(Capsule().fill(orange))
+                    .background(Capsule().fill(accent))
                     .fixedSize()
                     .offset(x: target.x + 30, y: target.y + 22)
             }

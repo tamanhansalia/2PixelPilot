@@ -110,7 +110,7 @@ struct HistoryView: View {
                 GridRow {
                     stat("Result", t.state == "active" ? "Running" : t.landed ? "Done" : "Stopped",
                          symbol: t.landed ? "checkmark.circle.fill" : t.state == "active" ? "circle.dotted" : "xmark.circle.fill",
-                         tint: t.landed ? P.canopy : t.state == "active" ? P.hold : P.cutaway)
+                         tint: t.landed ? P.landed : t.state == "active" ? P.hold : P.cutaway)
                     stat("Duration", String(format: "%.1f s", t.duration), symbol: "timer", tint: .secondary)
                     stat("Actions", "\(t.steps.count)", symbol: "cursorarrow.click.2", tint: .secondary)
                     stat("Waited for you", waited > 0 ? String(format: "%.1f s", waited / 1000) : "None",
@@ -142,7 +142,7 @@ struct HistoryView: View {
                 .width(min: 150, ideal: 210, max: 280)
                 TableColumn("") { s in
                     Image(systemName: s.step.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(s.step.ok ? P.canopy : P.cutaway)
+                        .foregroundStyle(s.step.ok ? P.landed : P.cutaway)
                         .accessibilityLabel(s.step.ok ? "Done" : "Failed")
                 }
                 .width(18)
@@ -180,7 +180,7 @@ struct HistoryView: View {
     }
 
     static let clockNames = ["See", "Send", "Think", "Act", "App", "Check"]
-    static let clockColors: [Color] = [P.ink3, P.ink3.opacity(0.5), P.canopy, P.canopyHi.opacity(0.6), P.sky, P.sky.opacity(0.45)]
+    static let clockColors: [Color] = [.gray, .gray.opacity(0.5), .blue, .cyan, .purple, .purple.opacity(0.45)]
 
     var legend: some View {
         HStack(spacing: 10) {
@@ -238,7 +238,7 @@ struct NumberedStep: Identifiable {
     var id: String { "\(n)-\(step.id)" }
 }
 
-/// Amber diagonal stripes for time spent waiting on a confirmation.
+/// Orange diagonal stripes for time spent waiting on a confirmation.
 struct Hatch: View {
     var body: some View {
         Canvas { ctx, size in

@@ -4,43 +4,54 @@ import SwiftUI
 /// 2PixelPilot design tokens. Every colour, font,
 /// radius, spring and timing used by the overlay and the app comes from here.
 public enum Theme {
-    /// Light/dark colour from two hex values (alpha optional).
-    static func dynamic(_ light: UInt32, _ dark: UInt32, la: CGFloat = 1, da: CGFloat = 1) -> Color {
-        Color(nsColor: NSColor(name: nil) { app in
-            let isDark = app.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
-            return isDark ? NSColor(hex: dark, alpha: da) : NSColor(hex: light, alpha: la)
-        })
+    /// Light/dark colour from two hex values.
+    static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color { Color(nsColor: dynamicNS(light, dark)) }
+
+    static func dynamicNS(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        NSColor(name: nil) { app in
+            let isDark = app.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return NSColor(hex: isDark ? dark : light)
+        }
     }
 
-    /// Warm paper neutrals, near-black ink and one clay accent. Light is
-    /// ivory, dark is charcoal; every text colour passes WCAG AA (4.5:1) on
-    /// both surfaces (OnboardingAccessibilityTests checks the exact values).
+    private static func system(_ c: NSColor) -> Color { Color(nsColor: c) }
+
+    /// macOS system colours: they follow the accent colour, light and dark,
+    /// and Increase Contrast from System Settings. Clay is only the
+    /// companion's own colour (its pointer and trail, the logo), never a control's.
     public enum Palette {
-        /// The one accent: the companion, focus, selection, small marks. Not for text.
+        /// The companion and the logo. Not for controls or text.
         public static let canopy = dynamic(0xD97757, 0xD97757)
-        public static let canopyHi = dynamic(0xE08B6F, 0xE39A80)
-        public static let canopyDeep = dynamic(0xC0603F, 0xC96A48)
-        public static let canopySoft = dynamic(0xD97757, 0xD97757, la: 0.12, da: 0.18)
-        /// Filled buttons (white text, 4.95:1) and accent text on paper.
-        public static let action = dynamic(0xB5532F, 0xB5532F)
-        public static let accentText = dynamic(0x9C4829, 0xE59A7C)
-        public static let sky = dynamic(0x5F7E9F, 0x8FA9C6)
-        public static let hold = dynamic(0xC99A3C, 0xE0B060)
-        public static let holdDeep = dynamic(0xA87A22, 0xC8962E)
-        /// Waiting and warning text (6.1:1 on paper, 7.6:1 on charcoal); `hold` is for marks only.
-        public static let holdText = dynamic(0x7A5A12, 0xE0B060)
-        public static let cutaway = dynamic(0xB9443E, 0xF08A80)
-        public static let landed = dynamic(0x4F8A4F, 0x8FC28A)
-        /// Done and ready text (5.7:1 on paper); `landed` is for marks only.
-        public static let landedText = dynamic(0x3B6E3F, 0x8FC28A)
-        public static let ink = dynamic(0x1F1E1D, 0xFAF9F5)
-        public static let ink2 = dynamic(0x5E5D59, 0xC2C0B6)
-        public static let ink3 = dynamic(0x6A6963, 0xA3A198)
-        public static let hairline = dynamic(0x1F1E1D, 0xFFFFFF, la: 0.10, da: 0.10)
-        public static let hairlineStrong = dynamic(0x1F1E1D, 0xFFFFFF, la: 0.18, da: 0.18)
-        public static let surface = dynamic(0xFAF9F5, 0x262624)
-        public static let surfaceSunken = dynamic(0xF0EEE6, 0x1F1E1D)
-        public static let materialTint = dynamic(0xFAF9F5, 0x262624, la: 0.80, da: 0.82)
+        /// Filled buttons, switches, selection, focus: the Mac's accent colour.
+        /// SwiftUI's own: a menu's arrows come out red when tinted with
+        /// `controlAccentColor` through NSColor.
+        public static let action = Color.accentColor
+        /// Text buttons and links.
+        public static let accentText = system(.linkColor)
+        /// Waiting, warnings: marks only; `holdText` is for text.
+        public static let hold = system(.systemOrange)
+        /// Done, ready: marks only; `landedText` is for text.
+        public static let landed = system(.systemGreen)
+        /// The system's orange, green and red are too light for small text on
+        /// a light window, so text takes a darker shade of each. All pass
+        /// WCAG AA (4.5:1); ThemeContrastTests checks them.
+        public static let holdText = system(holdTextNS)
+        public static let landedText = system(landedTextNS)
+        /// Errors and failures, marks and text.
+        public static let cutaway = system(cutawayNS)
+        public static let holdTextNS = dynamicNS(0x9A4F00, 0xFFB340)
+        public static let landedTextNS = dynamicNS(0x1B7431, 0x30DB5B)
+        public static let cutawayNS = dynamicNS(0xC8102E, 0xFF6961)
+        public static let ink = system(.labelColor)
+        public static let ink2 = system(.secondaryLabelColor)
+        /// The quietest text. Tertiary labels are too faint to read as text.
+        public static let ink3 = system(.secondaryLabelColor)
+        public static let hairline = system(.separatorColor)
+        public static let hairlineStrong = system(.tertiaryLabelColor)
+        public static let surface = system(.windowBackgroundColor)
+        public static let surfaceSunken = system(.quaternarySystemFill)
+        public static let materialTint = system(.windowBackgroundColor).opacity(0.5)
+        /// Behind the logo, as in the app icon.
         public static let stratos = Color(nsColor: NSColor(hex: 0x1F1E1D))
     }
 
@@ -57,21 +68,21 @@ public enum Theme {
         public static func body(for s: BuddyState) -> LinearGradient {
             LinearGradient(colors: colors(for: s), startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        /// The practice stage's backdrop: plain paper.
-        public static let altitude = LinearGradient(colors: [Palette.surfaceSunken, Palette.surfaceSunken],
+        /// The practice stage's backdrop: the plain window colour.
+        public static let altitude = LinearGradient(colors: [Palette.surface, Palette.surface],
                                                     startPoint: .top, endPoint: .bottom)
     }
 
     public enum Typography {
-        /// Headings are set in the system serif (New York); everything else in SF.
-        public static let display = Font.system(size: 28, weight: .medium, design: .serif)
-        public static let title = Font.system(size: 17, weight: .semibold, design: .serif)
-        public static let headline = Font.system(size: 13, weight: .semibold)
-        public static let body = Font.system(size: 13)
+        /// The system font throughout: macOS text styles in windows, fixed
+        /// sizes for the bubble and pill the companion draws over other apps.
+        public static let title = Font.title2.weight(.semibold)
+        public static let headline = Font.headline
+        public static let body = Font.body
         public static let bubble = Font.system(size: 13.5, weight: .medium)
         public static let label = Font.system(size: 12, weight: .semibold)
-        public static let callout = Font.system(size: 12)
-        public static let caption = Font.system(size: 11, weight: .medium)
+        public static let callout = Font.callout
+        public static let caption = Font.subheadline
         public static let mono = Font.system(size: 11, design: .monospaced)
         public static let monoStrong = Font.system(size: 11, weight: .semibold, design: .monospaced)
     }

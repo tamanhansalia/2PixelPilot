@@ -466,7 +466,7 @@ struct OnboardingView: View {
         return HStack(spacing: 14) {
             Image(systemName: p.icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                 .frame(width: 32, height: 32)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(focus == .done ? OB.ok : Theme.Palette.stratos))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(focus == .done ? P.landed : Color.gray))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.name).font(.headline).foregroundStyle(OB.ink)
@@ -571,7 +571,7 @@ struct OnboardingView: View {
     func rowIcon(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
             .frame(width: 26, height: 26)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.Palette.stratos))
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.gray))
             .accessibilityHidden(true)
     }
 

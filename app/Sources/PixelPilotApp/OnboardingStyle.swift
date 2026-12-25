@@ -2,85 +2,19 @@ import AppKit
 import PixelPilotClient
 import SwiftUI
 
-/// Onboarding look: the app's paper, ink and clay (Theme.Palette), big type,
-/// every text pair at least WCAG AA (4.5:1) in light and dark. The colours are
-/// hex pairs so the contrast test can check the exact values drawn.
+/// Setup's colours: the app's system colours (Theme.Palette), so setup looks
+/// like the rest of macOS and follows the Mac's accent colour.
 enum OB {
-    struct Pair: Equatable { let light: UInt32, dark: UInt32 }
-
-    // Text and surfaces
-    static let inkHex = Pair(light: 0x1F1E1D, dark: 0xFAF9F5)
-    static let ink2Hex = Pair(light: 0x5E5D59, dark: 0xC2C0B6)
-    static let surfaceHex = Pair(light: 0xFAF9F5, dark: 0x262624)
-    static let cardHex = Pair(light: 0xF0EEE6, dark: 0x30302E)
-    static let cardOnHex = Pair(light: 0xF7EBE4, dark: 0x3D2C25)
-    /// Buttons and the selected border. White text on it passes AA in both modes.
-    static let actionHex = Pair(light: 0xB5532F, dark: 0xB5532F)
-    static let actionTextHex = Pair(light: 0xFFFFFF, dark: 0xFFFFFF)
-    /// Accent text (links, "Selected"): on surface and card.
-    static let accentTextHex = Pair(light: 0x9C4829, dark: 0xE59A7C)
-    /// Granted.
-    static let okHex = Pair(light: 0x3B6E3F, dark: 0x8FC28A)
-    static let lineHex = Pair(light: 0xDEDCD1, dark: 0x45443F)
-    /// Hero text on the top band.
-    static let heroInkHex = Pair(light: 0x1F1E1D, dark: 0xFAF9F5)
-
-    static func color(_ p: Pair) -> Color {
-        Color(nsColor: NSColor(name: nil) { app in
-            let dark = app.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
-            return NSColor(hex: dark ? p.dark : p.light)
-        })
-    }
-
-    // System colours, so the setup window sits in macOS (and its glass) like
-    // Settings does. The hex pairs above stay for the contrast tests.
     static let ink = Color.primary
     static let ink2 = Color.secondary
-    static let surface = Color(nsColor: .windowBackgroundColor)
+    static let surface = P.surface
     static let card = Color(nsColor: .quaternarySystemFill)
-    static let cardOn = color(cardOnHex)
-    static let action = color(actionHex)
-    static let actionText = color(actionTextHex)
-    static let accentText = color(accentTextHex)
-    static let ok = color(okHex)
+    static let cardOn = P.action.opacity(0.12)
+    static let action = P.action
+    static let actionText = Color(nsColor: .alternateSelectedControlTextColor)
+    static let accentText = P.accentText
+    static let ok = P.landedText
     static let line = Color(nsColor: .separatorColor)
-    static let heroInk = color(heroInkHex)
-
-    /// Text drawn on a background; the contrast test walks this list.
-    static let textPairs: [(name: String, text: Pair, on: Pair)] = [
-        ("ink on surface", inkHex, surfaceHex), ("ink2 on surface", ink2Hex, surfaceHex),
-        ("ink on card", inkHex, cardHex), ("ink2 on card", ink2Hex, cardHex),
-        ("ink on selected card", inkHex, cardOnHex), ("ink2 on selected card", ink2Hex, cardOnHex),
-        ("accent on surface", accentTextHex, surfaceHex), ("accent on card", accentTextHex, cardHex),
-        ("accent on selected card", accentTextHex, cardOnHex),
-        ("ok on card", okHex, cardHex), ("ok on surface", okHex, surfaceHex),
-        ("button text", actionTextHex, actionHex),
-    ]
-
-    /// The top band: plain paper, a shade darker than the page. Hero text sits
-    /// on it; every stop is checked.
-    static let skyLight: [UInt32] = [0xF0EEE6, 0xF0EEE6]
-    static let skyDark: [UInt32] = [0x1F1E1D, 0x1F1E1D]
-
-    static func sky(_ scheme: ColorScheme) -> LinearGradient {
-        LinearGradient(colors: (scheme == .dark ? skyDark : skyLight).map { Color(nsColor: NSColor(hex: $0)) },
-                       startPoint: .top, endPoint: .bottom)
-    }
-
-    // MARK: - WCAG
-
-    static func luminance(_ hex: UInt32) -> Double {
-        func ch(_ v: UInt32) -> Double {
-            let c = Double(v) / 255
-            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * ch((hex >> 16) & 0xFF) + 0.7152 * ch((hex >> 8) & 0xFF) + 0.0722 * ch(hex & 0xFF)
-    }
-
-    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
-        let la = luminance(a), lb = luminance(b)
-        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-    }
 }
 
 extension NSColor {
