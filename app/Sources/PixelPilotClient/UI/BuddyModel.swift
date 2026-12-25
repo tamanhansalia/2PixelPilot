@@ -58,6 +58,8 @@ public final class BuddyModel: ObservableObject {
         public var start: Double
         public var pausedFor: Double = 0
         public var hoverStart: Double?
+        /// Hands-free is on: the card says a spoken yes or no answers too.
+        public var voice = false
         public func remaining(at time: Double) -> Double {
             let paused = pausedFor + (hoverStart.map { time - $0 } ?? 0)
             return max(0, total - (time - start - paused))
@@ -189,8 +191,8 @@ public final class BuddyModel: ObservableObject {
         return injected
     }
 
-    public func requestConfirm(id: String, summary: String, countdown: Double) {
-        confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
+    public func requestConfirm(id: String, summary: String, countdown: Double, voice: Bool = false) {
+        confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock(), voice: voice)
         set(state: .waiting, text: "Waiting for you")
         Announcer.shared.announce("2PixelPilot wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
     }

@@ -85,6 +85,33 @@ import PixelPilotCore
         #expect(pill.contains(".keyboardShortcut(.cancelAction)"))
     }
 
+    /// The card says the step in plain words and why it asks, not the raw line.
+    @Test func theCardNamesTheStepAndWhyItAsks() {
+        var p = ConfirmPill.parts("press return (the focused element is unknown)")
+        #expect(p.step == "Press Return")
+        #expect(p.why == "It cannot see which field or button this lands on.")
+        p = ConfirmPill.parts("press cmd+shift+t")
+        #expect(p.step == "Press Cmd+Shift+T" && p.why == nil)
+        p = ConfirmPill.parts("click 512 300 (button \"Send\")")
+        #expect(p.step == "Click button \"Send\"" && p.why == nil)
+        p = ConfirmPill.parts("click 512 300")
+        #expect(p.step == "Click where the pointer is" && p.why == nil)
+        p = ConfirmPill.parts("Send the email")
+        #expect(p.step == "Send the email" && p.why == nil)
+        p = ConfirmPill.parts("type [typed 12 chars] (risk 0.80 >= 0.5)")
+        #expect(p.step == "Type [typed 12 chars]" && p.why == "Risk 0.80 >= 0.5")
+    }
+
+    /// Hands-free: the question waits long enough for a spoken answer, and says so.
+    @Test func aQuestionInHandsFreeSaysItTakesASpokenAnswer() {
+        let m = BuddyModel()
+        m.requestConfirm(id: "c1", summary: "Press Return", countdown: 20, voice: true)
+        #expect(m.confirm?.voice == true && m.confirm?.total == 20)
+        m.requestConfirm(id: "c2", summary: "Press Return", countdown: 3)
+        #expect(m.confirm?.voice == false)
+        #expect(ClientSession.handsFreeConfirmWait >= 15)
+    }
+
     // MARK: 2PixelPilot's own input
 
     @Test func theExecutorMarksTheTimeItActs() {

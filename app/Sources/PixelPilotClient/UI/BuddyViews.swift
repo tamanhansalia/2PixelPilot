@@ -141,46 +141,54 @@ struct ShimmerBand: View {
     }
 }
 
-/// Capsule under the buddy: state dot, word, stop button.
+/// The status pill under the companion: what it is doing now, and Stop.
 public struct LabelPill: View {
     public let state: BuddyState
     public let text: String
     public var time: Double = 0
+    /// The microphone level (0...1): the bars follow it while listening.
+    public var level: Double = 0
     public var onStop: () -> Void
 
-    public init(state: BuddyState, text: String, time: Double = 0, onStop: @escaping () -> Void) {
+    public init(state: BuddyState, text: String, time: Double = 0, level: Double = 0, onStop: @escaping () -> Void) {
         self.state = state
         self.text = text
         self.time = time
+        self.level = level
         self.onStop = onStop
     }
 
+    /// Stop means something only while there is work or listening to stop.
+    var stoppable: Bool { state != .done && state != .error }
+
     public var body: some View {
-        HStack(spacing: 7) {
-            Circle().fill(state.dot).frame(width: 6, height: 6)
-                .opacity(state == .listening ? 0.55 + 0.45 * cos(2 * .pi * time / 1.2) : 1)
+        HStack(spacing: 8) {
+            StatusMark(state: state, time: time, level: level)
             labelText
-            Button(action: onStop) {
-                ZStack {
-                    Circle().fill(Theme.Palette.ink.opacity(0.10))
-                    RoundedRectangle(cornerRadius: 1.5).fill(Theme.Palette.ink).frame(width: 7, height: 7)
+            if stoppable {
+                Rectangle().fill(Theme.Palette.hairlineStrong.opacity(0.6)).frame(width: 0.5, height: 14)
+                Button(action: onStop) {
+                    ZStack {
+                        Circle().fill(Theme.Palette.ink.opacity(0.10))
+                        RoundedRectangle(cornerRadius: 1.8).fill(Theme.Palette.ink.opacity(0.85)).frame(width: 7, height: 7)
+                    }
+                    .frame(width: 20, height: 20)
                 }
-                .frame(width: 18, height: 18)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop task")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Stop task")
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .frame(height: 26)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
+        .padding(.leading, 11)
+        .padding(.trailing, stoppable ? 5 : 12)
+        .frame(height: 30)
+        .floatingSurface(Capsule(), material: .regularMaterial)
         .fixedSize()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("2PixelPilot, \(text)")
     }
 
     @ViewBuilder var labelText: some View {
-        let t = Text(text).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink)
+        let t = Text(text).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink).lineLimit(1)
         if state == .thinking && !Theme.Motion.reduce {
             let phase = time.truncatingRemainder(dividingBy: 1.1) / 1.1
             t.overlay(
@@ -196,52 +204,150 @@ public struct LabelPill: View {
     }
 }
 
-/// Countdown ring + summary + Cancel / Now. Replaces the label pill.
+/// The mark at the start of the status pill: one shape per state, 14 pt.
+struct StatusMark: View {
+    let state: BuddyState
+    let time: Double
+    var level: Double = 0
+
+    var body: some View {
+        Group {
+            switch state {
+            case .listening:
+                // Three bars that follow the voice, and breathe when it is quiet.
+                HStack(spacing: 2) {
+                    ForEach(0..<3, id: \.self) { i in
+                        let wave = Theme.Motion.reduce ? 0.5 : 0.5 + 0.5 * sin(time * 6 + Double(i) * 1.3)
+                        let h = 4 + 9 * min(1, 0.25 * wave + level * (0.6 + 0.4 * wave))
+                        Capsule().fill(Theme.Palette.canopy).frame(width: 2.5, height: h)
+                    }
+                }
+            case .thinking:
+                HStack(spacing: 2.5) {
+                    ForEach(0..<3, id: \.self) { i in
+                        let k = Theme.Motion.reduce ? 0.7 : 0.35 + 0.65 * max(0, sin(time * 5 - Double(i) * 0.9))
+                        Circle().fill(Theme.Palette.canopy).frame(width: 3.2, height: 3.2).opacity(k)
+                    }
+                }
+            case .working:
+                Circle().trim(from: 0.1, to: 0.8)
+                    .stroke(Theme.Palette.canopy, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 11, height: 11)
+                    .rotationEffect(.degrees(Theme.Motion.reduce ? 0 : time * 360 / 0.9))
+            case .waiting, .paused:
+                Image(systemName: "pause.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.Palette.hold)
+            case .error:
+                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.cutaway)
+            case .done:
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.landed)
+            case .idle:
+                Circle().fill(Theme.Palette.canopy).frame(width: 6, height: 6)
+            }
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+/// The question before a risky step: what it wants to do, why it asks,
+/// how long it waits, and the two answers. Replaces the status pill.
 public struct ConfirmPill: View {
     public let summary: String
     public let remaining: Double
     public let total: Double
     public var hovering = false
+    /// Hands-free is on: a spoken yes or no answers too.
+    public var voice = false
     public var onApprove: (BuddyModel.ConfirmSource) -> Void
     public var onCancel: () -> Void
 
-    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false,
+    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false, voice: Bool = false,
                 onApprove: @escaping (BuddyModel.ConfirmSource) -> Void, onCancel: @escaping () -> Void)
     {
         self.summary = summary
         self.remaining = remaining
         self.total = total
         self.hovering = hovering
+        self.voice = voice
         self.onApprove = onApprove
         self.onCancel = onCancel
     }
 
+    /// "press return (the focused element is unknown)" -> the step, and why it asks.
+    /// Keys read as keys ("Press Return", "Press Cmd+T"), and a pixel click
+    /// names what it lands on instead of its coordinates ("Click button "Send"").
+    static func parts(_ summary: String) -> (step: String, why: String?) {
+        func capital(_ s: Substring) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+        func step(_ line: Substring) -> String {
+            let words = line.split(separator: " ")
+            guard words.first == "press", words.count > 1 else { return capital(line) }
+            let keys = words.dropFirst().map { $0.split(separator: "+").map { capital($0) }.joined(separator: "+") }
+            return "Press " + keys.joined(separator: " ")
+        }
+        let text = summary.trimmingCharacters(in: .whitespaces)
+        let words = text.split(separator: " ")
+        let pixels = words.count >= 3 && ["click", "double"].contains(String(words[0])) && Int(words[1]) != nil && Int(words[2]) != nil
+        guard text.hasSuffix(")"), let open = text.range(of: " (") else {
+            return (pixels ? "Click where the pointer is" : step(text[...]), nil)
+        }
+        let line = text[..<open.lowerBound]
+        let why = text[open.upperBound..<text.index(before: text.endIndex)]
+        if why.contains("focused element is unknown") {
+            return (step(line), "It cannot see which field or button this lands on.")
+        }
+        if pixels, !why.contains(" is ") { return ("Click " + why, nil) }
+        return (pixels ? "Click where the pointer is" : step(line), capital(why))
+    }
+
     public var body: some View {
         let secs = Int(remaining.rounded(.up))
-        HStack(spacing: 8) {
-            ZStack {
-                Circle().stroke(hovering ? Theme.Palette.hold.opacity(0.2) : Theme.Palette.ink.opacity(0.12), lineWidth: 2.2)
-                Circle().trim(from: 0, to: total > 0 ? remaining / total : 0)
-                    .stroke(Theme.Palette.hold, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text("\(secs)").font(Theme.Typography.monoStrong).foregroundStyle(Theme.Palette.ink)
+        let parts = Self.parts(summary)
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle().fill(Theme.Palette.hold.opacity(0.18))
+                    Image(systemName: "hand.raised.fill").font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.holdText)
+                }
+                .frame(width: 22, height: 22)
+                Text("Allow this step?").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.Palette.ink)
+                Spacer(minLength: 8)
+                Text(hovering ? "Paused" : "Skips in \(secs) s")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
             }
-            .frame(width: 22, height: 22)
-            Text(summary).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-            Text("in \(secs) s").font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
-            Rectangle().fill(Theme.Palette.hairlineStrong).frame(width: 0.5, height: 18)
-            Button("Cancel", action: onCancel)
-                .buttonStyle(PillTextButton(color: Theme.Palette.ink, filled: true))
-                .keyboardShortcut(.cancelAction)
-            // No Return shortcut: a Return still on its way from the agent's
-            // own typed line must never approve. Esc still cancels.
-            Button("Now") { onApprove(Self.buttonSource()) }
-                .buttonStyle(PillTextButton(color: Theme.Palette.accentText, filled: false))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(parts.step).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.Palette.ink)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                if let why = parts.why {
+                    Text(why).font(.system(size: 11.5)).foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.Palette.ink.opacity(0.10))
+                    Capsule().fill(Theme.Palette.hold)
+                        .frame(width: max(3, g.size.width * (total > 0 ? min(1, remaining / total) : 0)))
+                }
+            }
+            .frame(height: 3)
+            HStack(spacing: 8) {
+                Text(voice ? "Say “yes” or “no”" : "Esc cancels")
+                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.Palette.ink2)
+                Spacer(minLength: 8)
+                Button("Don’t allow", action: onCancel)
+                    .buttonStyle(PillTextButton(color: Theme.Palette.ink, filled: true))
+                    .keyboardShortcut(.cancelAction)
+                // No Return shortcut: a Return still on its way from the agent's
+                // own typed line must never approve. Esc still cancels.
+                Button("Allow") { onApprove(Self.buttonSource()) }
+                    .buttonStyle(PillTextButton(color: .white, filled: true, tint: Theme.Palette.action))
+            }
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 6)
-        .frame(height: 34)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
+        .padding(14)
+        .frame(width: 340, alignment: .leading)
+        .floatingSurface(RoundedRectangle(cornerRadius: 16, style: .continuous), material: .regularMaterial)
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("2PixelPilot wants to \(summary.lowercased()) in \(secs) seconds")
@@ -261,38 +367,36 @@ public struct ConfirmPill: View {
 struct PillTextButton: ButtonStyle {
     let color: Color
     let filled: Bool
+    /// A filled button in this colour (the answer that goes ahead); nil: the quiet grey fill.
+    var tint: Color?
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         configuration.label
             .font(Theme.Typography.label)
             .foregroundStyle(color)
-            .padding(.horizontal, 9)
-            .frame(height: 22)
-            .background(Capsule().fill(filled ? Theme.Palette.ink.opacity(configuration.isPressed ? 0.14 : 0.07) : .clear))
-            .contentShape(Capsule())
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .background {
+                if let tint {
+                    shape.fill(tint.opacity(configuration.isPressed ? 0.8 : 1))
+                } else {
+                    shape.fill(filled ? Theme.Palette.ink.opacity(configuration.isPressed ? 0.16 : 0.09) : .clear)
+                }
+            }
+            .contentShape(shape)
     }
 }
 
-/// Rounded bubble with a tail toward the buddy.
+/// The card's outline. `tailOnLeft` says which side the companion is on;
+/// the card has no tail, so both sides draw the same shape.
 public struct BubbleShape: Shape {
     public var tailOnLeft: Bool
     public func path(in r: CGRect) -> Path {
-        let tail: CGFloat = 8
-        let rect = CGRect(x: tailOnLeft ? r.minX + tail : r.minX, y: r.minY, width: r.width - tail, height: r.height)
-        var p = Path(roundedRect: rect, cornerRadius: min(Theme.Radius.bubble, rect.height / 2), style: .continuous)
-        let cy = r.midY
-        if tailOnLeft {
-            p.move(to: CGPoint(x: rect.minX + 1, y: cy - 5))
-            p.addQuadCurve(to: CGPoint(x: r.minX, y: cy), control: CGPoint(x: rect.minX - 2, y: cy - 1))
-            p.addQuadCurve(to: CGPoint(x: rect.minX + 1, y: cy + 5), control: CGPoint(x: rect.minX - 2, y: cy + 1))
-        } else {
-            p.move(to: CGPoint(x: rect.maxX - 1, y: cy - 5))
-            p.addQuadCurve(to: CGPoint(x: r.maxX, y: cy), control: CGPoint(x: rect.maxX + 2, y: cy - 1))
-            p.addQuadCurve(to: CGPoint(x: rect.maxX - 1, y: cy + 5), control: CGPoint(x: rect.maxX + 2, y: cy + 1))
-        }
-        return p
+        Path(roundedRect: r, cornerRadius: min(Theme.Radius.bubble, r.height / 2), style: .continuous)
     }
 }
 
+/// What it heard ("You said") or what it answers, beside the companion.
 public struct SpeechBubble: View {
     public let bubble: BuddyModel.Bubble
     public let time: Double
@@ -300,21 +404,26 @@ public struct SpeechBubble: View {
 
     public var body: some View {
         let shown = String(bubble.text.prefix(bubble.visible(at: time)))
-        HStack(spacing: 1) {
-            Text(shown)
-                .font(Theme.Typography.bubble)
-                .foregroundStyle(bubble.style == .transcript ? Theme.Palette.ink2 : Theme.Palette.ink)
-            if bubble.style == .transcript {
-                Rectangle().fill(Theme.Palette.canopy).frame(width: 1.5, height: 15)
-                    .opacity(time.truncatingRemainder(dividingBy: 1) < 0.5 ? 1 : 0)
+        let heard = bubble.style == .transcript
+        VStack(alignment: .leading, spacing: 4) {
+            if heard {
+                HStack(spacing: 4) {
+                    Image(systemName: "mic.fill").font(.system(size: 8.5, weight: .semibold))
+                    Text("You said").font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(Theme.Palette.ink2)
             }
+            Text(shown)
+                .font(heard ? .system(size: 13.5) : Theme.Typography.bubble)
+                .foregroundStyle(Theme.Palette.ink)
+                .lineSpacing(1.5)
+                .lineLimit(6)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .lineLimit(4)
-        .frame(maxWidth: 240 - 24, alignment: .leading)
+        .frame(maxWidth: 280, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 9)
-        .padding(.leading, 12 + (tailOnLeft ? 8 : 0))
-        .padding(.trailing, 12 + (tailOnLeft ? 0 : 8))
+        .padding(.vertical, 10)
+        .padding(.horizontal, 13)
         .floatingSurface(BubbleShape(tailOnLeft: tailOnLeft), material: .regularMaterial)
         .opacity(bubble.opacity(at: time))
         .offset(y: -4 * (1 - bubble.opacity(at: time)))

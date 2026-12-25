@@ -687,6 +687,8 @@ public final class ClientSession {
     }
 
     public static let handsFreeProvider = "local-speech:drive"
+    /// How long a question waits for a spoken answer before it counts as no (s).
+    static let handsFreeConfirmWait: Double = 20
 
     /// A separate media kind keeps trailing PCM out of push-to-talk and cloud Live.
     public func sendHandsFreeAudio(_ chunk: Data, seq: UInt32) {
@@ -1207,8 +1209,12 @@ public final class ClientSession {
 
     func confirm(_ r: ConfirmRequest) {
         if let o = overlay {
+            // Hands-free answers by voice: hearing the question, saying yes and
+            // having it recognized takes longer than the click the setting is for.
+            let handsFree = live?.provider == Self.handsFreeProvider
+            let limit = handsFree ? max(confirmCountdown, Self.handsFreeConfirmWait) : confirmCountdown
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
-                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
+                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: limit), voice: handsFree)
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")

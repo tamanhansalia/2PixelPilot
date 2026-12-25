@@ -64,12 +64,15 @@ struct OverlayRootView: View {
     let size: CGSize
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
+    /// Room for the tallest thing under the companion (the question card).
+    static let pillBox: CGFloat = 240
 
     var body: some View {
         let pose = model.pose
         let tip = local(pose.tip)
         let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+        let below = center.y + Theme.Buddy.pillGap + 2 + (model.confirm == nil ? 38 : 170) < size.height
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
@@ -100,8 +103,8 @@ struct OverlayRootView: View {
                     .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                     .allowsHitTesting(false)
                 if let b = model.bubble {
-                    let flip = center.x + 24 + 240 > size.width
-                    let w: CGFloat = 264, h: CGFloat = 140
+                    let flip = center.x + 24 + 306 > size.width
+                    let w: CGFloat = 306, h: CGFloat = 190
                     // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
                     let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
                     SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
@@ -114,8 +117,12 @@ struct OverlayRootView: View {
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                    // The pill or the question hangs below the companion, kept on
+                    // screen: above it near the bottom edge, pulled in at the sides.
+                    .frame(width: 600, height: Self.pillBox, alignment: below ? .top : .bottom)
+                    .position(x: min(max(center.x, 186), max(186, size.width - 186)),
+                              y: below ? center.y + Theme.Buddy.pillGap + 2 + Self.pillBox / 2
+                                  : center.y - Theme.Buddy.pillGap - 2 - Self.pillBox / 2)
             }
         }
         .coordinateSpace(name: "overlay")
@@ -207,10 +214,11 @@ struct PillContent: View {
         Group {
             if let c = model.confirm {
                 ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
+                            voice: c.voice,
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
             } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
+                LabelPill(state: model.state, text: model.labelText, time: time, level: model.micLevel, onStop: { model.onStop?() })
             }
         }
         .animation(Theme.Motion.snappy, value: model.state)
