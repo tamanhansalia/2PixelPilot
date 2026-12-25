@@ -3,6 +3,7 @@
 import base64
 import math
 import os
+import sys
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -29,6 +30,11 @@ from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
+
+
+def log(line: str) -> None:
+    """One line in brain.log (the brain's stderr). Verbs and reasons only, never typed text."""
+    print(line, file=sys.stderr, flush=True)
 
 
 def target(cmd, frame):
@@ -194,15 +200,24 @@ class WireGate(SafetyGate):
         # asks even with confirmations off.
         if verdict.force and verdict.reason != target:
             what += f" ({verdict.reason})"
-        approved = await s.request(
-            key,
-            "confirm.request",
-            60,
-            confirm_id=key,
-            cmd_id=s.cmd_id,
-            summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
-            countdown_s=60,
-        )
+        # Hands-free answers by voice (audio/hands_free.py). A forced question
+        # (credentials, a signature, a payment) takes a spoken no, never a spoken yes.
+        s.asking = (key, not verdict.force)
+        try:
+            approved = await s.request(
+                key,
+                "confirm.request",
+                60,
+                confirm_id=key,
+                cmd_id=s.cmd_id,
+                summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
+                countdown_s=60,
+            )
+        finally:
+            s.asking = None
+        answer = "approved" if approved is True else "declined" if approved is False else "not answered"
+        # The verb and the gate's own reason: never the text of the line.
+        log(f"asked before {cmd.verb}: {answer} ({verdict.reason or 'no reason given'})")
         await s.label("Working")
         return approved is True
 
@@ -707,6 +722,7 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
+                log(f"stopping the task: {cmd.verb} did not run ({(error or 'declined or blocked').split(':')[0]})")
                 self.killswitch.trigger(timing.extra.get("stop_reason") or "command failed or denied")
         elif cmd.verb == "note":
             await s.publish_tasks()

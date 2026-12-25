@@ -43,9 +43,10 @@ def utterance(s):
     ("Okay Pylot scroll down", "scroll down"), ("Pilot, stop the timer.", "stop the timer."),
     # Stop always counts; one instant command word does too.
     ("Stop!", "Stop!"), ("Undo.", "Undo."),
-    # Noise, the name alone, single words and filler start nothing.
+    ("Hello", "Hello"), ("Refresh", "Refresh"),
+    # Noise, the name alone and filler start nothing.
     ("[noise] Pilot!", ""), ("(coughing)", ""), ("Yeah.", ""), ("Okay", ""), ("Thank you.", ""),
-    ("Mm-hmm.", ""), ("Thanks for watching!", ""),
+    ("Mm-hmm.", ""), ("Thanks for watching!", ""), ("Oh, okay. All right.", ""), ("No", ""),
 ])
 def test_requests_need_no_wake_word(text, expected):
     assert hands_free.command(text) == expected
@@ -113,6 +114,54 @@ def test_ends_cancel_pending_recognition(drive, event):
             await s.close()
         assert task.cancelled() and s.live is None
         s.start.assert_not_called()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Yes.", True), ("Yeah", True), ("Go ahead!", True), ("Pilot, do it", True), ("Okay, go ahead.", True),
+    ("No.", False), ("Don't do it", False), ("Cancel", False),
+    ("Yeah, go ahead.", True), ("That's fine", True), ("Okay then", True), ("Haan, kar do", True),
+    ("No, go ahead", False), ("It is not okay", False), ("Nahi", False),
+    # A request, or thanks, is not an answer.
+    ("Yes and then open mail", None), ("Open Safari", None), ("Go to Safari", None), ("Do it in Chrome", None),
+    ("Thank you.", None), ("Right", None), ("yes yes yes okay sure go ahead", None), ("", None),
+])
+def test_spoken_yes_and_no(text, expected):
+    assert hands_free.yes_no(text) is expected
+
+
+@pytest.mark.parametrize("heard,forced,expected", [
+    ("Yes.", False, True), ("No.", False, False),
+    # Credentials, signatures and payments take a spoken no, never a spoken yes.
+    ("Yes.", True, None), ("No.", True, False),
+    ("Open Safari instead", False, None),
+])
+def test_a_question_on_screen_is_answered_by_voice(drive, heard, forced, expected):
+    async def run():
+        s = drive
+        await s.live_start(hands_free.PROVIDER)
+        s.acting = True  # a task is running and waits for the answer
+        answer = s.pending["q1"] = asyncio.get_running_loop().create_future()
+        s.asking = ("q1", not forced)
+        s.live.recognizer.transcribe = AsyncMock(return_value=heard)
+        await utterance(s)
+        assert (answer.result() if answer.done() else None) is expected
+        assert s.live is not None
+        s.start.assert_not_called()
+
+    asyncio.run(run())
+
+
+def test_an_answer_ends_sooner_than_a_request(drive):
+    async def run():
+        s = drive
+        await s.live_start(hands_free.PROVIDER)
+        s.media(HEADER.pack(4, 0, 0) + bytes(1920))
+        assert s.live.vad.hangover_ms == hands_free.HANGOVER_MS
+        s.asking = ("q1", True)
+        s.media(HEADER.pack(4, 0.04, 1) + bytes(1920))
+        assert s.live.vad.hangover_ms == hands_free.ANSWER_HANGOVER_MS >= 500  # vad.py: below 500 ms cuts words
 
     asyncio.run(run())
 

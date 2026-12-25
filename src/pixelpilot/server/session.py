@@ -385,6 +385,7 @@ class Session:
         # same reason is reported for every recording instead of rebuilding it.
         self.speech_error: SpeechSetting | None = None
         self.codex_connection = None
+        self.asking = None  # (confirm id, a spoken yes may approve) while the user is asked
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.connecting = None  # model server connections being opened (warm_connections)
         self.display = 0
@@ -1239,6 +1240,8 @@ class Session:
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
+        if planning and isinstance(self.live, hands_free.HandsFree):
+            b.hints.append(hands_free.SPEECH_HINT)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
