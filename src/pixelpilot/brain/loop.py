@@ -838,6 +838,7 @@ class Brain:
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
+        self._settled_change = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
@@ -2160,6 +2161,7 @@ class Brain:
             # no-change check is for the last line that succeeded (#263): its
             # post time, seq and change count always describe that one line.
             self._last_dispatch_t = timing.dispatched_t
+            self._settled_change = None
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
@@ -3408,6 +3410,8 @@ class Brain:
             )
             self._note_wait("settle", step)
             changed = step.changed
+            if changed is not None and step.reason == "settled":
+                self._settled_change = getattr(self.ring, "changes", None)
             moved = self._moved_since_mutation(self._last_posted_client_t)
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
@@ -3938,7 +3942,17 @@ class Brain:
             if self._done_summary is not None:
                 summary = self._done_summary
                 acted = self._last_mutating_cmd is not None
-                no_change = (self.cfg.verify_done or acted) and await self._settle()
+                # A verification-only turn has no new action to wait for. If the
+                # last reaction was observed and settled, heartbeats may since
+                # have evicted it from the frame ring. Do not wait for it twice.
+                # A new mutation or changed screen always gets a fresh check.
+                settled = (
+                    not acted
+                    and not self._turn_mutated
+                    and self._settled_change is not None
+                    and self._settled_change == getattr(self.ring, "changes", None)
+                )
+                no_change = (self.cfg.verify_done or acted) and not settled and await self._settle()
                 if self.killswitch.stopped:  # Esc twice while the screen settled
                     result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                     break

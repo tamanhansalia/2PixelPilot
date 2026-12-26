@@ -11,6 +11,18 @@ import PixelPilotCore
 /// the executor acts), and every approval is logged with its source. No
 /// event is posted: CGEvents are built only to read their fields.
 @Suite struct ConfirmPillTests {
+    @Test func hiddenCompanionStillShowsAnApproval() throws {
+        let m = BuddyModel()
+        m.visible = false
+        #expect(!m.showsPill)
+        m.requestConfirm(id: "decision", summary: "Press Return", countdown: 20)
+        #expect(m.showsPill && !m.visible)
+        m.answerConfirm(false)
+        #expect(!m.showsPill)
+        let data = Data(#"{"confirm_id":"c","summary":"Review","countdown_s":60,"voice_allowed":false}"#.utf8)
+        #expect(try JSONDecoder().decode(ConfirmRequest.self, from: data).voice_allowed == false)
+    }
+
     final class Box: @unchecked Sendable {
         var t = 100.0
         var injected: String?

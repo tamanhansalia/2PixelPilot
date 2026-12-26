@@ -39,6 +39,7 @@ from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from .scroll_context import ScrollContext
+from .progress import Progress, RecentWork
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
 from ..decide import Question, get_decider
@@ -90,8 +91,10 @@ def live_start_reason(exc: BaseException, spec: str) -> str:
     vendor = split_spec(spec)[0] if ":" in spec else spec
     if vendor in LIVE_KEYS and text.startswith("no ") and "API key" in text:
         company, account = LIVE_KEYS[vendor]
-        return (f"Live needs a {company} API key: add one in Settings > Models ({account}), "
-                "or pick another Live voice in Settings > Voice, then turn Live on again")
+        return (
+            f"Live needs a {company} API key: add one in Settings > Models ({account}), "
+            "or pick another Live voice in Settings > Voice, then turn Live on again"
+        )
     return " ".join(redact(f"{type(exc).__name__}: {text}").split())[:300]
 
 
@@ -264,7 +267,7 @@ def failure_message(result) -> str:
     reason = " ".join(redact(result.error or "").split())
     # A provider's own words ("Gemini ran out of output tokens ...", "HTTP
     # 400 from ...: ...") read better without the exception's class name.
-    reason = reason.removeprefix("ProviderError: ")
+    reason = reason.removeprefix("ProviderError: ").removeprefix("PlanningTimeout: ")
     if result.status == "error":
         model = getattr(result, "failed_model", "")
         if model:
@@ -461,6 +464,7 @@ class Session:
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
         self.scroll_context = ScrollContext(self)
+        self.recent_work = RecentWork()
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
@@ -733,6 +737,7 @@ class Session:
                 w, h = im.size
         if self.frame_guard is not None and not self.frame_guard(payload):
             self.scroll_context.clear()
+            self.recent_work.clear()
             # Dropped before the ring, so no model ever sees it. A tripped
             # guard ends Live and any task at once; a frame of a new size
             # (the capture region changed) needs fresh window rects.
@@ -754,7 +759,10 @@ class Session:
         prev = self.ring.newest()
         if prev and (prev.width, prev.height) != (w, h):
             self.scroll_context.clear()
-        meta = {"client_ts": ts, "display": self.display, "scroll_epoch": self.scroll_context.epoch}
+            self.recent_work.clear()
+        meta = {"client_ts": ts, "display": self.display}
+        if self.scroll_context.scope:
+            meta["scroll_epoch"] = self.scroll_context.epoch
         if self._frame_generation:
             meta["hold_generation"] = self._frame_generation if self.frames_held is None else -1
         accepted = self.ring.push(
@@ -945,8 +953,10 @@ class Session:
                     if f.seq == d["seq"]:
                         if "display" in d and f.seq == self.ring.seq and self.display != d["display"]:
                             self.scroll_context.clear()
+                            self.recent_work.clear()
                             self.display = d["display"]
-                            f.meta["scroll_epoch"] = self.scroll_context.epoch
+                            if self.scroll_context.scope:
+                                f.meta["scroll_epoch"] = self.scroll_context.epoch
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
@@ -1048,6 +1058,7 @@ class Session:
                         if isinstance(self.live, hands_free.HandsFree):
                             await self.live_stop()
                 self.scroll_context.sync()
+                self.recent_work.sync(self)
                 if gesture in ("up", "down") and not self.turn_busy():
                     self.scroll_context.before(self.ring.newest(), gesture, manual=True)
             case "computer.command.results":
@@ -1078,6 +1089,7 @@ class Session:
                     self.recall.turn(d["enabled"])
                 self.memory = text.strip()
                 self.scroll_context.sync()
+                self.recent_work.sync(self)
                 if not self.memory_on:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
                 # The app syncs memory only after it accepted session.created's
@@ -1292,6 +1304,7 @@ class Session:
     def forget_history(self):
         """The user cleared the memory: the tasks of this session go too."""
         self.scroll_context.clear()
+        self.recent_work.clear()
         self._history.clear()
         self.guide_history.clear()
 
@@ -1354,6 +1367,7 @@ class Session:
         run as themselves, now or never)."""
         if user and key is None and self.mode == "drive" and text.casefold().strip(" .!?") == "forget this page":
             self.scroll_context.clear()
+            self.recent_work.clear()
             self.last_scroll = None
             await self.emit("say", text="Cleared recent scrolls.")
             return
@@ -1377,6 +1391,7 @@ class Session:
         if mode and mode != self.mode:
             self.last_scroll = None
             self.scroll_context.clear()
+            self.recent_work.clear()
         if mode and mode != "drive" and isinstance(self.live, hands_free.HandsFree):
             await self.live_stop()
         routine = None
@@ -1398,10 +1413,17 @@ class Session:
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if user and intent and self.scroll_context.steps:
-                if (intent.kind == "open" and self.scroll_context.matches_name(intent.text)
-                        and not text.rstrip(" .!?").lower().endswith((" app", " application", " folder"))):
+                if (
+                    intent.kind == "open"
+                    and self.scroll_context.matches_name(intent.text)
+                    and not text.rstrip(" .!?").lower().endswith((" app", " application", " folder"))
+                ):
                     intent = None
-                elif intent.kind == "click" and not self.request_pointer and text.strip(" .!?").lower().endswith((" it", " that")):
+                elif (
+                    intent.kind == "click"
+                    and not self.request_pointer
+                    and text.strip(" .!?").lower().endswith((" it", " that"))
+                ):
                     intent = None
             if intent is not None:
                 if intent.kind == "type":
@@ -1716,8 +1738,20 @@ class Session:
                 try:
                     if routine is None:
                         planner_name = getattr(getattr(b, "provider", None), "name", "")
-                        if t.id in self.user_tasks and self.scroll_context.steps and planner_name.startswith("chatgpt:"):
+                        if (
+                            t.id in self.user_tasks
+                            and self.scroll_context.steps
+                            and planner_name.startswith("chatgpt:")
+                        ):
                             b.revisit = await self.scroll_context.lookup(t.title)
+                        if (
+                            self.owner
+                            and t.id in self.user_tasks
+                            and self.mode in ("drive", "background")
+                            and planner_name.startswith("chatgpt:")
+                            and isinstance(b, SessionBrain)
+                        ):
+                            b.track(Progress(self, t.title))
                         result = await b.run(t.title)
                     else:
                         result = await routines.replay(b, routine)
@@ -1755,6 +1789,8 @@ class Session:
                         else f"not finished ({result.status})"
                     )
                 self.remember(t, outcome)
+                if getattr(b, "work", None) is not None:
+                    self.recent_work.finish(self, b.work, result.status)
             if t.id in self.user_tasks:
                 self.recall.keep(t.title, ended, result.status)
                 self.recall.learn(t.title)
@@ -1768,6 +1804,8 @@ class Session:
                     candidate = b.recording.candidate(result.status)
             else:
                 message = failure_message(result)
+                if getattr(b, "work", None) and b.work.actions and result.status in ("error", "timeout"):
+                    message += " Some steps ran. Check the current view before retrying."
                 if result.status == "timeout" or timed_out(result.error or ""):
                     message = with_hint(message, slow_local_hint(self.cfg, self.platform))
                 self.tasks.note(failure_note(result, message), t.id)
@@ -1776,6 +1814,10 @@ class Session:
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
             message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
+            if getattr(b, "work", None) and b.work.actions:
+                message += " Some steps ran. Check the current view before retrying."
+                self.recent_work.finish(self, b.work, "timeout")
+                self.remember(t, "not finished (timeout)")
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")
@@ -1913,10 +1955,15 @@ class Session:
                 hint = self.open_not_found_hint(intent) if code == "open_not_found" else None
                 # The immediate error may contain a target name. Keep a known
                 # category in History, even when this command skipped the planner.
-                declined = (b.gate.confirmation_failure if b.gate.asked_cmd is not None
-                            and b.gate.asked_cmd == getattr(self, "cmd_id", None) else None)
-                reason = declined or self.INSTANT_ERRORS.get(code) or refusal_reason(
-                    why, bool(failed and failed[0].extra.get("verdict") == "deny")
+                declined = (
+                    b.gate.confirmation_failure
+                    if b.gate.asked_cmd is not None and b.gate.asked_cmd == getattr(self, "cmd_id", None)
+                    else None
+                )
+                reason = (
+                    declined
+                    or self.INSTANT_ERRORS.get(code)
+                    or refusal_reason(why, bool(failed and failed[0].extra.get("verdict") == "deny"))
                 )
                 if not b.cfg.guide:  # Guide already recorded the verb and refusal above.
                     self.tasks.note(reason, t.id)
@@ -2074,6 +2121,7 @@ class Session:
         agent, self.live = self.live, None
         if isinstance(agent, hands_free.HandsFree):
             self.scroll_context.clear()
+            self.recent_work.clear()
         if agent is None:
             return
         starts = self.live_starts
@@ -2208,6 +2256,7 @@ class Session:
 
     async def stop(self, notify=True):
         self.scroll_context.clear()
+        self.recent_work.clear()
         self.last_scroll = None
         self.stopping = True
         try:
@@ -2341,6 +2390,7 @@ class Session:
                 if self.mode != args["mode"]:
                     self.last_scroll = None
                     self.scroll_context.clear()
+                    self.recent_work.clear()
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":

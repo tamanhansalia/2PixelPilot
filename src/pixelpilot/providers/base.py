@@ -128,10 +128,16 @@ def _network(e: BaseException) -> bool:
     return isinstance(e, (httpx.TimeoutException, httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError))
 
 
+class PlanningTimeout(ProviderError):
+    """A planner produced no commands within the interactive response budget."""
+
+
 def blip_delay(exc: BaseException) -> float | None:
     """Seconds to wait before planning the turn once more, or None when the
     failure is not a blip. Retry-After is honoured up to BLIP_MAX_WAIT_S."""
     for e in _chain(exc):
+        if isinstance(e, PlanningTimeout):
+            return BLIP_WAIT_S
         if _status(e) in BLIP_STATUS:
             wait = getattr(e, "retry_after", None)
             if wait is None and (resp := _error_response(e)) is not None:

@@ -350,7 +350,7 @@ public struct ConfirmPill: View {
         .floatingSurface(RoundedRectangle(cornerRadius: 16, style: .continuous), material: .regularMaterial)
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("2PixelPilot wants to \(summary.lowercased()) in \(secs) seconds")
+        .accessibilityLabel("2PixelPilot asks to \(summary.lowercased()). Choose Allow within \(secs) seconds or the step is canceled.")
         .accessibilityAction(named: "Cancel", onCancel)
         .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
     }

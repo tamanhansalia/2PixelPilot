@@ -216,6 +216,10 @@ With **Memory** enabled, the Mac app reports the direction of manual vertical sc
 
 Say **“forget this page”** to clear recent scrolls. Stop, switching apps, leaving Drive, a screen privacy hold or turning off Memory also clears this context. This does not erase saved tasks. A picture with no readable title, a missed scroll or a page that has rearranged can still require clarification.
 
+### Follow up on a search
+
+With Memory on, Drive and Background can use recent steps to interpret a follow-up such as “select all and delete it.” The ChatGPT planner checks the current results and asks for approval as needed. Review the selected rows before approving. See [how follow-ups, approvals and interrupted searches work](docs/task-progress.md).
+
 ## Live mode (preview)
 
 Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.

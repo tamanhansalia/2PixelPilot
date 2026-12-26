@@ -335,6 +335,7 @@ public final class ClientSession {
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirmExpired = { [weak self] id in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: false, timedOut: true))
+            self?.overlay?.model.say("Approval expired. That step didn't run. Ask again and choose Allow to continue.")
         }
         overlay?.model.onConfirm = { [weak self] id, ok in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
@@ -1231,7 +1232,7 @@ public final class ClientSession {
             let handsFree = live?.provider == Self.handsFreeProvider
             let limit = handsFree ? max(confirmCountdown, Self.handsFreeConfirmWait) : confirmCountdown
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
-                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: limit), voice: handsFree)
+                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: limit), voice: handsFree && r.voice_allowed != false)
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")
