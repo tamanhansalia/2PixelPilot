@@ -180,3 +180,28 @@ private func floating(_ size: CGSize, on visible: CGRect) -> CGRect {
     #expect(!ShortcutRules.allowed(Shortcut(keyCode: 53, modifiers: [.control]), others: []))  // Esc
     #expect(!ShortcutRules.allowed(Shortcut("cmd+space")!, others: []))  // Spotlight
 }
+
+// The command bar: a narrow window at the top centre, which grows downwards.
+
+@Test func theCommandBarOpensAtTheTopCentreAndGrowsDownwards() {
+    let v = fullHD.visible
+    let row = CommandBox.barFrame(size: CGSize(width: 488, height: 84), visibleFrame: v)
+    #expect(row == CGRect(x: 716, y: 969, width: 488, height: 84))
+    #expect(row.midX == v.midX && row.maxY == v.maxY - 2)
+    // With an answer under the row it is taller: the top edge has not moved.
+    let tall = CommandBox.barFrame(size: CGSize(width: 488, height: 240), visibleFrame: v)
+    #expect(tall.maxY == row.maxY && tall.midX == row.midX)
+    #expect(CommandBox.fits(tall, in: v))
+}
+
+@Test func aDraggedCommandBarStaysWhereItWasPutAndOnScreen() {
+    let v = notched.visible
+    let size = CGSize(width: 488, height: 84)
+    // Dragged to the top right corner area.
+    let put = CommandBox.barFrame(size: size, top: 900, midX: 1200, visibleFrame: v)
+    #expect(put == CGRect(x: 956, y: 816, width: 488, height: 84))
+    // Put half off the right edge and under the menu bar: moved back inside.
+    let off = CommandBox.barFrame(size: size, top: 980, midX: 1500, visibleFrame: v)
+    #expect(off == CGRect(x: 1024, y: 866, width: 488, height: 84))
+    #expect(CommandBox.fits(off, in: v))
+}

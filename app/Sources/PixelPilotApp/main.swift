@@ -9,7 +9,7 @@ import SwiftUI
 // is the quiet utility around it (popover, onboarding, settings, history).
 //
 //   2PixelPilot.app                      normal launch
-//   PixelPilotApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
+//   PixelPilotApp --shot popover|bar|onboarding|settings|history [--theme light|dark] [--frame-file PATH] [--png PATH]
 //                                     render one window with sample data for screenshots
 //                                     (no brain connection, no microphone, no prompts)
 //   2PixelPilot --self-test DIR          onboarding to the Demo model and a dry run with the
@@ -28,6 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
+    /// The command box as one narrow bar at the top centre of the screen
+    /// (CommandBar.swift), in place of the popover unless it is turned off.
+    lazy var commandBar = CommandBarController(state: state, openSettings: { [weak self] in self?.show("settings") },
+                                               openHistory: { [weak self] in self?.show("history") })
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/pixelpilot/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
@@ -110,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 // Published emits before the properties are set.
                 DispatchQueue.main.async { self?.refreshIndicator() }
             }
+        _ = commandBar  // follows tasks from now on: it steps aside while one runs
         state.showDisclosure = { [weak self] in
             guard let self, self.windows["onboarding"]?.isVisible != true else { return }
             self.show("disclosure")
@@ -170,6 +175,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// window opens on that screen instead (public #1007, #854).
     func showCommandBox() {
         guard !popover.isShown else { return }
+        if CommandBarController.enabled {
+            commandPanel?.close()
+            commandBar.show()
+            return
+        }
         if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
             p.makeKeyAndOrderFront(nil)
             return
@@ -390,6 +400,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         if popover.isShown {
             popover.performClose(nil)
+        } else if commandBar.isVisible {
+            commandBar.close()
         } else if let p = commandPanel, p.isVisible {
             p.close()
         } else {

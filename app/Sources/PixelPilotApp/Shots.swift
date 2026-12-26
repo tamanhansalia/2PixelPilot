@@ -50,6 +50,14 @@ enum Shots {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.contentView = host
+        case "bar", "bar-task", "bar-answer":  // the real command bar, where the app opens it
+            if name != "bar-task" { (state.tasks, state.label, state.memoryNotice) = ([], .idle, nil) }
+            if name == "bar-answer" { state.answer = "One result: Jev Lindqvist, in Directory." }
+            let bar = CommandBarController(state: state, openSettings: {}, openHistory: {})
+            bar.show(takingKeyboard: false)
+            guard let panel = bar.panel else { exit(2) }
+            keep.append(bar)
+            w = panel
         case "settings-models":  // a ChatGPT plan with its model list; no Codex, no Keychain
             state.provider = ChatGPTPlan.providerName
             state.model = "gpt-6.1-terra"
@@ -69,7 +77,7 @@ enum Shots {
         }
         w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        w.center()
+        if !name.hasPrefix("bar") { w.center() }  // the bar keeps its own place
         w.orderFrontRegardless()
         keep.append(w)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -81,6 +89,12 @@ enum Shots {
                 try? String(w.windowNumber).write(toFile: argv[i + 1], atomically: true, encoding: .utf8)
             }
             print("window \(w.windowNumber) \(s)")
+            // The window itself as a picture (only this app's own window is read).
+            if let i = argv.firstIndex(of: "--png"), i + 1 < argv.count {
+                let png = MainActor.assumeIsolated { AppRender.windowPNG(w) }
+                try? png?.write(to: URL(fileURLWithPath: argv[i + 1]))
+                if let v = w.screen?.visibleFrame { print("visible \(v) frame \(w.frame)") }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
         app.run()

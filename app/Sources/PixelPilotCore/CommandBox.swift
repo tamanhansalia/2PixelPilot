@@ -88,6 +88,17 @@ public enum CommandBox {
         return clamped(want, to: v).origin
     }
 
+    /// The command bar's window: `size` with its top edge at `top` and centred
+    /// on `midX`, where the user dragged it. With neither, the top centre of
+    /// the visible frame, `gap` under the menu bar. Always fully inside the
+    /// visible frame; as the bar grows and shrinks its top edge stays put.
+    public static func barFrame(size: CGSize, top: CGFloat? = nil, midX: CGFloat? = nil,
+                                visibleFrame v: CGRect, gap: CGFloat = 2) -> CGRect {
+        let want = CGRect(x: ((midX ?? v.midX) - size.width / 2).rounded(), y: ((top ?? v.maxY - gap) - size.height).rounded(),
+                          width: size.width, height: size.height)
+        return clamped(want, to: v)
+    }
+
     /// The visible frame of the display the floating box opens on: the one
     /// the pointer is on, else the first in `screens` (NSScreen.screens
     /// lists the primary display, the one at the origin, first). `screens`

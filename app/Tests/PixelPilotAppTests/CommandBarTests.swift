@@ -41,3 +41,13 @@ import Testing
     #expect(grown > row)
     #expect(host.sizeThatFits(in: CGSize(width: width, height: 2000)).width == width)
 }
+
+@Test func theCommandBarStepsAsideOnlyWhileATaskRuns() {
+    for label in [BuddyState.thinking, .working, .waiting, .paused] {
+        #expect(CommandBarController.busy(label))
+    }
+    // At rest, while only listening, and once it ended, the bar stays or comes back.
+    for label in [BuddyState.idle, .listening, .done, .error] {
+        #expect(!CommandBarController.busy(label))
+    }
+}
