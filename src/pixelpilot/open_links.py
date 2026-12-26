@@ -45,6 +45,57 @@ def instant_link(name: str) -> str | None:
     return None
 
 
+# Sites people ask for by name alone ("open YouTube"). Read only after the
+# computer said it has no app or folder of that name (see known_site), so an
+# installed app of the same name always wins.
+SITES = {
+    "youtube": "https://www.youtube.com",
+    "youtube studio": "https://studio.youtube.com",
+    "facebook": "https://www.facebook.com",
+    "meta business suite": "https://business.facebook.com",
+    "instagram": "https://www.instagram.com",
+    "whatsapp": "https://web.whatsapp.com",
+    "whatsapp web": "https://web.whatsapp.com",
+    "twitter": "https://x.com",
+    "linkedin": "https://www.linkedin.com",
+    "reddit": "https://www.reddit.com",
+    "tiktok": "https://www.tiktok.com",
+    "pinterest": "https://www.pinterest.com",
+    "google": "https://www.google.com",
+    "gmail": "https://mail.google.com",
+    "google drive": "https://drive.google.com",
+    "google docs": "https://docs.google.com",
+    "google sheets": "https://sheets.google.com",
+    "google slides": "https://slides.google.com",
+    "google calendar": "https://calendar.google.com",
+    "google maps": "https://maps.google.com",
+    "google photos": "https://photos.google.com",
+    "google meet": "https://meet.google.com",
+    "outlook": "https://outlook.live.com",
+    "github": "https://github.com",
+    "chatgpt": "https://chatgpt.com",
+    "claude": "https://claude.ai",
+    "wikipedia": "https://www.wikipedia.org",
+    "amazon": "https://www.amazon.com",
+    "netflix": "https://www.netflix.com",
+    "spotify": "https://open.spotify.com",
+    "notion": "https://www.notion.so",
+    "figma": "https://www.figma.com",
+    "canva": "https://www.canva.com",
+}
+
+
+def known_site(name: str) -> str | None:
+    """The address of a well-known site asked for by name, or None.
+
+    For an `open "Name"` the client refused with open_not_found: "open
+    YouTube" then opens the site instead of failing. Nothing is looked up
+    and no model is asked; a name that is not in SITES stays not found."""
+    key = re.sub(r"\s+", " ", name.strip().lower())
+    key = re.sub(r"\s(?:website|site|web ?page|homepage)$", "", key)
+    return SITES.get(key)
+
+
 def link_error(name: str) -> str | None:
     """Plain app and folder names are resolved by the client as before."""
     name = name.strip()

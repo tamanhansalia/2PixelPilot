@@ -42,6 +42,7 @@ from .scroll_context import ScrollContext
 from .progress import Progress, RecentWork
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
+from ..open_links import known_site
 from ..decide import Question, get_decider
 from ..providers import _http, get_provider
 from ..redact import error_text, redact
@@ -1923,6 +1924,15 @@ class Session:
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
                 await b.raw(lines, untasked=False)
+                site = known_site(intent.text) if intent.kind == "open" else None
+                if site and b.timings and str(b.timings[-1].extra.get("error") or "").split(":")[0] == "open_not_found":
+                    # "open YouTube" on a computer with no app or folder of
+                    # that name: the well-known site of that name, through the
+                    # same gate. Still no model call (public #923). A new
+                    # brain: the refusal ended the first one's batch.
+                    b = self.brain(decider=decider, model=NoModel())
+                    lines = ["open " + quote(site)]
+                    await b.raw(lines, untasked=False)
                 failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
                 ran = not failed and len(b.timings) >= len(lines)
                 # A scroll the client accepted can still move nothing (the

@@ -615,14 +615,55 @@ def test_open_refusals_stay_instant_and_never_call_planner(
     assert net.calls == []
 
 
+def test_open_a_well_known_site_by_name_when_no_app_has_that_name(monkeypatch):
+    """ "open YouTube" on a Mac without a YouTube app: the site opens, through
+    the same gate, and still no planner is called. An installed app of that
+    name wins, because the site is tried only after the client's refusal."""
+    as_brain_host(monkeypatch, "macos")
+    net = NoNetwork(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def run():
+        async with client("background", decider="fake") as (ws, s):
+            await send(ws, "input.text.append", text="Open YouTube.")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "YouTube"'
+            await ack(ws, c, ok=False, error="open_not_found")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "https://www.youtube.com"'
+            await ack(ws, c)
+            await asyncio.wait_for(s.job, 3)
+            assert not s.stopped
+            # The app is there: nothing else is tried.
+            await send(ws, "input.text.append", text="open Spotify")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "Spotify"'
+            await ack(ws, c)
+            await asyncio.wait_for(s.job, 3)
+            assert not s.stopped
+
+    asyncio.run(run())
+    assert net.calls == []
+
+
+def test_known_site_reads_only_whole_well_known_names():
+    from pixelpilot.open_links import known_site
+
+    assert known_site("YouTube") == "https://www.youtube.com"
+    assert known_site("  youtube   studio ") == "https://studio.youtube.com"
+    assert known_site("Gmail website") == "https://mail.google.com"
+    assert known_site("Skyline") is None and known_site("youtube downloader") is None and known_site("") is None
+
+
 @pytest.mark.parametrize(
     "request_text, expected_line, says",
     [
         # A public review: "open YouTube" meant the website and got only "no app or folder".
+        # A well-known site now opens instead (the test below); any other name gets the hint.
         (
-            "open YouTube",
-            'open "YouTube"',
-            ["no app or folder is named “YouTube”", "“open example.com”", "so the model plans it"],
+            "open Skyline",
+            'open "Skyline"',
+            ["no app or folder is named “Skyline”", "“open example.com”", "so the model plans it"],
         ),
         ("open the browser", 'open "browser"', ["is named “browser”"]),
         # A long name still ends with the whole hint (the error is cut at 300 characters).
