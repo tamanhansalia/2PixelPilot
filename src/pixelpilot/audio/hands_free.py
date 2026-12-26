@@ -35,11 +35,15 @@ _FILLER = set(
 # Answers to the question on screen while the app waits for a yes or a no.
 # A spoken answer to a question on screen: a short phrase made only of these
 # words. A yes needs one word that means yes; any word that means no makes it a no.
-_AGREE = set("yes yeah yep yup yah ya sure ok okay confirm confirmed allow allowed approve approved proceed continue "
-             "fine haan han".split())
+_AGREE = set(
+    "yes yeah yep yup yah ya sure ok okay confirm confirmed allow allowed approve approved proceed continue "
+    "fine haan han".split()
+)
 _REFUSE = set("no nope nah cancel deny denied reject dont not never nahi nahin mat".split())
-_AROUND = set("go ahead do it that this please just and then now thanks thank you so well alright right is its "
-              "thats theek hai karo kar".split())
+_AROUND = set(
+    "go ahead do it that this please just and then now thanks thank you so well alright right is its "
+    "thats theek hai karo kar".split()
+)
 _AGREE_PHRASES = ("go ahead", "do it", "please do", "kar do", "theek hai")
 ANSWER_WORDS = 5
 # Silence that ends a request, and the shorter one that ends an answer (ms).
@@ -49,7 +53,7 @@ HOLD_SECONDS = 45
 SPEECH_HINT = (
     "This task was spoken and written down by speech recognition on this computer, so words may be misheard "
     '(for example "NewTeb" for "new tab", or a name written by its sound). Read it by how it sounds and by '
-    "what is on screen, and do what the user most likely meant. Phrases such as \"I want you to\" are not part "
+    'what is on screen, and do what the user most likely meant. Phrases such as "I want you to" are not part '
     "of what to type or search for."
 )
 
@@ -130,6 +134,7 @@ class HandsFree:
         self.pending: Phrase | None = None
         self.held = ""
         self.expiry: asyncio.TimerHandle | None = None
+        self.reminder: asyncio.Task | None = None
         local_speech.preload(spec)
         note(f"listening with {spec} on this computer")
 
@@ -175,6 +180,9 @@ class HandsFree:
 
     def clear_held(self):
         self.held = ""
+        if self.reminder:
+            self.reminder.cancel()
+            self.reminder = None
         if self.expiry:
             self.expiry.cancel()
             self.expiry = None
@@ -190,8 +198,22 @@ class HandsFree:
         self.expiry = asyncio.get_running_loop().call_later(HOLD_SECONDS, self.clear_held)
         prefix = "Replaced held request" if replacing else f"Held for {HOLD_SECONDS} seconds"
         preview = text if len(text) <= 120 else text[:117] + "…"
-        await self.notice(f'{prefix} — “{preview}”. When ready, say “run next” or “discard next”.')
+        await self.notice(f"{prefix} — “{preview}”. When ready, say “run next” or “discard next”.")
         note("held one follow-up locally for explicit review")
+        # The short-lived bubble often disappears behind a running task or
+        # approval. Remind once at idle, never execute ambient speech on idle.
+        jobs = {j for j in (self.session.job, self.session.list_job) if j is not None and not j.done()}
+        if jobs and self.held == text:
+            self.reminder = asyncio.create_task(self.remind_at_idle(jobs))
+
+    async def remind_at_idle(self, jobs):
+        # Cancelling this reminder must not cancel an active task or list.
+        await asyncio.wait(jobs)
+        if self.held and self.active() and not self.session.turn_busy() and not self.session.asking:
+            try:
+                await self.notice("A spoken request is waiting. Say “run next” or “discard next”.")
+            except ConnectionError:
+                return
 
     async def submit(self, text: str, busy: bool):
         s = self.session

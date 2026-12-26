@@ -100,6 +100,8 @@ public final class BuddyModel: ObservableObject {
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
     @Published public var visible = true
+    // Hiding the companion must never hide a pending decision.
+    var showsPill: Bool { visible || confirm != nil }
     @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
@@ -195,7 +197,7 @@ public final class BuddyModel: ObservableObject {
     public func requestConfirm(id: String, summary: String, countdown: Double, voice: Bool = false) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock(), voice: voice)
         set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("2PixelPilot wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        Announcer.shared.announce("2PixelPilot asks to \(summary.lowercased()). Choose Allow within \(Int(countdown)) seconds or the step is canceled.", high: true)
     }
 
     /// A "no" always counts. A "yes" counts only from the user: never in the

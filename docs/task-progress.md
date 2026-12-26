@@ -1,0 +1,46 @@
+# Following a search with an action
+
+In Drive or Background, choose the ChatGPT plan and turn on Memory for follow-ups. Try “Search for NSE.” Once the filtered list appears, try “Select all and delete it.” Review the filter, the highlighted control and the selected rows before you approve. In a real mailbox, try the selection by itself first and cancel if the scope looks wrong.
+
+## What stopped the original requests
+
+In the Background session reviewed on December 26, 2026, opening the web app incurred a ten-second wait. One earlier transcript ended in C instead of E. For the corrected request the client acknowledged a click and three typed characters. The prompt for Return expired. Those acknowledgments gave no evidence that search results appeared. Both follow-ups expired waiting for approval before their first click. The log showed no deletion command reaching the client in either follow-up.
+
+The old Mac default gave the user three seconds to respond, even though the server kept the request open for up to a minute. Hiding the companion could also hide the decision. The records establish the timeouts, but do not establish whether the user saw the prompts.
+
+## How a follow-up works
+
+| Stage | Behavior and limits |
+| --- | --- |
+| Speech | Spoken initials such as “N S E” give the planner a spelling hint. Quoted searches keep the user's wording. A misheard letter still needs correction. |
+| Busy session | Hands-free holds one request for 45 seconds. A newer request replaces it. When the running task finishes, a reminder offers “run next” or “discard next.” Held speech never starts automatically. |
+| Context | With Memory enabled, the planner gets recent task history plus up to four short progress records for two minutes in the same app, display and mode. They distinguish commands the client acknowledged from steps whose approval expired or was declined. A new search supersedes earlier search progress. |
+| Search | The planner checks the current app's results, including an empty result. A filled search field or suggestions alone cannot establish the selection scope. After an interrupted search, an unchanged view blocks bulk changes and the planner can ask for clarification. |
+| Selection | For recognized bulk deletion requests, the planner is told to use the list control and stay within the current results page. It must inspect another view between actions. A changed app, moved target or substantial screen change during approval can stop input. |
+| Approval | The Mac prompt remains visible when the companion is hidden. Countdown defaults to 20 seconds, with a range of 1–60. Existing choices are preserved. Hands-free allows at least 20 seconds with the bundled server. Some approvals require a physical click. An expired prompt cancels that step. |
+| Result | The planner checks the screen again. A timeout after an acknowledged step warns that part of the task may have run. Inspect the current state before retrying. |
+
+The progress records keep action categories in memory. They exclude typed values, coordinates and screenshots. A temporary image fingerprint detects identical views after an interruption. Stop, “forget this page,” a privacy hold, changing apps or display, switching modes and disabling Memory clear this extra context. Existing task history and the screen shared with the chosen model follow their own settings.
+
+## Speed and accuracy
+
+The ChatGPT planner processes one batch of commands per view without waiting for trailing text. After opening a destination or submitting a search, the planner can inspect the new screen in place of an unnecessary long wait. Explicit requests to wait are preserved. A verification turn can reuse a completed screen-settling check if no action or new screen change has occurred.
+
+Low-effort Fast mode gives the model 15 seconds for its first batch, then up to 45 seconds on a single recovery attempt if that turn issued no commands. These are model-response limits. A task can involve multiple turns, approvals and page loads.
+
+### Local replay on December 26
+
+The real Terra Fast planner received simulated mailbox images over the app protocol. The fixture served two matches and unrelated messages. For voice, Parakeet v3 transcribed generated speech including two approvals. The fixture alone handled clicks and reported results.
+
+| Input | Search | Select and move to Trash |
+| --- | ---: | ---: |
+| Background, typed, simulated immediate approvals | 6.2 s | 8.8 s |
+| Drive, generated speech, simulated spoken approvals | 8.4 s | 13.0 s |
+
+Starting from results already on screen, Drive handled the typed follow-up in 6.5 seconds with simulated approvals. When the fixture completed the search manually after the Return approval expired, Drive selected the two matches once and finished in 54.8 seconds. About 49 seconds passed between selection and the next click while waiting for the planner.
+
+These are single successful trials. Earlier trials included a 46-second model delay and a timeout during verification. A separate replay expired the search approval and the planner asked to finish the search. Declining the second click left the test messages selected and unmoved.
+
+The fixture does not exercise a real microphone, native event delivery or Gmail. The planner still interprets screen pixels. A changed view alone cannot prove which messages are selected, and apps can change lists without changing their toolbar. The extra checks recognize common English search and deletion wording. They do not cover every possible phrasing or guarantee an exact match. Keep confirmations enabled and review the scope.
+
+For regression coverage, run `python -m pytest tests/test_drive_progress.py` with the project test dependencies. These automated tests use a fake planner and simulated screens. They require no mailbox or model account.

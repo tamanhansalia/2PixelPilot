@@ -629,11 +629,11 @@ struct SettingsView: View {
             LabeledContent {
                 HStack(spacing: 6) {
                     Text("\(state.countdown) seconds").monospacedDigit().foregroundStyle(.secondary)
-                    Stepper("Countdown", value: $state.countdown, in: 1...10).labelsHidden()
+                    Stepper("Countdown", value: $state.countdown, in: 1...60).labelsHidden()
                 }
             } label: {
                 Text("Countdown")
-                Text("How long a confirmation waits. If you don't choose Now, 2PixelPilot does not do it.")
+                Text("Time to choose Allow. Hands-free waits at least 20 seconds. No answer cancels the step.")
             }
             Toggle(isOn: $state.driveConsent) {
                 Text("Allow Drive mode")

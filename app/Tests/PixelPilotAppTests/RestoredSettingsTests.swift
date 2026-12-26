@@ -38,7 +38,7 @@ import Testing
 
     @Test func defaultsAreTheSafeOnes() {
         let s = AppState(store: store())
-        #expect(s.countdown == 3 && s.hidePasswordManagers && !s.letModelSeePixelPilot && s.drawingsVisible)
+        #expect(s.countdown == 20 && s.hidePasswordManagers && !s.letModelSeePixelPilot && s.drawingsVisible)
     }
 
     @Test func livePickedInSettingsWinsOverTheAutomaticChoice() {
