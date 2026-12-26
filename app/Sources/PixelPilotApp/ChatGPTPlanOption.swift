@@ -281,28 +281,32 @@ extension AppState {
     }
 }
 
-/// The option row: toggle, one-line explanation, detected state.
+/// The option's rows in a grouped form: the switch with what it does under
+/// it, then what was found on this Mac (and signing in, when that is next).
 struct ChatGPTPlanRow: View {
     @ObservedObject var state: AppState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle(isOn: Binding(get: { state.useChatGPTPlan }, set: { state.setUseChatGPTPlan($0) })) {
-                Text("Use my ChatGPT plan")
-            }
-            .disabled(!state.useChatGPTPlan && !state.chatgptSignIn.usable)
-            .accessibilityHint(ChatGPTPlan.explainer)
-            Text(ChatGPTPlan.explainer).font(T.callout).foregroundStyle(P.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                Image(systemName: state.chatgptSignIn.usable ? "checkmark.circle.fill" : "info.circle")
-                    .foregroundStyle(state.chatgptSignIn.usable ? P.landed : P.ink3).font(.system(size: 11))
-                Text(state.chatgptSignIn.summary).font(T.caption).foregroundStyle(P.ink3)
-                Button("Check again") { state.checkChatGPTPlan() }.buttonStyle(.borderless).foregroundStyle(P.accentText)
+        Toggle(isOn: Binding(get: { state.useChatGPTPlan }, set: { state.setUseChatGPTPlan($0) })) {
+            Text("Use my ChatGPT plan")
+            Text(ChatGPTPlan.explainer)
+        }
+        .disabled(!state.useChatGPTPlan && !state.chatgptSignIn.usable)
+        .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
+        VStack(alignment: .leading, spacing: 6) {
+            LabeledContent {
+                Button("Check Again") { state.checkChatGPTPlan() }
+            } label: {
+                Label {
+                    Text(state.chatgptSignIn.summary).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: state.chatgptSignIn.usable ? "checkmark.circle.fill" : "info.circle")
+                        .foregroundStyle(state.chatgptSignIn.usable ? P.landed : P.ink3)
+                }
+                .foregroundStyle(.secondary)
             }
             ChatGPTSignInControls(state: state)
         }
-        .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
     }
 }
 

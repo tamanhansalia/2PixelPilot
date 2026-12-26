@@ -119,17 +119,20 @@ struct SpeechRecognitionSection: View {
     @StateObject private var models = SpeechModels()
 
     var body: some View {
-        Section("Speech recognition") {
+        Section {
             Picker("Understand speech with", selection: $state.speechModel) {
                 Text("Cloud").tag("")
                 ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
                     Text($0.name + " (on this Mac)").tag($0.id)
                 }
             }
-            Text(note).font(T.callout).foregroundStyle(P.ink2)
+        } header: {
+            Text("Speech Recognition")
+        } footer: {
+            Text(note)
         }
         .onAppear { models.refresh() }
-        Section("Models on this Mac") {
+        Section("Models on This Mac") {
             if models.available {
                 if models.needsRuntime {
                     Text("On-device speech is not part of this brain. 2PixelPilot.dmg includes it; for a source install with Python 3.12 or 3.13, run in the 2PixelPilot folder: make app")
@@ -147,7 +150,7 @@ struct SpeechRecognitionSection: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Text(m.name)
-                Text(m.size).font(T.caption).foregroundStyle(P.ink3)
+                Text(m.size).foregroundStyle(.secondary)
                 Spacer()
                 switch models.state(m.id) {
                 case .checking, .unavailable: ProgressView().controlSize(.small)
@@ -159,7 +162,9 @@ struct SpeechRecognitionSection: View {
                     Text("\(Int(p * 100)) %").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
                     Button("Cancel") { models.cancel() }
                 case .ready:
-                    if state.speechModel == m.id { Text("In use").font(T.caption).foregroundStyle(P.landedText) }
+                    if state.speechModel == m.id {
+                        Label("In use", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon).foregroundStyle(P.landedText)
+                    }
                     Button("Remove") {
                         if state.speechModel == m.id { state.speechModel = "" }
                         models.remove(m.id)
