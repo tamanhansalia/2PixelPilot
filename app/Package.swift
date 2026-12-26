@@ -10,10 +10,11 @@ let v5: [SwiftSetting] = [.swiftLanguageMode(.v5)]
 // the default search path. Add it only when xcode-select points at Command Line
 // Tools and the framework is present (no-op under full Xcode).
 let cltFrameworks = "/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
-func selectedDeveloperDir() -> String? {
+/// What a tool prints, trimmed; nil when it cannot run or fails.
+func output(_ tool: String, _ arguments: [String]) -> String? {
     let task = Process()
-    task.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
-    task.arguments = ["-p"]
+    task.executableURL = URL(fileURLWithPath: tool)
+    task.arguments = arguments
     let pipe = Pipe()
     task.standardOutput = pipe
     task.standardError = FileHandle.nullDevice
@@ -24,8 +25,11 @@ func selectedDeveloperDir() -> String? {
     }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     task.waitUntilExit()
-    guard task.terminationStatus == 0, let path = String(data: data, encoding: .utf8) else { return nil }
-    return URL(fileURLWithPath: path.trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath().path
+    guard task.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+func selectedDeveloperDir() -> String? {
+    output("/usr/bin/xcode-select", ["-p"]).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
 }
 let cltDeveloperDir = URL(fileURLWithPath: "/Library/Developer/CommandLineTools").resolvingSymlinksInPath().path
 let hasCLTTesting = selectedDeveloperDir() == cltDeveloperDir
@@ -35,6 +39,16 @@ let hasCLTTesting = selectedDeveloperDir() == cltDeveloperDir
 let testSwift: [SwiftSetting] = v5 + (hasCLTTesting
     ? [.unsafeFlags(["-F", cltFrameworks, "-Xfrontend", "-disable-cross-import-overlays"])] : [])
 let testLink: [LinkerSetting] = hasCLTTesting ? [.unsafeFlags(["-F", cltFrameworks, "-Xlinker", "-rpath", "-Xlinker", cltFrameworks])] : []
+
+// The app says which macOS SDK it was built with. `swift build` writes the
+// deployment target (14.0) there instead, and macOS then draws every control
+// the way macOS 14 did (old switches, square segments) on any newer system.
+// With the real SDK version, the app gets the look of the macOS it runs on.
+let sdkVersion = output("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-version"])
+    .flatMap { $0.range(of: #"^\d+(\.\d+){0,2}$"#, options: .regularExpression) == nil ? nil : $0 }
+let builtWithSDK: [LinkerSetting] = sdkVersion.map {
+    [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", $0])]
+} ?? []
 
 let package = Package(
     name: "2PixelPilot",
@@ -70,7 +84,7 @@ let package = Package(
             name: "PixelPilotApp",
             dependencies: ["PixelPilotCore", "PixelPilotClient"],
             swiftSettings: v5,
-            linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("Security")]
+            linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("Security")] + builtWithSDK
         ),
         .executableTarget(name: "pixelpilot-client", dependencies: ["PixelPilotCore", "PixelPilotClient"], swiftSettings: v5),
         .executableTarget(name: "FixtureApp", swiftSettings: v5),
