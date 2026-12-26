@@ -22,9 +22,22 @@ enum AppRender {
         drawAsFront()
         let state = Shots.sample()
         state.keyIsSaved = { ["OPENROUTER_API_KEY", "OPENAI_API_KEY"].contains($0) }  // two saved keys, the rest not
-        var shots: [(String, () -> AnyView)] = SettingsView.Pane.allCases.map { pane in
-            ("settings-\(String(describing: pane))", { AnyView(SettingsView(state: state, pane: pane)) })
+        // Settings in its own window, as the app opens it: each page, then
+        // the pages that open from a row.
+        var settings: [(String, SettingsView)] = SettingsView.Pane.allCases.map { pane in
+            ("settings-\(String(describing: pane))", SettingsView(state: state, pane: pane))
         }
+        settings.append(("settings-memory", SettingsView(state: state, pane: .privacy, path: [.memory])))
+        settings.append(("settings-notes", SettingsView(state: state, pane: .privacy, path: [.appNotes])))
+        settings.append(("settings-search", SettingsView(state: state, query: "mic")))
+        var ok = true
+        for (name, view) in settings {
+            for dark in [false, true] {
+                ok = write(settingsSnapshot(view, dark: dark), name: name, dark: dark, to: out) && ok
+            }
+        }
+        // The sheet behind Models > Advanced…
+        var shots: [(String, () -> AnyView)] = [("settings-advanced", { AnyView(SettingsView(state: state).advanced) })]
         shots.append(("popover", {
             AnyView(PopoverView(state: state)
                 .background(P.surface)
@@ -32,19 +45,40 @@ enum AppRender {
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
         }))
         shots.append(("history", { AnyView(HistoryView(state: state)) }))
-        var ok = true
         for (name, make) in shots {
             for dark in [false, true] {
-                let file = out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
-                if let png = snapshot(make(), dark: dark, titled: name != "popover"), (try? png.write(to: file)) != nil {
-                    print("wrote \(file.path)")
-                } else {
-                    print("failed \(file.path)")
-                    ok = false
-                }
+                ok = write(snapshot(make(), dark: dark, titled: name != "popover"), name: name, dark: dark, to: out) && ok
             }
         }
         return ok
+    }
+
+    static func write(_ png: Data?, name: String, dark: Bool, to dir: URL) -> Bool {
+        let file = dir.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
+        let done = png.map { (try? $0.write(to: file)) != nil } ?? false
+        print("\(done ? "wrote" : "failed") \(file.path)")
+        return done
+    }
+
+    /// A Settings page in the window the app itself opens (`AppWindows.settings`),
+    /// kept off every screen. PIXELPILOT_RENDER_HEIGHT makes it taller, to
+    /// see a whole page at once.
+    static func settingsSnapshot(_ view: SettingsView, dark: Bool) -> Data? {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        NSApplication.shared.appearance = appearance
+        let w = AppWindows.settings(view)
+        object_setClass(w, FrontWindow.self)  // draws as the front window; adds no storage
+        if let tall = ProcessInfo.processInfo.environment["PIXELPILOT_RENDER_HEIGHT"].flatMap({ Double($0) }) {
+            w.setContentSize(NSSize(width: SettingsView.width, height: CGFloat(tall)))
+        }
+        w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        w.appearance = appearance
+        w.isReleasedWhenClosed = false
+        w.orderFrontRegardless()
+        defer { w.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        w.contentView?.layoutSubtreeIfNeeded()
+        return windowPNG(w)
     }
 
     /// Pictures show the app as it looks in front: the accent-filled buttons

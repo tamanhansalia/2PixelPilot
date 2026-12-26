@@ -2,9 +2,10 @@ import PixelPilotClient
 import PixelPilotCore
 import SwiftUI
 
-/// Settings, laid out like System Settings: a sidebar with the app's card on
-/// top and four pages, each opening with its icon, name and one line on what
-/// it is for, then grouped rows of standard controls. 720 x 540.
+/// Settings, built from the parts System Settings is built from: a split view
+/// with a searchable sidebar, the page's name in the title bar, and grouped
+/// forms of standard controls. Memory and the per-app notes open as pages of
+/// their own, with Back in the title bar. 720 wide; the height is the user's.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General", models = "Models", voice = "Voice", privacy = "Privacy & Safety"
@@ -36,47 +37,58 @@ struct SettingsView: View {
         }
     }
 
+    /// A page that opens from a row of Privacy & Safety.
+    enum Sub: String, Hashable {
+        case memory = "Memory", appNotes = "Notes for One App"
+    }
+
+    static let width: CGFloat = 720
+    static let height: CGFloat = 600
+    static let minHeight: CGFloat = 440
+    static let sidebarWidth: CGFloat = 220
+
     @ObservedObject var state: AppState
     @ViewState var pane: Pane? = .general
+    /// The pages opened on top of the pane, newest last.
+    @ViewState var path: [Sub] = []
+    @ViewState var query = ""
+    /// The sidebar has the keyboard when the window opens (not the search
+    /// field), so the chosen page shows in the accent colour and the arrow
+    /// keys move between pages.
+    @FocusState var sidebarFocused: Bool
     @StateObject var mic = MicrophonePermission()
-    @StateObject var appNotes = AppNotesModel()
     @ViewState var reportNote: String?
-    @ViewState var noteApp = ""
-    @ViewState var noteText = ""
-    /// The app whose notes Remove is about to delete (asks first).
-    @ViewState var removeNotesApp: String?
     @ViewState var showAdvanced = false
     /// The key account whose field is open (Add or Replace), if any.
     @ViewState var editingKey: String?
     @ViewState var keyDraft = KeychainDraft()
 
     var body: some View {
-        GlassSidebarLayout(width: 226) {
-            List(selection: $pane) {
-                appCard.padding(.bottom, 6)
-                ForEach(Pane.allCases) { p in
-                    Label { Text(p.rawValue) } icon: { PaneIcon(pane: p, size: 20) }
-                        .tag(p)
-                }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            sidebar
+                .frame(minWidth: Self.sidebarWidth, idealWidth: Self.sidebarWidth, maxWidth: Self.sidebarWidth)
+                .navigationSplitViewColumnWidth(min: Self.sidebarWidth, ideal: Self.sidebarWidth, max: Self.sidebarWidth)
+                .toolbar(removing: .sidebarToggle)
         } detail: {
-            Group {
-                switch pane ?? .general {
-                case .general: general
-                case .models: models
-                case .voice: voice
-                case .privacy: privacy
-                }
+            NavigationStack(path: $path) {
+                page(pane ?? .general)
+                    .navigationDestination(for: Sub.self) { sub in
+                        Group {
+                            switch sub {
+                            case .memory: Form { MemorySection(state: state, memories: state.memories) }
+                            case .appNotes: AppNotesPage(state: state)
+                            }
+                        }
+                        .formStyle(.grouped)
+                        .navigationTitle(sub.rawValue)
+                    }
             }
-            .formStyle(.grouped)
-            .navigationTitle((pane ?? .general).rawValue)
         }
-        .tint(P.action)
-        .frame(width: 720, height: 540)
+        .frame(minWidth: Self.width, idealWidth: Self.width, maxWidth: Self.width,
+               minHeight: Self.minHeight, idealHeight: Self.height, maxHeight: .infinity)
         .onAppear { openRequestedPane() }
         .onChange(of: state.settingsPaneRequest) { _, _ in openRequestedPane() }
+        .onChange(of: pane) { _, _ in path = [] }
     }
 
     func openRequestedPane() {
@@ -85,13 +97,71 @@ struct SettingsView: View {
         state.settingsPaneRequest = nil
     }
 
+    func page(_ p: Pane) -> some View {
+        Group {
+            switch p {
+            case .general: general
+            case .models: models
+            case .voice: voice
+            case .privacy: privacy
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(p.rawValue)
+    }
+
+    // MARK: - Sidebar
+
+    var sidebar: some View {
+        List(selection: $pane) {
+            if let hits = SettingsSearch.hits(query) {
+                if hits.isEmpty {
+                    Text("No Results").foregroundStyle(.secondary).selectionDisabled()
+                }
+                ForEach(hits) { hit in
+                    Button { open(hit) } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(hit.title)
+                                Text(hit.place).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { PaneIcon(pane: hit.pane, size: 20) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
+                }
+            } else {
+                Section { appCard }
+                Section {
+                    ForEach(Pane.allCases) { p in
+                        Label { Text(p.rawValue) } icon: { PaneIcon(pane: p, size: 20) }
+                            .tag(p)
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .focused($sidebarFocused)
+        .searchable(text: $query, placement: .sidebar, prompt: "Search")
+        .onAppear { sidebarFocused = true }
+    }
+
+    /// A search result: its page, and the page on top of it if it has one.
+    func open(_ hit: SettingsSearch.Hit) {
+        pane = hit.pane
+        // After the pane's own change has cleared the path.
+        DispatchQueue.main.async { path = hit.sub.map { [$0] } ?? [] }
+    }
+
     /// The app and how it is doing, at the top of the sidebar (like the
     /// account card in System Settings). Opens the Models page.
     var appCard: some View {
         HStack(spacing: 10) {
-            PilotMark(size: 18)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.Palette.stratos))
+            PilotMark(size: 20)
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.Palette.stratos))
             VStack(alignment: .leading, spacing: 1) {
                 Text("2PixelPilot").font(.headline)
                 HStack(spacing: 4) {
@@ -101,9 +171,13 @@ struct SettingsView: View {
             }
         }
         .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         .selectionDisabled()
         .onTapGesture { pane = .models }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens Models")
     }
 
     var modelLine: String {
@@ -120,16 +194,20 @@ struct SettingsView: View {
         }
     }
 
+    /// The top of a page, as in System Settings: its icon, its name and one
+    /// line on what it is for, centred in a group of their own.
     func hero(_ p: Pane) -> some View {
         Section {
-            HStack(spacing: 14) {
-                PaneIcon(pane: p, size: 44)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(p.rawValue).font(.title3.weight(.semibold))
-                    Text(p.blurb).font(.callout).foregroundStyle(.secondary)
-                }
+            VStack(spacing: 6) {
+                PaneIcon(pane: p, size: 56)
+                    .padding(.bottom, 2)
+                Text(p.rawValue).font(.title2.weight(.bold))
+                Text(p.blurb).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -169,7 +247,7 @@ struct SettingsView: View {
             Section {
                 LabeledContent {
                     HStack(spacing: 8) {
-                        if let reportNote { Text(reportNote).font(.caption).foregroundStyle(.secondary) }
+                        if let reportNote { Text(reportNote).foregroundStyle(.secondary) }
                         Button("Copy Report") { reportNote = state.pasteboard.write(state.diagnosticReport()) ? "Copied" : "Could not copy" }
                     }
                 } label: {
@@ -234,7 +312,7 @@ struct SettingsView: View {
                     state.companion.open = s
                 }
             }
-            if let note = state.openShortcutNote { Text(note).foregroundStyle(P.cutaway) }
+            if let note = state.openShortcutNote { Text(note).font(.callout).foregroundStyle(P.cutaway) }
             LabeledContent("Stop everything") {
                 HStack(spacing: 6) {
                     Keycap(text: "Esc Esc")
@@ -247,15 +325,16 @@ struct SettingsView: View {
             LabeledContent("Confirm / cancel") {
                 HStack(spacing: 6) { Keycap(text: "Return"); Keycap(text: "Esc") }
             }
-            if let note = state.shortcutNote { Text(note).foregroundStyle(P.cutaway) }
+            if let note = state.shortcutNote { Text(note).font(.callout).foregroundStyle(P.cutaway) }
             if state.companion.talk != .defaultTalk {
-                Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }
+                LabeledContent("Talk shortcut as it came") {
+                    Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }
+                }
             }
         } header: {
             Text("Keyboard Shortcuts")
         } footer: {
             Text("Esc twice always stops everything. Shortcuts macOS already uses are refused.")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -289,18 +368,36 @@ struct SettingsView: View {
                 Text("API Keys")
             } footer: {
                 Text("Keys stay in your login Keychain and go only to the brain 2PixelPilot starts on this Mac: never over the network, never to files or logs.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                LabeledContent {
+                    HStack(spacing: 10) {
+                        statusDot
+                        Button("Advanced…") { showAdvanced = true }
+                            .accessibilityHint("The brain's address, and whether 2PixelPilot starts it.")
+                    }
+                } label: {
+                    Text("Brain")
+                    Text("The part of 2PixelPilot that talks to the model.")
+                }
+            }
+        }
+        .sheet(isPresented: $showAdvanced) { advanced }
+    }
+
+    /// Models > Advanced…: where the brain is, as a sheet with Done.
+    var advanced: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
                     LabeledContent("Brain address") {
                         HStack(spacing: 8) {
-                            statusDot
                             TextField("Brain address", text: $state.brainURL).labelsHidden()
-                                .font(.body.monospaced()).textFieldStyle(.roundedBorder).frame(width: 220)
+                                .font(.body.monospaced()).textFieldStyle(.roundedBorder).frame(width: 280)
                             if state.offersRetry { Button("Retry") { state.connect() } }
                         }
                     }
+                    LabeledContent("Status") { statusDot }
                     if let note = state.brainNote {
                         Text(note).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                     }
@@ -308,9 +405,18 @@ struct SettingsView: View {
                         Text("Start the brain automatically")
                         Text("When nothing answers at a local address, 2PixelPilot starts one with your model and keys.")
                     }
-                }
+                } header: { Text("Advanced") }
             }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Done") { showAdvanced = false }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(16)
         }
+        .frame(width: 560, height: 330)
     }
 
     /// One provider's key: whether it is saved, and Add or Replace, which
@@ -322,9 +428,9 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     if saved {
                         Label("Saved", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon)
-                            .foregroundStyle(P.landedText).font(.callout)
+                            .foregroundStyle(P.landedText)
                     } else {
-                        Text("Not added").font(.callout).foregroundStyle(.secondary)
+                        Text("Not added").foregroundStyle(.secondary)
                     }
                     Button(saved ? "Replace…" : "Add…") {
                         keyDraft = KeychainDraft()
@@ -344,7 +450,7 @@ struct SettingsView: View {
                 Button("Cancel") { editingKey = nil; keyDraft = KeychainDraft() }
                 Button("Save") { saveKey(account) }.buttonStyle(.borderedProminent).disabled(!keyDraft.canSave)
             }
-            if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(P.cutaway) }
+            if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").font(.callout).foregroundStyle(P.cutaway) }
         }
     }
 
@@ -365,9 +471,10 @@ struct SettingsView: View {
             }
         }()
         return HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(.caption).foregroundStyle(.secondary)
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text).foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Voice
@@ -392,12 +499,11 @@ struct SettingsView: View {
                 })) {
                     ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
                 }
-                LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(.callout.monospaced()).foregroundStyle(.secondary) }
+                LabeledContent("Format", value: "24 kHz mono, 40 ms chunks")
             } header: {
                 Text("Input")
             } footer: {
                 Text("The microphone opens only while you hold the talk keys, or while Live is on.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
@@ -433,11 +539,12 @@ struct SettingsView: View {
                 .disabled(!state.voiceOn)
                 LabeledContent("Rate") {
                     HStack(spacing: 8) {
-                        Text("Slow").font(.caption).foregroundStyle(.secondary)
-                        Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
+                        Text("Slow").font(.callout).foregroundStyle(.secondary)
+                        Slider(value: $state.voiceRate, in: 0...1).frame(width: 170)
                             .accessibilityLabel("Speech rate")
-                        Text("Fast").font(.caption).foregroundStyle(.secondary)
+                        Text("Fast").font(.callout).foregroundStyle(.secondary)
                     }
+                    .fixedSize()
                 }
                 .disabled(!state.voiceOn)
                 LabeledContent("Test") {
@@ -453,13 +560,14 @@ struct SettingsView: View {
                      : (KeychainStore.has(account: "OPENAI_API_KEY")
                         ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
                         : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
-                    .font(.caption).foregroundStyle(.secondary)
             }
             if state.offersHandsFree {
-                Section("Hands-free Drive") {
+                Section {
                     Text("Speak without a wake word. While busy, Drive holds one follow-up for 45 seconds. When ready, say “run next” or “discard next”. Say “stop” to cancel and close the mic.")
+                } header: {
+                    Text("Hands-free Drive")
+                } footer: {
                     Text("Speech is recognized on this Mac. Your ChatGPT plan handles commands and screen context. No voice API key is needed. With Memory on, Drive checks titles locally for 90 seconds after scrolling. Say “forget this page” to clear recent scrolls.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
                 liveSection
@@ -488,7 +596,6 @@ struct SettingsView: View {
             Text("Live Mode")
         } footer: {
             Text("While Live is on, your voice and screen stream to \(choice.company == "Gemini" ? "Google" : "OpenAI"). Cloud Live requires its own API key. For Drive with your ChatGPT plan, use Hands-free in the command box. Speech stays on this Mac.")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -496,16 +603,21 @@ struct SettingsView: View {
 
     var safetySection: some View {
         Section {
-            LabeledContent("Mode") {
-                ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).fixedSize()
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mode")
+                    Text(state.mode.note).font(.callout).foregroundStyle(.secondary)
+                }
+                ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
             }
             LabeledContent {
                 HStack(spacing: 8) {
-                    Text("Careful").font(.caption).foregroundStyle(.secondary)
-                    Slider(value: $state.speed, in: 0...1, step: 0.5).frame(width: 150)
+                    Text("Careful").font(.callout).foregroundStyle(.secondary)
+                    Slider(value: $state.speed, in: 0...1, step: 0.5).frame(width: 170)
                         .accessibilityLabel("Speed")
-                    Text("Fast").font(.caption).foregroundStyle(.secondary)
+                    Text("Fast").font(.callout).foregroundStyle(.secondary)
                 }
+                .fixedSize()
             } label: {
                 Text("Speed")
                 Text("Careful waits for the screen to settle after every step.")
@@ -516,7 +628,7 @@ struct SettingsView: View {
             }
             LabeledContent {
                 HStack(spacing: 6) {
-                    Text("\(state.countdown) s").monospacedDigit().foregroundStyle(.secondary)
+                    Text("\(state.countdown) seconds").monospacedDigit().foregroundStyle(.secondary)
                     Stepper("Countdown", value: $state.countdown, in: 1...10).labelsHidden()
                 }
             } label: {
@@ -533,7 +645,7 @@ struct SettingsView: View {
                 Text("Pointer tolerance")
                 Text(state.pointerTolerance.note + " Used in Drive and Dry-run.")
             }
-            LabeledContent("Stop everything") { Text("Esc twice, always on").foregroundStyle(.secondary) }
+            LabeledContent("Stop everything", value: "Esc twice, always on")
         } header: { Text("Safety") }
     }
 
@@ -575,16 +687,29 @@ struct SettingsView: View {
                         Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
                     }
                 }
-                .font(.caption).foregroundStyle(.secondary)
             }
-            MemorySection(state: state, memories: state.memories)
-            appNotesSection
+            Section {
+                NavigationLink(value: Sub.memory) {
+                    HStack {
+                        SettingName(title: Sub.memory.rawValue, detail: "What 2PixelPilot keeps about you and your earlier tasks.",
+                                    symbol: "brain.head.profile", tile: Color(nsColor: .systemPurple))
+                        Spacer()
+                        Text(state.companion.memoryEnabled ? "On" : "Off").foregroundStyle(.secondary)
+                    }
+                }
+                NavigationLink(value: Sub.appNotes) {
+                    SettingName(title: Sub.appNotes.rawValue, detail: "Instructions the model follows in one app only.",
+                                symbol: "note.text", tile: Color(nsColor: .systemOrange))
+                }
+            } header: { Text("What It Remembers") }
             Section {
                 let granted = state.currentPermissions()
-                permissionRow("Screen Recording", "See your screen, so it knows where to click.", granted.screenRecordingWorks) {
+                permissionRow("Screen Recording", "See your screen, so it knows where to click.", granted.screenRecordingWorks,
+                              symbol: "rectangle.inset.filled.badge.record", tile: Color(nsColor: .systemRed)) {
                     PermissionsModel.open("Privacy_ScreenCapture")
                 }
-                permissionRow(ControlPermission.name(), "Click and type for you.", granted.accessibility) {
+                permissionRow(ControlPermission.name(), "Click and type for you.", granted.accessibility,
+                              symbol: "accessibility", tile: Color(nsColor: .systemBlue)) {
                     PermissionsModel.open("Privacy_Accessibility")
                 }
                 if let note = ControlPermission.note() {
@@ -594,6 +719,7 @@ struct SettingsView: View {
                     Text(stale).font(.callout).foregroundStyle(.secondary)
                 }
                 permissionRow("Microphone", "Hear you while you hold the talk keys.", mic.status == .authorized,
+                              symbol: "mic.fill", tile: Color(nsColor: .systemOrange),
                               button: mic.status == .notDetermined ? "Allow…" : "Open Settings…") {
                     Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
                 }
@@ -613,92 +739,16 @@ struct SettingsView: View {
         return apps
     }
 
-    func permissionRow(_ name: String, _ why: String, _ ok: Bool, button: String = "Open Settings…",
-                       action: @escaping () -> Void) -> some View {
+    func permissionRow(_ name: String, _ why: String, _ ok: Bool, symbol: String, tile: Color,
+                       button: String = "Open Settings…", action: @escaping () -> Void) -> some View {
         LabeledContent {
             if ok {
-                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(P.landedText).font(.callout)
+                Label("Allowed", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon).foregroundStyle(P.landedText)
             } else {
                 Button(button, action: action)
             }
         } label: {
-            Text(name)
-            Text(why)
+            SettingName(title: name, detail: why, symbol: symbol, tile: tile)
         }
-    }
-
-    /// Per-app notes (#143): the brain keeps them and sends an app's notes
-    /// only while that app is the one 2PixelPilot works in or the one in front.
-    var appNotesSection: some View {
-        Section {
-            if !appNotes.answer.enabled {
-                Text("Notes are off in the brain's config (app_notes = false), so none are sent.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            ForEach(appNotes.answer.appNames, id: \.self) { app in
-                LabeledContent(app) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            // Keyed by position, never by the text: two equal notes
-                            // would make SwiftUI log a fault that quotes them.
-                            ForEach(Array((appNotes.answer.apps[app] ?? []).enumerated()), id: \.offset) { _, line in
-                                Text(line).font(.callout).lineLimit(2).textSelection(.enabled)
-                            }
-                        }
-                        Button("Remove…") { removeNotesApp = app }
-                            .disabled(appNotes.working)
-                    }
-                }
-            }
-            Picker("App", selection: $noteApp) {
-                Text("Choose a running app").tag("")
-                ForEach(appNotes.choices, id: \.self) { Text($0).tag($0) }
-            }
-            HStack {
-                TextField("Note", text: $noteText, prompt: Text("One line, up to 200 characters"))
-                Button("Add") {
-                    appNotes.add(app: noteApp, note: noteText) { ok in if ok { noteText = "" } }
-                }
-                .disabled(appNotes.working || noteApp.isEmpty || noteText.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            if let why = appNotes.error { Text(why).font(.callout).foregroundStyle(P.cutaway) }
-        } header: {
-            Text("Notes for One App")
-        } footer: {
-            Text("Instructions the model follows in one app only, such as how to sign emails in your mail app. "
-                 + Disclosure.appNotesLine(recipient: state.notesRecipient) + " They never turn confirmations off.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .confirmationDialog(
-            "Remove all notes for \(removeNotesApp ?? "this app")?",
-            isPresented: Binding(get: { removeNotesApp != nil }, set: { if !$0 { removeNotesApp = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Remove All Notes", role: .destructive) {
-                if let app = removeNotesApp { appNotes.remove(app: app) }
-                removeNotesApp = nil
-            }
-            Button("Cancel", role: .cancel) { removeNotesApp = nil }
-        } message: {
-            Text("Every note for this app is deleted. This cannot be undone.")
-        }
-        .onAppear {
-            appNotes.refreshChoices()
-            appNotes.refresh()
-        }
-    }
-}
-
-/// A System Settings style icon: a white symbol on a coloured rounded square.
-struct PaneIcon: View {
-    let pane: SettingsView.Pane
-    var size: CGFloat = 20
-    var body: some View {
-        Image(systemName: pane.symbol)
-            .font(.system(size: size * 0.52, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).fill(pane.tile))
-            .accessibilityHidden(true)
     }
 }
