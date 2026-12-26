@@ -15,7 +15,8 @@ from test_instant import ack, client, page_moved, send
 from test_scroll_context import STATE, event, session
 
 
-def test_one_tool_batch_does_not_wait_for_any_trailing_model_text():
+@pytest.mark.parametrize("keep_turn", [True, False])
+def test_one_tool_batch_does_not_wait_for_any_trailing_model_text(keep_turn):
     async def turn(t):
         await t.from_codex.put(
             {
@@ -32,6 +33,7 @@ def test_one_tool_batch_does_not_wait_for_any_trailing_model_text():
 
     async def consume(p):
         p.single_batch = True
+        p.keep_turn = keep_turn
         async with asyncio.timeout(2):
             lines = [c async for c in p.stream(MSGS)]
             await asyncio.sleep(0.02)
@@ -39,7 +41,10 @@ def test_one_tool_batch_does_not_wait_for_any_trailing_model_text():
 
     lines, transport = run_memory(turn, consume)
     assert lines == ["click 55 10\n", 'type "NSE"\n', "press return\n"]
-    assert sum(m.get("method") == "turn/interrupt" for m in transport.sent) == 1
+    # The turn stays open for the task's next step (its call unanswered), or,
+    # with a turn per step, the unused rest of it is stopped.
+    assert sum(m.get("method") == "turn/interrupt" for m in transport.sent) == (0 if keep_turn else 1)
+    assert sum(m.get("id") == 88 for m in transport.sent) == (0 if keep_turn else 1)
 
 
 def test_unconfirmed_search_records_delivery_only_and_ignores_screen_and_typed_text():

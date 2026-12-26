@@ -2325,6 +2325,8 @@ class Session:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)
             cleanup.push_async_callback(self.recall.close)
+            if self.codex_connection is not None:
+                cleanup.callback(self.codex_connection.close)  # the Codex turn a task left open
             if self.warming and not self.warming.done():
                 self.warming.cancel()  # a half-started app-server is closed by shared_client
                 with suppress(asyncio.CancelledError):

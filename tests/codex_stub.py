@@ -8,10 +8,16 @@ read-only, never-approve, ephemeral, with exactly one dynamic tool.
 
 Environment:
   CODEX_STUB_LOG    JSONL file: argv and every message received
-  CODEX_STUB_LINES  JSON list of turns, each a list of command lines (the last repeats)
+  CODEX_STUB_LINES  JSON list of steps, each a list of command lines (the last repeats)
   CODEX_STUB_START_MS  milliseconds app-server waits before it answers (a cold start)
   CODEX_STUB_MODE   lines (default) | text | shell | hang | signed-out | api-key | no-shell-feature |
-                    mcp-list-fails | mcp-list-garbage | mcp-still-on | mcp-status-unsupported
+                    mcp-list-fails | mcp-list-garbage | mcp-still-on | mcp-status-unsupported |
+                    ends-turn (the model ends an open turn instead of calling the tool again)
+
+A tool call stays open until 2PixelPilot answers it. An answer that carries the
+next step ("2PixelPilot handled your lines. ...") is followed by the next tool
+call in the same turn, like a model that keeps working; any other answer ends
+the turn.
 """
 
 import json
@@ -135,12 +141,63 @@ def locked_down(p):
 
 
 def serve():
-    threads, turn_no, next_req = 0, 0, 1000
+    threads, turn_no, next_req, step_no = 0, 0, 1000, 0
+    open_calls = {}  # request id -> (thread id, turn id): tool calls 2PixelPilot has not answered
+
+    def call_tool(tid, turn):
+        nonlocal next_req, step_no
+        step_no += 1
+        next_req += 1
+        lines = TURNS[min(step_no - 1, len(TURNS) - 1)]
+        base = {"threadId": tid, "turnId": turn}
+        item = {
+            "type": "dynamicToolCall",
+            "id": f"d{step_no}",
+            "tool": "pixelpilot_commands",
+            "arguments": {"lines": lines},
+            "status": "inProgress",
+        }
+        out({"method": "item/started", "params": {**base, "startedAtMs": 0, "item": item}})
+        call = {**base, "callId": f"call_{step_no}", "tool": "pixelpilot_commands", "arguments": {"lines": lines}}
+        out({"id": next_req, "method": "item/tool/call", "params": call})
+        open_calls[next_req] = (tid, turn)
+
+    def end_turn(tid, turn):
+        base = {"threadId": tid, "turnId": turn}
+        usage = {
+            "inputTokens": 1200,
+            "outputTokens": 30,
+            "cachedInputTokens": 0,
+            "reasoningOutputTokens": 0,
+            "totalTokens": 1230,
+        }
+        out({"method": "thread/tokenUsage/updated", "params": {**base, "tokenUsage": {"last": usage, "total": usage}}})
+        out(
+            {
+                "method": "turn/completed",
+                "params": {"threadId": tid, "turn": {"id": turn, "status": "completed", "items": []}},
+            }
+        )
+
     while True:
         msg = read()
         method, rid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
         if rid is None:
-            continue  # notification (initialized) or a response we did not wait for
+            continue  # a notification (initialized)
+        if method is None:  # an answer from 2PixelPilot
+            if rid not in open_calls:
+                continue  # to a call an interrupt already closed
+            tid, turn = open_calls.pop(rid)
+            result = msg.get("result") or {}
+            items = result.get("contentItems") or [{}]
+            goes_on = result.get("success") and str(items[0].get("text") or "").startswith("2PixelPilot handled")
+            if goes_on and MODE != "ends-turn":
+                call_tool(tid, turn)
+                continue
+            base = {"threadId": tid, "turnId": turn}
+            out({"method": "item/agentMessage/delta", "params": {**base, "itemId": "a1", "delta": "Queued."}})
+            end_turn(tid, turn)
+            continue
         if method == "initialize":
             ok = (params.get("capabilities") or {}).get("experimentalApi") is True
             out(
@@ -262,73 +319,13 @@ def serve():
             if MODE == "text":
                 for chunk in ["press cmd", "+t\n", 'done "typed as text"']:
                     out({"method": "item/agentMessage/delta", "params": {**base, "itemId": "a1", "delta": chunk}})
+                end_turn(tid, turn)
             else:
-                lines = TURNS[min(turn_no - 1, len(TURNS) - 1)]
-                next_req += 1
-                out(
-                    {
-                        "method": "item/started",
-                        "params": {
-                            **base,
-                            "startedAtMs": 0,
-                            "item": {
-                                "type": "dynamicToolCall",
-                                "id": "d1",
-                                "tool": "pixelpilot_commands",
-                                "arguments": {"lines": lines},
-                                "status": "inProgress",
-                            },
-                        },
-                    }
-                )
-                out(
-                    {
-                        "id": next_req,
-                        "method": "item/tool/call",
-                        "params": {
-                            **base,
-                            "callId": "call_1",
-                            "tool": "pixelpilot_commands",
-                            "arguments": {"lines": lines},
-                        },
-                    }
-                )
-                while True:  # wait for 2PixelPilot's answer to the tool call
-                    reply = read()
-                    if reply.get("id") == next_req and "method" not in reply:
-                        break
-                out({"method": "item/agentMessage/delta", "params": {**base, "itemId": "a1", "delta": "Queued."}})
-            out(
-                {
-                    "method": "thread/tokenUsage/updated",
-                    "params": {
-                        **base,
-                        "tokenUsage": {
-                            "last": {
-                                "inputTokens": 1200,
-                                "outputTokens": 30,
-                                "cachedInputTokens": 0,
-                                "reasoningOutputTokens": 0,
-                                "totalTokens": 1230,
-                            },
-                            "total": {
-                                "inputTokens": 1200,
-                                "outputTokens": 30,
-                                "cachedInputTokens": 0,
-                                "reasoningOutputTokens": 0,
-                                "totalTokens": 1230,
-                            },
-                        },
-                    },
-                }
-            )
-            out(
-                {
-                    "method": "turn/completed",
-                    "params": {"threadId": tid, "turn": {"id": turn, "status": "completed", "items": []}},
-                }
-            )
+                call_tool(tid, turn)  # the turn goes on when 2PixelPilot answers
         elif method == "turn/interrupt":
+            for req, (_, turn) in list(open_calls.items()):
+                if turn == params["turnId"]:
+                    del open_calls[req]
             out({"id": rid, "result": {}})
             out(
                 {

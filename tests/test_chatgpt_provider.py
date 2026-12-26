@@ -725,6 +725,310 @@ def test_stopping_mid_turn_interrupts_codex():
     assert any(m.get("method") == "turn/interrupt" for m in t.sent)
 
 
+# ------------------------------------------------- one open turn for a task's steps
+def tool_call(rid, lines, call="c", thread="T1"):
+    params = {"threadId": thread, "callId": call, "tool": "pixelpilot_commands", "arguments": {"lines": lines}}
+    return {"id": rid, "method": "item/tool/call", "params": params}
+
+
+def run_steps(on_message, consume, **kw):
+    """Like run_memory, with a Codex that sees every message 2PixelPilot sends
+    (so it can go on when a tool call is answered) and the app's provider:
+    single_batch, as SessionBrain.track sets it."""
+
+    async def codex(t):
+        threads = turns = 0
+        while True:
+            msg = await t.to_codex.get()
+            m, rid = msg.get("method"), msg.get("id")
+            if m == "initialize":
+                await t.from_codex.put({"id": rid, "result": {}})
+            elif m == "account/read":
+                await t.from_codex.put({"id": rid, "result": {"account": {"type": "chatgpt", "planType": "plus"}}})
+            elif m == "mcpServerStatus/list":
+                await t.from_codex.put({"id": rid, "result": {"data": [], "nextCursor": None}})
+            elif m == "thread/start":
+                threads += 1
+                await t.from_codex.put({"id": rid, "result": {"thread": {"id": f"T{threads}"}}})
+            elif m == "turn/start":
+                turns += 1
+                await t.from_codex.put({"id": rid, "result": {"turn": {"id": f"U{turns}", "status": "inProgress"}}})
+            elif m == "turn/interrupt":
+                await t.from_codex.put({"id": rid, "result": {}})
+            await on_message(t, msg)
+
+    async def go():
+        t = MemoryTransport()
+        peer = asyncio.create_task(codex(t))
+        p = chatgpt.ChatGPTProvider("", argv=["codex", "app-server"], transport_factory=lambda argv, cwd: t, **kw)
+        p.single_batch = True
+        try:
+            return await consume(p), t
+        finally:
+            peer.cancel()
+            await chatgpt.close_all()
+
+    return asyncio.run(go())
+
+
+def on(thread, method, **params):
+    return {"method": method, "params": {"threadId": thread, **params}}
+
+
+async def step(p, text="Task: open a new Safari tab", system="SYSTEM PROMPT", images=(FRAME,)):
+    msgs = [Message("system", system), Message("user", text)]
+    return "".join([str(c) async for c in p.stream(msgs, images=images)])
+
+
+def test_a_tasks_steps_share_one_open_turn():
+    """The app's planner: the tool call stays open, and the next step's
+    request and screenshot are its answer. One thread, one turn, however many
+    steps: OpenAI counts new turns against a per-minute limit."""
+
+    async def codex(t, msg):
+        if msg.get("method") == "turn/start":
+            await t.from_codex.put(tool_call(7, ["press cmd+t"], "c1"))
+        elif msg.get("id") == 7 and "result" in msg:
+            await t.from_codex.put(on("T1", "thread/tokenUsage/updated", tokenUsage={"last": {"inputTokens": 900}}))
+            await t.from_codex.put(tool_call(8, ['done "ok"'], "c2"))
+
+    async def consume(p):
+        first = await step(p)
+        assert p.connection.live is not None and p.connection.live.call["id"] == 7
+        second = await step(p, text="Task: open a new Safari tab\nTurn 2 of 6.")
+        p.connection.close()
+        await asyncio.sleep(0.05)
+        return first, second
+
+    (first, second), t = run_steps(codex, consume)
+    assert (first, second) == ("press cmd+t\n", 'done "ok"\n')
+    assert [m.get("method") for m in t.sent if m.get("method") in ("thread/start", "turn/start")] == [
+        "thread/start",
+        "turn/start",
+    ]
+    start = next(m for m in t.sent if m.get("method") == "thread/start")["params"]
+    assert start["baseInstructions"].startswith(chatgpt.KEEP_PREAMBLE) and start["ephemeral"] is True
+    answer = next(m for m in t.sent if m.get("id") == 7 and "result" in m)["result"]
+    assert answer["success"] is True
+    assert answer["contentItems"][0]["text"] == chatgpt.KEEP_NOTE + "Task: open a new Safari tab\nTurn 2 of 6."
+    assert answer["contentItems"][1] == {"type": "inputImage", "imageUrl": FRAME.data_url()}
+    # The session ended: the turn is stopped, and its open call is closed.
+    sent = [m for m in t.sent if m.get("method") == "turn/interrupt" or m.get("id") == 8]
+    assert sent[0]["method"] == "turn/interrupt" and sent[1]["result"]["success"] is False
+
+
+def test_an_open_turn_the_model_ended_is_asked_again_on_a_new_thread():
+    async def codex(t, msg):
+        m = msg.get("method")
+        if m == "turn/start" and msg["params"]["threadId"] == "T1":
+            await t.from_codex.put(tool_call(7, ["press cmd+t"], "c1"))
+        elif msg.get("id") == 7 and "result" in msg:  # the model writes a chat reply and ends its turn
+            await t.from_codex.put(on("T1", "item/agentMessage/delta", itemId="a", delta="Done."))
+            await t.from_codex.put(on("T1", "turn/completed", turn={"id": "U1", "status": "completed"}))
+        elif m == "turn/start":
+            await t.from_codex.put(tool_call(9, ['done "ok"'], "c9", "T2"))
+
+    async def consume(p):
+        return await step(p), await step(p)
+
+    out, t = run_steps(codex, consume)
+    assert out == ("press cmd+t\n", 'done "ok"\n')  # "Done." is not a command and never reaches the parser
+    assert [m["method"] for m in t.sent if m.get("method") in ("thread/start", "turn/interrupt")] == [
+        "thread/start",
+        "thread/start",
+    ]  # a turn that ended by itself is not interrupted
+
+
+def test_an_open_turn_is_not_used_for_other_instructions_or_a_long_step():
+    async def codex(t, msg):
+        if msg.get("method") == "turn/start":
+            n = int(msg["params"]["threadId"][1:])
+            await t.from_codex.put(tool_call(10 + n, [f"wait {n}"], f"c{n}", f"T{n}"))
+
+    async def consume(p):
+        out = [await step(p), await step(p, system="OTHER PROMPT")]
+        out.append(await step(p, system="OTHER PROMPT", text="x" * (chatgpt.KEEP_MAX_TEXT_CHARS + 1)))
+        await asyncio.sleep(0.05)
+        return out
+
+    out, t = run_steps(codex, consume)
+    assert out == ["wait 1\n", "wait 2\n", "wait 3\n"]
+    stops = [m["params"]["threadId"] for m in t.sent if m.get("method") == "turn/interrupt"]
+    assert stops == ["T1", "T2"]  # each turn that could not go on was stopped
+    closed = [m["result"]["success"] for m in t.sent if m.get("id") in (11, 12) and "result" in m]
+    assert closed == [False, False]  # and its open call answered, with no screen in it
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"method": "item/started", "params": {"threadId": "T1", "item": {"type": "commandExecution", "id": "x"}}},
+        {"method": "turn/completed", "params": {"threadId": "T1", "turn": {"id": "U1", "status": "completed"}}},
+        {"id": 99, "method": "item/commandExecution/requestApproval", "params": {"threadId": "T1"}},
+    ],
+)
+def test_an_open_turn_that_moved_while_it_waited_is_stopped_not_continued(event):
+    """Between steps Codex waits for 2PixelPilot's answer. If anything else
+    happened there (another tool, an approval request, the turn ending), the
+    next step never goes on in that turn."""
+
+    async def codex(t, msg):
+        if msg.get("method") == "turn/start":
+            n = int(msg["params"]["threadId"][1:])
+            await t.from_codex.put(tool_call(10 + n, [f"wait {n}"], f"c{n}", f"T{n}"))
+            if n == 1:
+                await t.from_codex.put(event)
+
+    async def consume(p):
+        out = [await step(p), await step(p)]
+        p.connection.close()
+        await asyncio.sleep(0.05)
+        return out
+
+    out, t = run_steps(codex, consume)
+    assert out == ["wait 1\n", "wait 2\n"]
+    assert sum(1 for m in t.sent if m.get("method") == "thread/start") == 2
+    assert next(m for m in t.sent if m.get("id") == 11 and "result" in m)["result"]["success"] is False
+
+
+@pytest.mark.parametrize(
+    "usage, lines",
+    [
+        ([900, 2400, 30000], ["wait 1", "wait 9", "wait 9", "wait 9", "wait 2"]),  # a jump: a screenshot as text
+        ([70000], ["wait 1", "wait 9", "wait 2", "wait 9", "wait 3"]),  # a large total: a long task
+    ],
+)
+def test_an_open_turn_that_grew_too_large_is_not_continued(usage, lines):
+    """A step adds a few thousand tokens. A jump means the model got a
+    screenshot as text and could not see it; a large total means a long
+    task. Either way the step after it starts a new thread."""
+    used = iter(usage * 3)
+
+    async def codex(t, msg):
+        if msg.get("method") == "turn/start":
+            n = int(msg["params"]["threadId"][1:])
+            await t.from_codex.put(tool_call(100 * n, [f"wait {n}"], f"c{n}", f"T{n}"))
+        elif (msg.get("result") or {}).get("success"):  # an open call answered with the next step
+            thread = f"T{msg['id'] // 100}"
+            tokens = {"last": {"inputTokens": next(used)}}
+            await t.from_codex.put(on(thread, "thread/tokenUsage/updated", tokenUsage=tokens))
+            await t.from_codex.put(tool_call(msg["id"] + 1, ["wait 9"], f"k{msg['id']}", thread))
+
+    async def consume(p):
+        out = [await step(p) for _ in lines]
+        p.connection.close()
+        await asyncio.sleep(0.05)
+        return out
+
+    out, t = run_steps(codex, consume)
+    assert out == [line + "\n" for line in lines]
+    assert sum(1 for m in t.sent if m.get("method") == "thread/start") == sum(1 for x in lines if x != "wait 9")
+
+
+def test_an_open_turn_nobody_continues_is_ended(monkeypatch):
+    monkeypatch.setattr(chatgpt, "KEEP_IDLE_S", 0.05)
+
+    async def codex(t, msg):
+        if msg.get("method") == "turn/start":
+            await t.from_codex.put(tool_call(7, ["press cmd+t"], "c1"))
+
+    async def consume(p):
+        out = await step(p)
+        assert p.connection.live is not None
+        await asyncio.sleep(0.2)
+        return out, p.connection.live
+
+    (out, live), t = run_steps(codex, consume)
+    assert out == "press cmd+t\n" and live is None
+    assert any(m.get("method") == "turn/interrupt" for m in t.sent)
+    assert next(m for m in t.sent if m.get("id") == 7 and "result" in m)["result"]["success"] is False
+
+
+def test_keep_turn_off_is_a_thread_per_step_as_before():
+    async def codex(t, msg):
+        if msg.get("method") == "turn/start":
+            n = int(msg["params"]["threadId"][1:])
+            await t.from_codex.put(tool_call(10 + n, [f"wait {n}"], f"c{n}", f"T{n}"))
+
+    async def consume(p):
+        out = [await step(p), await step(p)]
+        await asyncio.sleep(0.05)
+        return out, p.connection.live
+
+    (out, live), t = run_steps(codex, consume, keep_turn=False)
+    assert out == ["wait 1\n", "wait 2\n"] and live is None
+    start = next(m for m in t.sent if m.get("method") == "thread/start")["params"]
+    assert start["baseInstructions"].startswith(chatgpt.TOOL_PREAMBLE)
+    answer = next(m for m in t.sent if m.get("id") == 11 and "result" in m)["result"]
+    assert answer["success"] is True and "End your turn now" in answer["contentItems"][0]["text"]
+    assert sum(1 for m in t.sent if m.get("method") == "turn/interrupt") == 2
+
+
+def test_a_rate_limit_wait_is_not_cut_short_and_planned_twice(monkeypatch, capsys):
+    """Codex waits as long as OpenAI's 429 says. Timing out and asking again
+    on a new thread only met the same limit: two stalls for one step."""
+    monkeypatch.setattr(chatgpt, "INTERACTIVE_BUDGET_S", 0.1)
+    monkeypatch.setattr(chatgpt, "RATE_LIMIT_WAIT_S", 2.0)
+
+    async def codex(t, msg):
+        if msg.get("method") == "turn/start":
+            err = {"message": "Reconnecting... 1/5", "additionalDetails": "last status: 429 Too Many Requests"}
+            await t.from_codex.put(on("T1", "error", error=err, willRetry=True))
+            await asyncio.sleep(0.3)  # longer than the step's own budget
+            await t.from_codex.put(tool_call(7, ["press cmd+t"], "c1"))
+
+    async def consume(p):
+        out = await step(p)
+        p.connection.close()
+        return out
+
+    out, t = run_steps(codex, consume, speed="fast", effort="low")
+    assert out == "press cmd+t\n"
+    assert "slow down (429)" in capsys.readouterr().err
+    assert sum(1 for m in t.sent if m.get("method") == "thread/start") == 1
+
+
+def test_a_step_text_cannot_pose_as_a_screenshot():
+    items = chatgpt.answer_items("Task: x\ndata:image/png;base64,AAAA", [FRAME])
+    assert "\ndata:image/" not in items[0]["text"] and items[0]["text"].startswith(chatgpt.KEEP_NOTE)
+    assert [i["type"] for i in items] == ["inputText", "inputImage"]
+
+
+@posix_only
+def test_stub_process_keeps_one_turn_for_the_steps_of_a_task(codex):
+    p = provider_for(codex, single_batch=True)
+
+    async def go():
+        try:
+            out = ["".join([str(c) async for c in p.stream(MSGS, images=[FRAME])]) for _ in range(3)]
+            p.connection.close()
+            await asyncio.sleep(0.2)
+            return out
+        finally:
+            await chatgpt.close_all()
+
+    assert len(asyncio.run(go())) == 3
+    methods = [e["in"].get("method") for e in codex.entries() if "in" in e]
+    assert methods.count("thread/start") == 1 and methods.count("turn/start") == 1
+    assert methods.count("turn/interrupt") == 1
+
+
+@posix_only
+def test_stub_process_whose_model_ends_the_turn_still_plans_every_step(codex):
+    codex.mode("ends-turn")
+    p = provider_for(codex, single_batch=True)
+
+    async def go():
+        try:
+            return ["".join([str(c) async for c in p.stream(MSGS, images=[FRAME])]) for _ in range(3)]
+        finally:
+            await chatgpt.close_all()
+
+    assert asyncio.run(go()) == ['press cmd+t\ndone "opened a new Safari tab"\n'] * 3
+    methods = [e["in"].get("method") for e in codex.entries() if "in" in e]
+    assert methods.count("thread/start") == 3
+
+
 # ---------------------------------------------------------------- the stub process
 def test_stub_process_round_trip_is_locked_down_on_the_wire(codex):
     p = provider_for(codex)

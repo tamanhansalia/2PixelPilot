@@ -28,9 +28,13 @@ What 2PixelPilot does and does not do here:
   provider. If Codex starts any other tool, the turn is interrupted and the
   step fails closed.
 
-Each `stream()` call is one ephemeral thread with one turn: the brain sends a
-fresh system prompt and context every turn, so no history is kept in Codex.
-One app-server process is shared per event loop and binary.
+Each `stream()` call is one planner step. For the CLI it is one ephemeral
+thread with one turn. For the app (`single_batch`) a task's steps share one
+turn: the tool call is left unanswered until the next step, whose request and
+screenshot are its answer (see LiveTurn). OpenAI counts every new turn against
+a small per-minute limit and Codex opens a new connection per thread, so a
+turn per step made tasks stall. Threads stay ephemeral and end soon after the
+task. One app-server process is shared per event loop and binary.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import deque
 from glob import glob
 from pathlib import Path
@@ -86,6 +91,47 @@ TOOL_PREAMBLE = (
     "You are running inside 2PixelPilot through the Codex CLI. You have exactly one tool, "
     f"{TOOL_NAME}. Deliver this turn's command lines by calling {TOOL_NAME} once with all of them, "
     "then end your turn. Do not write the commands as chat text and do not use any other tool.\n\n"
+)
+
+# ---- one open turn per task (the app's planner; see LiveTurn)
+KEEP_IDLE_S = 60.0  # an open turn nobody continued for this long is ended
+KEEP_MAX_STEPS = 30  # then the next step starts a new thread (bounds what Codex holds)
+KEEP_MAX_INPUT_TOKENS = 60_000
+KEEP_MAX_TEXT_CHARS = 20_000  # a longer step goes to a new thread, where nothing can cut it
+# One step adds its text and a screenshot, a few thousand tokens at most. Far
+# more means the model got the screenshot as text and could not see it: the
+# next step starts a new thread, where the screenshot is a picture again.
+KEEP_MAX_STEP_TOKENS = 14_000
+RATE_LIMIT_WAIT_S = 60.0  # how long a step waits when Codex says OpenAI asked it to slow down
+# A low-effort Fast step of the app: how long it waits for the first lines,
+# and how long on the one attempt after a stall.
+INTERACTIVE_BUDGET_S = 15.0
+STALL_RETRY_BUDGET_S = 45.0
+# Models that reach tools through Codex's JavaScript `exec` get a tool answer
+# as one string, and see a screenshot only when the script hands it over with
+# image(). Without the pragma, `exec` gives up on a script after about 30 s
+# and the model has to ask again; its text budget defaults to 10 000 tokens.
+KEEP_SCRIPT = (
+    '// @exec: {"yield_time_ms": 600000, "max_output_tokens": 20000}\n'
+    f'const r = String(await tools.{TOOL_NAME}({{lines: ["click 412 230", "done \\"summary\\""]}}));\n'
+    'const [state, ...shots] = r.split("\\ndata:image/");\n'
+    'text(state); shots.forEach((s) => image("data:image/" + s));'
+)
+KEEP_PREAMBLE = (
+    "You are running inside 2PixelPilot through the Codex CLI. You have exactly one tool of your own, "
+    f"{TOOL_NAME}: it hands 2PixelPilot your command lines and answers with what happened, the request that "
+    "is open now and a new screenshot. Do not write the commands as chat text and do not use any other tool.\n"
+    f"Work in steps: call {TOOL_NAME} once with this step's lines, read the answer, then call it again with "
+    "the next lines. Where the instructions below say to end the turn, or that you get something next turn, "
+    "that means: stop adding lines and make the call. Never end your own turn and never write a chat reply: "
+    "after done or say, the answer brings the user's next request.\n"
+    f"If you reach {TOOL_NAME} through a JavaScript `exec` tool, run exactly this script each step, with your "
+    "lines in place of the two example lines and nothing added (the answer is text, then one line per "
+    "screenshot that starts with data:image/):\n\n" + KEEP_SCRIPT + "\n\n"
+)
+KEEP_NOTE = (
+    "2PixelPilot handled your lines. Below is the request and state now, then the screen now. An earlier "
+    "request is finished unless the text below still names it.\n\n"
 )
 
 # Codex features turned off for the 2PixelPilot process, when this Codex version
@@ -727,8 +773,9 @@ def split_lines(raw: Any) -> list[str]:
     return out[:MAX_LINES_PER_CALL]
 
 
-def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[str, list[dict]]:
-    """(instructions, turn input). Images go inline as data URLs, never to disk."""
+def build_input(messages: Sequence[Message], images: Sequence[Frame], keep: bool = False) -> tuple[str, list[dict]]:
+    """(instructions, turn input). Images go inline as data URLs, never to disk.
+    keep: the instructions for a turn that stays open between steps."""
     system = "\n\n".join(m.content for m in messages if m.role == "system" and m.content)
     convo = [m for m in messages if m.role != "system" and m.content]
     if len(convo) == 1:
@@ -739,16 +786,176 @@ def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[s
     items.append(
         {"type": "text", "text": text or "Look at the screen and choose the next commands.", "text_elements": []}
     )
-    return TOOL_PREAMBLE + system, items
+    return (KEEP_PREAMBLE if keep else TOOL_PREAMBLE) + system, items
+
+
+def answer_items(text: str, images: Sequence[Frame]) -> list[dict]:
+    """A step's request and screenshots as the answer to the open tool call:
+    the text first, then the images (KEEP_SCRIPT splits them at "\\ndata:image/",
+    so the text itself must never hold that)."""
+    text = text.replace("\ndata:image/", "\n data:image/")
+    return [
+        {"type": "inputText", "text": KEEP_NOTE + text},
+        *({"type": "inputImage", "imageUrl": f.data_url()} for f in images),
+    ]
+
+
+def rate_limited(err: Any) -> bool:
+    """Codex is waiting because OpenAI answered 429 (too many requests)."""
+    try:
+        raw = json.dumps(err)
+    except (TypeError, ValueError):
+        raw = str(err)
+    return bool(re.search(r"\b429\b|too many requests|rate.?limit", raw, re.I))
+
+
+def note(line: str) -> None:
+    """One line on stderr, which the app keeps as brain.log. Never screen or task text."""
+    print(f"codex: {line}", file=sys.stderr, flush=True)
+
+
+class CodexTurnError(ProviderError):
+    """Codex or the model service failed this turn (not a tool 2PixelPilot refuses)."""
+
+
+class LiveTurn:
+    """A Codex turn left open between planner steps.
+
+    The model called pixelpilot_commands and 2PixelPilot has not answered yet:
+    the answer is the next step's request and screenshot. So a task is one
+    turn, however many steps it takes, and a task that follows soon after
+    goes on in it. It ends when nobody continues it for KEEP_IDLE_S, when it
+    grows past the caps above, when the instructions or the model change, and
+    on any stop or error."""
+
+    def __init__(self, client: "CodexClient", key: tuple, thread_id: str, queue: asyncio.Queue):
+        self.client, self.key, self.thread_id, self.queue = client, key, thread_id, queue
+        self.turn_id = ""
+        self.call: dict | None = None  # the unanswered item/tool/call request
+        self.calls_seen: set[str] = set()
+        self.steps = 0
+        self.input_tokens = 0
+        self.spent = False  # too large to go on (the caps above)
+        self.timer: asyncio.TimerHandle | None = None
+        self.ended = False
+
+    def usage(self, params: dict) -> dict:
+        last = (params.get("tokenUsage") or {}).get("last") or {}
+        tokens = last.get("inputTokens")
+        if isinstance(tokens, int) and not isinstance(tokens, bool):
+            if tokens >= KEEP_MAX_INPUT_TOKENS or (
+                self.input_tokens and tokens - self.input_tokens > KEEP_MAX_STEP_TOKENS
+            ):
+                self.spent = True
+            self.input_tokens = tokens
+        return last
+
+    def ready(self, client: "CodexClient", key: tuple) -> bool:
+        """Can the next step go on in this turn?"""
+        if self.ended or self.call is None or self.client is not client or client.closed or self.key != key:
+            return False
+        while True:  # what arrived while it waited: only bookkeeping may have
+            try:
+                msg = self.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if msg is None or "id" in msg or msg.get("method") in ("turn/completed", "error"):
+                return False
+            params = msg.get("params") or {}
+            if msg.get("method") == "thread/tokenUsage/updated":
+                self.usage(params)
+            elif msg.get("method") == "item/started":
+                item = params.get("item") or {}
+                if item.get("type") not in ALLOWED_ITEMS or (
+                    item.get("type") == "dynamicToolCall" and item.get("tool") != TOOL_NAME
+                ):
+                    return False  # Codex began something 2PixelPilot does not allow: the turn is stopped
+        return self.steps < KEEP_MAX_STEPS and not self.spent
+
+    def end(self, interrupt: bool = True) -> None:
+        """Stop Codex's side and forget the turn. Fire and forget, so a
+        cancel or a stop is never held up."""
+        if self.ended:
+            return
+        self.ended = True
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+        client, call, self.call = self.client, self.call, None
+        client.unsubscribe(self.thread_id)
+        interrupt = interrupt and bool(self.turn_id)
+        if client.closed or not (interrupt or call):
+            return
+
+        async def stop() -> None:
+            stopping = None
+            if interrupt:
+                stopping = asyncio.ensure_future(
+                    client.request("turn/interrupt", {"threadId": self.thread_id, "turnId": self.turn_id}, timeout=5)
+                )
+                await asyncio.sleep(0)  # the interrupt goes out before the answer below
+            if call is not None:
+                await client.reply(
+                    call,
+                    {
+                        "success": False,
+                        "contentItems": [{"type": "inputText", "text": "2PixelPilot closed this turn."}],
+                    },
+                )
+            if stopping is not None:
+                try:
+                    await stopping
+                except ProviderError:
+                    pass
+
+        try:
+            task = asyncio.ensure_future(stop())
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        except RuntimeError:
+            pass  # the event loop is already shutting down
 
 
 class CodexConnection:
-    """An accepted session's active process. Never cache a failed launch or a turn."""
+    """An accepted session's active process, and the turn it keeps open
+    between steps. Never cache a failed launch."""
 
     def __init__(self, binary: str | None, workdir: str | None):
         self.key = (binary, workdir)
         self.lock = asyncio.Lock()
         self.client: CodexClient | None = None
+        self.live: LiveTurn | None = None
+
+    def take(self, client: CodexClient, key: tuple) -> LiveTurn | None:
+        """The open turn, when the next step can go on in it. One that
+        cannot is ended. The caller owns it until it parks it again."""
+        live, self.live = self.live, None
+        if live is None:
+            return None
+        if live.timer is not None:
+            live.timer.cancel()
+            live.timer = None
+        if live.ready(client, key):
+            return live
+        live.end()
+        return None
+
+    def park(self, live: LiveTurn) -> None:
+        """Keep `live` for the next step, for KEEP_IDLE_S at most."""
+        if self.live is not None and self.live is not live:
+            self.live.end()
+        self.live = live
+        live.timer = asyncio.get_running_loop().call_later(KEEP_IDLE_S, self.expire, live)
+
+    def expire(self, live: LiveTurn) -> None:
+        if self.live is live:
+            self.live = None
+        live.end()
+
+    def close(self) -> None:
+        """End the open turn now (the session is over)."""
+        live, self.live = self.live, None
+        if live is not None:
+            live.end()
 
 
 class ChatGPTProvider:
@@ -763,6 +970,8 @@ class ChatGPTProvider:
     # The app requests one tool call containing the entire batch. Other
     # consumers may still need trailing usage and completion notifications.
     single_batch = False
+    # With single_batch: a task's steps share one open Codex turn (LiveTurn).
+    keep_turn = True
 
     def __init__(
         self,
@@ -775,6 +984,7 @@ class ChatGPTProvider:
         argv: list[str] | None = None,
         transport_factory: Callable[[list[str], str | None], Transport] | None = None,
         turn_timeout_s: float = 90.0,
+        keep_turn: bool = True,
     ):
         self.model = "" if model in ("", "default") else model
         self.name = f"chatgpt:{self.model or 'default'}"
@@ -786,6 +996,7 @@ class ChatGPTProvider:
         self._argv = argv
         self._factory = transport_factory
         self.turn_timeout_s = turn_timeout_s
+        self.keep_turn = keep_turn
         self._after_stall = False
         self.timing = StreamTiming()
 
@@ -847,6 +1058,28 @@ class ChatGPTProvider:
                 break
         return rows
 
+    async def _open(self, client: CodexClient, instructions: str, items: list[dict]) -> LiveTurn:
+        """A new ephemeral thread with its turn started."""
+        started = await client.request("thread/start", self._thread_params(instructions))
+        thread_id = str(((started or {}).get("thread") or {}).get("id") or "")
+        if not thread_id:
+            raise ProviderError("Codex thread/start returned no thread id")
+        live = LiveTurn(client, self._key(instructions), thread_id, client.subscribe(thread_id))
+        try:
+            turn_params: dict[str, Any] = {"threadId": thread_id, "input": items}
+            if self.effort:
+                turn_params["effort"] = self.effort
+            turn = await client.request("turn/start", turn_params)
+        except BaseException:
+            client.unsubscribe(thread_id)
+            raise
+        live.turn_id = str(((turn or {}).get("turn") or {}).get("id") or "")
+        return live
+
+    def _key(self, instructions: str) -> tuple:
+        """What an open turn was started with: a step that differs gets a new thread."""
+        return (self.model, self.effort, self.speed, instructions)
+
     async def stream(
         self,
         messages: list[Message],
@@ -857,13 +1090,16 @@ class ChatGPTProvider:
     ) -> AsyncIterator[str]:
         self.timing = StreamTiming()
         client = await self._client()
-        instructions, items = build_input(messages, images)
-        started = await client.request("thread/start", self._thread_params(instructions))
-        thread_id = str(((started or {}).get("thread") or {}).get("id") or "")
-        if not thread_id:
-            raise ProviderError("Codex thread/start returned no thread id")
-        queue = client.subscribe(thread_id)
-        turn_id = ""
+        keep = bool(self.keep_turn and self.single_batch)
+        instructions, items = build_input(messages, images, keep=keep)
+        step_text = items[-1]["text"]
+        conn = self.connection
+        live = conn.take(client, self._key(instructions)) if keep else None
+        if live is not None and len(step_text) > KEEP_MAX_TEXT_CHARS:
+            live.end()
+            live = None
+        resumed = live is not None  # this step goes on in the turn the last one left open
+        parked = False  # the turn was left open for the next step
         finished = False
         sent_lines = 0
         text: list[str] = []
@@ -872,134 +1108,163 @@ class ChatGPTProvider:
         # continues the reply rather than writing it again. The lines go out
         # as Deltas at their offset in the reply, so the brain passes on only
         # what did not already run (brain/stream_guard.py).
-        calls_seen: set[str] = set()
         attempt = 0
         attempt_len = 0
+        loop = asyncio.get_running_loop()
+        # A deadline per read, never around the yields below: those would
+        # make it cancel the brain's own task. asyncio.timeout, not
+        # wait_for: on Python 3.11, wait_for drops a cancel that lands as
+        # the message arrives, and the brain then waits forever for a
+        # turn it cancelled (an early done during the Codex turn).
+        # Low-effort Fast app turns should not spend 90 seconds silently
+        # waiting for the first tool call. Only a turn with no dispatched
+        # commands can be retried, by Brain's normal single retry path.
+        interactive = self.single_batch and self.speed == "fast" and self.effort in ("none", "minimal", "low")
+        # Leave room for slower service on the one recovery attempt.
+        budget = self.turn_timeout_s
+        if interactive:
+            budget = min(STALL_RETRY_BUDGET_S if self._after_stall else INTERACTIVE_BUDGET_S, budget)
+        self._after_stall = False
         try:
-            turn_params: dict[str, Any] = {"threadId": thread_id, "input": items}
-            if self.effort:
-                turn_params["effort"] = self.effort
-            turn = await client.request("turn/start", turn_params)
-            turn_id = str(((turn or {}).get("turn") or {}).get("id") or "")
-            self.timing.mark_headers()
-            # A deadline per read, never around the yields below: those would
-            # make it cancel the brain's own task. asyncio.timeout, not
-            # wait_for: on Python 3.11, wait_for drops a cancel that lands as
-            # the message arrives, and the brain then waits forever for a
-            # turn it cancelled (an early done during the Codex turn).
-            # Low-effort Fast app turns should not spend 90 seconds silently
-            # waiting for the first tool call. Only a turn with no dispatched
-            # commands can be retried, by Brain's normal single retry path.
-            interactive = self.single_batch and self.speed == "fast" and self.effort in ("none", "minimal", "low")
-            # Leave room for slower service on the one recovery attempt.
-            budget = (
-                min(45.0 if self._after_stall else 15.0, self.turn_timeout_s) if interactive else self.turn_timeout_s
-            )
-            self._after_stall = False
-            deadline = asyncio.get_running_loop().time() + budget
-            while True:
-                if deadline - asyncio.get_running_loop().time() <= 0:
-                    raise TimeoutError
-                async with asyncio.timeout_at(deadline):
-                    msg = await queue.get()
-                if msg is None:
-                    raise ProviderError(
-                        "the Codex CLI stopped mid-turn"
-                        + (f": {client.t.stderr_tail()}" if client.t.stderr_tail() else "")
-                    )
-                method = msg.get("method")
-                params = msg.get("params") or {}
-                if "id" in msg:  # a request from Codex
-                    if method == "item/tool/call" and params.get("tool") == TOOL_NAME and not params.get("namespace"):
-                        call = str(params.get("callId") or "")
-                        lines = split_lines(params.get("arguments"))
-                        repeat = bool(call) and call in calls_seen
-                        calls_seen.add(call)
-                        if repeat:
-                            lines = []  # already queued: answer again, run nothing
-                        await client.reply(
-                            msg,
-                            {
-                                "success": True,
-                                "contentItems": [
-                                    {
-                                        "type": "inputText",
-                                        "text": f"2PixelPilot received {len(lines)} line(s). Each one goes through its safety "
-                                        "gate; you will see the result in the next screenshot. End your turn now.",
-                                    }
-                                ],
-                            },
-                        )
-                        for line in lines:
-                            self.timing.mark_token()
-                            sent_lines += 1
-                            yield Delta(line + "\n", attempt_len, attempt)
-                            attempt_len += len(line) + 1
-                        if lines and self.single_batch:
-                            # The dispatcher owns these lines now, including
-                            # outstanding approvals. Stop only the unused model
-                            # continuation. The next view gets its own thread.
-                            return
-                        continue
-                    await self._deny(client, msg)
-                    raise ProviderError(
-                        f"Codex asked for {method or 'a tool'}, which 2PixelPilot does not allow; the step was stopped"
-                    )
-                if method == "item/started":
-                    kind = (params.get("item") or {}).get("type")
-                    tool = (params.get("item") or {}).get("tool")
-                    if kind not in ALLOWED_ITEMS or (kind == "dynamicToolCall" and tool != TOOL_NAME):
-                        raise ProviderError(
-                            f"Codex started a {kind} step, which 2PixelPilot does not allow; the step was stopped"
-                        )
-                elif method == "item/agentMessage/delta":
-                    text.append(str(params.get("delta") or ""))
-                elif method == "thread/tokenUsage/updated":
-                    last = (params.get("tokenUsage") or {}).get("last") or {}
-                    self.timing.input_tokens = last.get("inputTokens", self.timing.input_tokens)
-                    self.timing.output_tokens = last.get("outputTokens", self.timing.output_tokens)
-                elif method == "error" and not params.get("willRetry"):
-                    err = params.get("error") or {}
-                    raise ProviderError(codex_error("Codex error", err, self.model))
-                elif method == "error":
-                    # Codex retries the request but continues the reply: a
-                    # tool call it finished was saved before it ran, so the
-                    # retry does not write those lines again. Only the failed
-                    # attempt's chat text is dropped. The lines already sent
-                    # keep their place (attempt and offset unchanged), so a
-                    # deliberate second "press tab" still runs; a call
-                    # delivered twice is caught by its callId above.
-                    text = []
-                elif method == "turn/completed":
-                    finished = True
-                    t = params.get("turn") or {}
-                    if t.get("status") == "failed":
-                        err = t.get("error") or {}
-                        raise ProviderError(codex_error("Codex turn failed", err, self.model))
-                    break
+            while True:  # twice at most: an open turn that ends without lines is asked again on a new thread
+                if live is None:
+                    live = await self._open(client, instructions, items)
+                else:
+                    call, live.call = live.call, None
+                    await client.reply(call, {"success": True, "contentItems": answer_items(step_text, images)})
+                self.timing.mark_headers()
+                asked = loop.time()
+                deadline = asked + budget
+                try:
+                    while True:
+                        if deadline - loop.time() <= 0:
+                            raise TimeoutError
+                        async with asyncio.timeout_at(deadline):
+                            msg = await live.queue.get()
+                        if msg is None:
+                            raise ProviderError(
+                                "the Codex CLI stopped mid-turn"
+                                + (f": {client.t.stderr_tail()}" if client.t.stderr_tail() else "")
+                            )
+                        method = msg.get("method")
+                        params = msg.get("params") or {}
+                        if "id" in msg:  # a request from Codex
+                            if (
+                                method == "item/tool/call"
+                                and params.get("tool") == TOOL_NAME
+                                and not params.get("namespace")
+                            ):
+                                call_id = str(params.get("callId") or "")
+                                lines = split_lines(params.get("arguments"))
+                                repeat = bool(call_id) and call_id in live.calls_seen
+                                live.calls_seen.add(call_id)
+                                if repeat:
+                                    lines = []  # already queued: answer again, run nothing
+                                if keep and lines:
+                                    # No answer yet: the next step's request and
+                                    # screenshot are the answer (LiveTurn).
+                                    live.call = msg
+                                    live.steps += 1
+                                    conn.park(live)
+                                    parked = True
+                                else:
+                                    await client.reply(msg, self._received(len(lines), keep))
+                                for line in lines:
+                                    self.timing.mark_token()
+                                    sent_lines += 1
+                                    yield Delta(line + "\n", attempt_len, attempt)
+                                    attempt_len += len(line) + 1
+                                if lines and self.single_batch:
+                                    # The dispatcher owns these lines now, including
+                                    # outstanding approvals. Nothing more is read
+                                    # from Codex until the next step.
+                                    return
+                                continue
+                            await self._deny(client, msg)
+                            raise ProviderError(
+                                f"Codex asked for {method or 'a tool'}, which 2PixelPilot does not allow; "
+                                "the step was stopped"
+                            )
+                        if method == "item/started":
+                            kind = (params.get("item") or {}).get("type")
+                            tool = (params.get("item") or {}).get("tool")
+                            if kind not in ALLOWED_ITEMS or (kind == "dynamicToolCall" and tool != TOOL_NAME):
+                                raise ProviderError(
+                                    f"Codex started a {kind} step, which 2PixelPilot does not allow; the step was stopped"
+                                )
+                        elif method == "item/agentMessage/delta":
+                            text.append(str(params.get("delta") or ""))
+                        elif method == "thread/tokenUsage/updated":
+                            last = live.usage(params)
+                            self.timing.input_tokens = last.get("inputTokens", self.timing.input_tokens)
+                            self.timing.output_tokens = last.get("outputTokens", self.timing.output_tokens)
+                        elif method == "error" and not params.get("willRetry"):
+                            err = params.get("error") or {}
+                            raise CodexTurnError(codex_error("Codex error", err, self.model))
+                        elif method == "error":
+                            # Codex retries the request but continues the reply: a
+                            # tool call it finished was saved before it ran, so the
+                            # retry does not write those lines again. Only the failed
+                            # attempt's chat text is dropped. The lines already sent
+                            # keep their place (attempt and offset unchanged), so a
+                            # deliberate second "press tab" still runs; a call
+                            # delivered twice is caught by its callId above.
+                            text = []
+                            if rate_limited(params.get("error")) and deadline < asked + self.turn_timeout_s:
+                                # OpenAI told Codex to slow down, and Codex waits
+                                # as long as it was told to. A new thread would
+                                # only wait again, so this step waits here.
+                                note("OpenAI asked Codex to slow down (429); waiting for it to go on")
+                                deadline = min(
+                                    max(deadline, loop.time() + RATE_LIMIT_WAIT_S), asked + self.turn_timeout_s
+                                )
+                        elif method == "turn/completed":
+                            finished = True
+                            t = params.get("turn") or {}
+                            if t.get("status") == "failed":
+                                err = t.get("error") or {}
+                                raise CodexTurnError(codex_error("Codex turn failed", err, self.model))
+                            break
+                    if not (resumed and not sent_lines):
+                        break
+                    note("the open turn ended without commands; asking again on a new thread")
+                except CodexTurnError as exc:
+                    if not resumed or sent_lines:
+                        raise
+                    note(f"the open turn failed ({type(exc).__name__}); asking again on a new thread")
+                # The turn left open by the last step is gone (the model ended
+                # it, or the service dropped it) before it gave a line: the
+                # same step on a new thread, as every step was before.
+                live.end(interrupt=not finished)
+                live, resumed, finished, text = None, False, False, []
             if not sent_lines and "".join(text).strip():
                 # The model wrote its lines as chat text: the parser and the
                 # safety gate decide what they are, as for any text provider.
                 self.timing.mark_token()
                 yield "".join(text).strip() + "\n"
         except TimeoutError as exc:
-            if self.single_batch and turn_id and not sent_lines:
+            if self.single_batch and live is not None and not sent_lines:
                 self._after_stall = True
                 raise PlanningTimeout(f"no commands from Codex within {budget:g} s") from exc
             raise ProviderError(f"the Codex turn took longer than {self.turn_timeout_s:.0f} s") from exc
         finally:
-            client.unsubscribe(thread_id)
-            if turn_id and not finished and not client.closed:
-                # Stopped (Esc twice, a new utterance, an error): stop Codex too.
-                # Fire and forget, so cancellation is never held up.
-                try:
-                    task = asyncio.ensure_future(
-                        client.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id}, timeout=5)
-                    )
-                    task.add_done_callback(lambda t: t.cancelled() or t.exception())
-                except RuntimeError:
-                    pass  # the event loop is already shutting down
+            if live is not None and not parked:
+                # Finished, or stopped (Esc twice, a new utterance, an error):
+                # stop Codex too, unless its turn already ended by itself.
+                live.end(interrupt=not finished)
             self.timing.mark_done()
+
+    @staticmethod
+    def _received(count: int, keep: bool) -> dict:
+        """The answer to a tool call whose lines 2PixelPilot took (or that had none)."""
+        if keep:
+            text = f"2PixelPilot received {count} line(s). Call {TOOL_NAME} again with this step's command lines."
+        else:
+            text = (
+                f"2PixelPilot received {count} line(s). Each one goes through its safety "
+                "gate; you will see the result in the next screenshot. End your turn now."
+            )
+        return {"success": True, "contentItems": [{"type": "inputText", "text": text}]}
 
     @staticmethod
     async def _deny(client: CodexClient, msg: dict) -> None:
@@ -1020,4 +1285,5 @@ def create(model: str, config: Any) -> ChatGPTProvider:
         workdir=str(data_dir / "chatgpt-workdir"),
         effort=getattr(config, "codex_effort", "low"),
         speed=getattr(config, "codex_speed", ""),
+        keep_turn=bool(getattr(config, "codex_keep_turn", True)),
     )

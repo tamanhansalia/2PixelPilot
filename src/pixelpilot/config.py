@@ -285,6 +285,11 @@ class Config:
     # "fast" answers sooner and uses more of the plan, "standard" does not. "" =
     # what the user's own Codex config says. A model without Fast ignores it.
     codex_speed: str = ""
+    # The app's planner keeps one Codex turn open for a task's steps (and for a
+    # task that follows within a minute), instead of a new one per step: OpenAI
+    # limits new turns per minute, and that made tasks stall. false = a new
+    # thread and turn per step, as before.
+    codex_keep_turn: bool = True
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for
