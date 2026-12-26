@@ -45,9 +45,29 @@ enum AppRender {
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
         }))
         shots.append(("history", { AnyView(HistoryView(state: state)) }))
+        // The command bar, last: its states change the sample. At rest, with a
+        // request typed, a task running, an answer, and a failure.
+        let tasks = state.tasks
+        state.keyIsSaved = { _ in true }  // a working model: no offer under the bar
+        func bar(_ set: @escaping () -> Void) -> () -> AnyView {
+            {
+                (state.tasks, state.draft, state.answer, state.answerIsProblem, state.memoryNotice) = ([], "", nil, false, nil)
+                set()
+                return AnyView(PopoverView(state: state, compact: true).background(P.surfaceSunken))
+            }
+        }
+        shots.append(("bar", bar {}))
+        shots.append(("bar-typed", bar { state.draft = "Search for Jev" }))
+        shots.append(("bar-task", bar { state.tasks = tasks }))
+        shots.append(("bar-answer", bar { state.answer = "One result: Jev Lindqvist, in Directory." }))
+        shots.append(("bar-problem", bar {
+            state.answer = "Task stopped: Confirmation timed out. Try again, or pick a faster model."
+            state.answerIsProblem = true
+        }))
         for (name, make) in shots {
             for dark in [false, true] {
-                ok = write(snapshot(make(), dark: dark, titled: name != "popover"), name: name, dark: dark, to: out) && ok
+                let titled = name != "popover" && !name.hasPrefix("bar")
+                ok = write(snapshot(make(), dark: dark, titled: titled), name: name, dark: dark, to: out) && ok
             }
         }
         return ok

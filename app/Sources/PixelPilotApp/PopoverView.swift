@@ -16,9 +16,14 @@ struct PopoverView: View {
     @ViewState private var activityHeight: CGFloat = 0
     /// The real app only: previews and layout tests have no permissions to ask for.
     var asksForPermissions = false
+    /// The command bar (CommandBar.swift): one narrow row at the top centre
+    /// of the screen, in place of the whole box.
+    var compact = false
+    /// Closes the command bar (Esc).
+    var close: () -> Void = {}
     /// Rechecked each second while the box is open; nil before the first check.
     @ViewState private var checkedMissing: [PermissionKind]?
-    private var missing: [PermissionKind] {
+    var missing: [PermissionKind] {
         asksForPermissions ? checkedMissing ?? PermissionKind.missing(state.currentPermissions()) : []
     }
     @FocusState var askFocused: Bool
@@ -35,20 +40,37 @@ struct PopoverView: View {
     }
 
     var body: some View {
+        Group {
+            if compact { bar } else { box }
+        }
+        .task {
+            while asksForPermissions, !Task.isCancelled {
+                let now = PermissionKind.missing(state.currentPermissions())
+                if now != checkedMissing { checkedMissing = now }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    /// Everything that needs attention, one row each.
+    @ViewBuilder var notices: some View {
+        if !missing.isEmpty { permissionNotice(missing) }
+        if let note = state.brainNote, state.status != .connected { brainProblem(note) }
+        if let offer = state.modelOffer { modelOffer(offer) }
+        if let note = state.talkMovedNote ?? state.shortcutNote {
+            shortcutNotice(note, dismissable: state.talkMovedNote != nil)
+        }
+        if let note = state.updateNote { updateNotice(note) }
+    }
+
+    /// The whole box, as the popover under the menu-bar icon.
+    var box: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
             if state.status == .connected {
                 sending.padding(.horizontal, 16).padding(.bottom, 12)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                if !missing.isEmpty { permissionNotice(missing) }
-                if let note = state.brainNote, state.status != .connected { brainProblem(note) }
-                if let offer = state.modelOffer { modelOffer(offer) }
-                if let note = state.talkMovedNote ?? state.shortcutNote {
-                    shortcutNotice(note, dismissable: state.talkMovedNote != nil)
-                }
-                if let note = state.updateNote { updateNotice(note) }
-            }
+            VStack(alignment: .leading, spacing: 8) { notices }
             .padding(.horizontal, 16)
             .padding(.bottom, hasNotices ? 12 : 0)
             askField.padding(.horizontal, 16)
@@ -71,16 +93,9 @@ struct PopoverView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
         .tint(P.action)
-        .task {
-            while asksForPermissions, !Task.isCancelled {
-                let now = PermissionKind.missing(state.currentPermissions())
-                if now != checkedMissing { checkedMissing = now }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
-        }
     }
 
-    private var hasNotices: Bool {
+    var hasNotices: Bool {
         !missing.isEmpty || (state.brainNote != nil && state.status != .connected) || state.modelOffer != nil
             || state.talkMovedNote != nil || state.shortcutNote != nil || state.updateNote != nil
     }
@@ -258,15 +273,7 @@ struct PopoverView: View {
                 HStack {
                     Text("Mode")
                     Spacer(minLength: 8)
-                    Picker("Mode", selection: Binding(get: { state.mode }, set: { m in
-                        if m != .drive || state.driveConsent {
-                            state.mode = m
-                        } else {
-                            // Drive is its own opt-in: open the page with its switch.
-                            state.settingsPaneRequest = "privacy"
-                            openSettings()
-                        }
-                    })) {
+                    Picker("Mode", selection: modeChoice) {
                         ForEach(InputMode.allCases, id: \.self) { m in
                             Text(m == .drive && !state.driveConsent ? "Drive (off)" : m.title).tag(m)
                         }
@@ -287,7 +294,20 @@ struct PopoverView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(P.hairline, lineWidth: 0.5))
     }
 
-    private var modeNote: String {
+    /// The mode, as a control sets it.
+    var modeChoice: Binding<InputMode> {
+        Binding(get: { state.mode }, set: { m in
+            if m != .drive || state.driveConsent {
+                state.mode = m
+            } else {
+                // Drive is its own opt-in: open the page with its switch.
+                state.settingsPaneRequest = "privacy"
+                openSettings()
+            }
+        })
+    }
+
+    var modeNote: String {
         BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
             ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."
             : state.mode.note
