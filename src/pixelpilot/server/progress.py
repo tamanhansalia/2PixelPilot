@@ -21,6 +21,18 @@ _DURATION = re.compile(r"\b(wait|pause|delay|sleep|countdown|seconds?|minutes?|h
 _SPELLED = re.compile(r"(?<!\w)[A-Z](?:[ ]+[A-Z]){1,7}(?!\w)")
 _ACTIONS = {"click", "double", "type", "open", "drag", "scroll", "el_press", "el_type", "el_focus", "press"}
 _CHANGE = (MUTATING - {"scroll", "copy", "el_focus"}) | {"point"}
+_MODIFIERS = {"shift", "cmd", "control", "ctrl", "option", "alt", "win", "fn"}
+
+
+def _only_holds(cmd) -> bool:
+    """Shift, Cmd, Control or Option going down, or any key coming up: it
+    changes nothing by itself, so it is not the one action of a view. Counted
+    as one, `hold shift` used up the view, the click it was for was refused,
+    and the next screenshot showed nothing new, so a Shift-click selection
+    always ended in "the selection did not change". A release is never held
+    back: the key would stay down."""
+    key = str(cmd.args.get("key") or "").removeprefix("right")
+    return cmd.verb == "release" or (cmd.verb == "hold" and key in _MODIFIERS)
 
 
 def action_name(cmd):
@@ -145,7 +157,7 @@ class Progress:
         self.actions.append(action_name(cmd))
         self.navigation = cmd.verb == "open" or (self.search and action_name(cmd) == "Return")
         self.misses = 0
-        if self.bulk and cmd.verb in _CHANGE:
+        if self.bulk and cmd.verb in _CHANGE and not _only_holds(cmd):
             self.recheck = True
             self.last_image = hash(frame.jpeg)
 
@@ -153,7 +165,7 @@ class Progress:
         if self.navigation and cmd.verb == "wait" and cmd.args["ms"] > 1200 and not self.explicit_wait:
             self.navigation = False
             return "Navigation already ran. Inspect a fresh view before deciding whether to wait again."
-        if self.bulk and (cmd.verb in _CHANGE or cmd.verb == "done"):
+        if self.bulk and (cmd.verb in _CHANGE or cmd.verb == "done") and not _only_holds(cmd):
             if self.unsent_view == hash(frame.jpeg):
                 return "The interrupted search is still on screen. Ask the user to finish the search first."
             if self.recheck or self.last_image == hash(frame.jpeg):

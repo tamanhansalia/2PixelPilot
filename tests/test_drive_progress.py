@@ -294,3 +294,19 @@ def test_held_request_is_announced_at_idle_without_starting_it(monkeypatch):
         live.clear_held()
 
     asyncio.run(run())
+
+
+def test_a_held_modifier_is_not_the_one_action_of_a_view():
+    # Shift going down changes nothing by itself. Counted as the view's one
+    # action, the click it was for was refused and Shift-click never selected.
+    s = session()
+    w = Progress(s, "Select all and delete it")
+    f = s.ring.newest()
+    hold, click, release = (parse_line(line) for line in ("hold shift", "click 20 30", "release shift"))
+    assert w.bulk and w.before(hold, f) is None
+    w.delivered(hold, f)
+    assert not w.recheck and w.before(click, f) is None
+    w.delivered(click, f)
+    assert w.recheck
+    assert w.before(release, f) is None  # a key is never left down
+    assert w.before(parse_line("click 40 30"), f)  # the next change waits for a new view
