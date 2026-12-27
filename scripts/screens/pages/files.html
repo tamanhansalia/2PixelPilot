@@ -93,8 +93,14 @@ $("main").addEventListener("click", (e) => {
   if (a && a.dataset.a === "clear") S.files.forEach((f) => (f.sel = false));
   else if (tr) {
     const f = S.files.find((x) => x.id === tr.dataset.id);
-    if (e.metaKey || e.ctrlKey) f.sel = !f.sel;
+    const vis = visible(), at = vis.indexOf(f), from = vis.findIndex((x) => x.id === S.anchor);
+    if (e.shiftKey && from >= 0) {
+      // As in a real file list: Shift-click selects from the last clicked row to this one.
+      S.files.forEach((x) => (x.sel = false));
+      vis.slice(Math.min(from, at), Math.max(from, at) + 1).forEach((x) => (x.sel = true));
+    } else if (e.metaKey || e.ctrlKey) f.sel = !f.sel;
     else { S.files.forEach((x) => (x.sel = false)); f.sel = true; }
+    if (!e.shiftKey) S.anchor = f.id;
     simLog("select " + f.id);
   } else S.files.forEach((f) => (f.sel = false));
   $("main").focus(); render();

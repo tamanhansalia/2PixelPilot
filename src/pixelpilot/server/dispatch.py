@@ -281,7 +281,7 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
-        named = self.named_target
+        named = getattr(self, "named_target", None)
         if named and not target:
             # No table names it, but the client just did (Brain._named).
             what = f"{what} ({element_describe(named)})"
