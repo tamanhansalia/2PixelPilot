@@ -693,6 +693,18 @@ public final class ClientSession {
         tap?.resetKillSwitch()
     }
 
+    /// The user typed the first character of a request. Nothing of the
+    /// request goes out, only that one is coming: the brain can open its
+    /// planner's turn while the user is still typing (`input.text.start`),
+    /// so the first action comes about a second sooner.
+    public func typingStarted() {
+        guard takesTextStart else { return }  // an older brain calls the event unknown
+        send(EventType.inputTextStart, [String: String]())
+    }
+
+    /// The brain said it takes `input.text.start` (session.created `text_start`).
+    var takesTextStart = false
+
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
@@ -1120,6 +1132,7 @@ public final class ClientSession {
         case EventType.sessionCreated:
             guard !brainVerified else { return }  // one per session
             if let c = try? env.payload(SessionCreated.self), created(c) {
+                takesTextStart = c.text_start == true
                 sessionID = c.session
                 seenCmds.reset()  // a new session numbers its commands from 1 again
                 events.connected(c)

@@ -183,9 +183,29 @@ TEXT_ROLES = {
     "combobox",
     "password",
 }
+
+
 # Controls that only pick what a later line acts on (Brain._named): ticking a
 # box or putting the caret in a text field changes nothing a later, asked
 # line cannot show. Never a password field.
+def planner_prompt(space: str, cfg: "BrainConfig", *, pointer: bool, elements: bool) -> str:
+    """The system prompt of one planner turn. Also what a turn opened before
+    the request is known is given (Session.prime_planner), so both read the
+    same settings in the same way: a turn primed with other instructions is
+    thrown away."""
+    return system_prompt(
+        space,
+        pointer=pointer and not cfg.guide,
+        elements=elements,
+        guide=cfg.guide,
+        platform=cfg.platform,
+        language=cfg.language,
+        app_client=cfg.app_client,
+        draw=cfg.draw,
+        draw_visible=cfg.draw_visible,
+    )
+
+
 PICK_ROLES = {"AXCheckBox", "AXRadioButton"} | (TEXT_ROLES - {"AXSecureTextField", "password"})
 # How far from a point a screen change still counts as "there" while the
 # client names what is under it (Brain._moved_near), in frame px.
@@ -2669,17 +2689,7 @@ class Brain:
         self.feedback = []
         images = list(frames) + self.extra_images
         self.extra_images = []
-        prompt = system_prompt(
-            self.space,
-            pointer=self.pointer is not None and not self.cfg.guide,
-            elements=bool(table),
-            guide=self.cfg.guide,
-            platform=self.cfg.platform,
-            language=self.cfg.language,
-            app_client=self.cfg.app_client,
-            draw=self.cfg.draw,
-            draw_visible=self.cfg.draw_visible,
-        )
+        prompt = planner_prompt(self.space, self.cfg, pointer=self.pointer is not None, elements=bool(table))
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "

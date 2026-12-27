@@ -67,6 +67,12 @@ GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # Planners with a local process to start before the first request (Codex's
 # app-server). HTTP providers already reuse one pooled connection.
 WARM_VENDORS = {"chatgpt", "codex"}
+# Opening the planner's turn ahead of a request (Session.prime_planner): the
+# modes whose tasks keep one Codex turn open, and how long nothing is primed
+# after a primed turn that no request used (doubling, up to the maximum).
+PRIME_MODES = ("drive", "background")
+PRIME_PAUSE_S = 60.0
+PRIME_PAUSE_MAX_S = 600.0
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
@@ -403,6 +409,8 @@ class Session:
         self.codex_connection = None
         self.asking = None  # (confirm id, a spoken yes may approve) while the user is asked
         self.warming = None  # the chosen provider getting ready (warm_provider)
+        self.priming = None  # the planner's turn being opened ahead of a request (prime_planner)
+        self.primed_t = 0.0  # when that last began (time.monotonic)
         self.connecting = None  # model server connections being opened (warm_connections)
         self.display = 0
         self.live = None
@@ -607,6 +615,9 @@ class Session:
             # The app says that only the voice goes to a company when its
             # brain reports this (public #2045).
             screen_local=egress.screen_stays_local(self.cfg),
+            # This brain takes input.text.start (an older one answers it
+            # with an error, so the app sends it only when told).
+            text_start=True,
             **({"routines": True} if "routines" in self.capabilities else {}),
             **({"memory": self.recall.offered} if "memory" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
@@ -692,6 +703,57 @@ class Session:
         except Exception as exc:
             log(f"provider warm-up skipped: {type(exc).__name__}")
 
+    def prime_planner(self) -> None:
+        """The user is about to ask for something: they began to talk, or
+        opened the request field. Open the planner's Codex turn now, so the
+        request is answered in a turn that already waits (ChatGPTProvider.prime).
+
+        Only what a request would start anyway, a moment earlier: the app's
+        own planner (ChatGPT plan, turn kept open) in Drive or Background on
+        the full screen, with the system prompt the task will use and nothing
+        else: no frame, no words, no memory. Never while a task runs, and not
+        again while a primed turn waits. Each primed turn no request used
+        (the user changed their mind, or it was not a request at all: the
+        microphone hears the room too) doubles the pause before the next,
+        from PRIME_PAUSE_S up to PRIME_PAUSE_MAX_S."""
+        cfg = self.cfg
+        if not (getattr(cfg, "codex_prime", True) and getattr(cfg, "codex_keep_turn", True)):
+            return
+        if not self.owner or self.local or self.closing or self.mode not in PRIME_MODES:
+            return
+        if self.target_app or split_spec(cfg.provider)[0] not in WARM_VENDORS:
+            return  # a target app's element table changes the prompt from turn to turn
+        if self.turn_busy() or (self.priming is not None and not self.priming.done()):
+            return
+        conn = self.codex_connection
+        unused = getattr(conn, "unused", 0)
+        if conn is not None and (conn.live is not None or conn.priming):
+            return
+        now = time.monotonic()
+        if unused and now < self.primed_t + min(PRIME_PAUSE_S * 2 ** (unused - 1), PRIME_PAUSE_MAX_S):
+            return
+        self.primed_t = now
+        self.priming = asyncio.create_task(self._prime())
+
+    async def _prime(self):
+        from ..brain.loop import coordinate_space, planner_prompt
+        from ..providers.chatgpt import ChatGPTProvider
+
+        try:
+            provider = self.planner(self.cfg.provider)
+            if not isinstance(provider, ChatGPTProvider):
+                return
+            settings = self.brain_config()
+            space = coordinate_space(provider, settings.coordinate_space)
+            prompt = planner_prompt(space, settings, pointer=self.pointer() is not None, elements=False)
+            t0 = time.monotonic()
+            if await provider.prime(prompt):
+                log(f"planner turn opened ahead of the request in {time.monotonic() - t0:.1f} s")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log(f"planner turn not opened ahead: {type(exc).__name__}")
+
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
         if not math.isfinite(ts) or ts < 0:
@@ -726,6 +788,7 @@ class Session:
                 return
             if not self.audio:
                 self.start_warming()  # the first audio of a request: the user is talking
+                self.prime_planner()
             self.audio.extend(payload)
             self.feed_early(payload)
             return
@@ -1017,6 +1080,11 @@ class Session:
                 early, self.early = self.early, None
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
                 self.audio.clear()
+            case "input.text.start":
+                # The request field opened or got its first key: nothing of
+                # the request is in this event.
+                self.start_warming()
+                self.prime_planner()
             case "input.text.append":
                 replay = d.get("replay", False)
                 if not isinstance(replay, bool):
@@ -1231,6 +1299,29 @@ class Session:
 
         return get_pointer(self.cfg.pointer, self.cfg)
 
+    def brain_config(self):
+        """A task's settings, from the session as it is now."""
+        cfg = self.cfg
+        return BrainConfig(
+            dry_run=self.mode == "dry-run",
+            max_turns=cfg.turns_for(self.mode),
+            max_seconds=cfg.max_seconds,
+            max_tokens=cfg.max_tokens,
+            frames_per_turn=cfg.frames_per_turn,
+            app_response_timeout_s=cfg.app_response_timeout_s,
+            coordinate_space=cfg.coordinate_space,
+            language=cfg.stt_language,
+            guide=self.mode == "guide",
+            platform=self.platform,
+            app_client=not self.local,
+            background=self.mode == "background",
+            private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
+            # Drawing is a client feature: only a client that says it
+            # draws (capability `draw`) gets shapes, cards and ink.
+            draw="draw" in self.capabilities and not self.local,
+            draw_visible="draw.visible" in self.capabilities and not self.local,
+        )
+
     def brain(self, provider=None, decider=None, planning=False, model=None):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands)."""
@@ -1260,25 +1351,7 @@ class Session:
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
-            config=BrainConfig(
-                dry_run=self.mode == "dry-run",
-                max_turns=cfg.turns_for(self.mode),
-                max_seconds=cfg.max_seconds,
-                max_tokens=cfg.max_tokens,
-                frames_per_turn=cfg.frames_per_turn,
-                app_response_timeout_s=cfg.app_response_timeout_s,
-                coordinate_space=cfg.coordinate_space,
-                language=cfg.stt_language,
-                guide=guide,
-                platform=self.platform,
-                app_client=not self.local,
-                background=self.mode == "background",
-                private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
-                # Drawing is a client feature: only a client that says it
-                # draws (capability `draw`) gets shapes, cards and ink.
-                draw="draw" in self.capabilities and not self.local,
-                draw_visible="draw.visible" in self.capabilities and not self.local,
-            ),
+            config=self.brain_config(),
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
@@ -2436,6 +2509,10 @@ class Session:
                 self.connecting.cancel()
                 with suppress(asyncio.CancelledError):
                     await self.connecting
+            if self.priming and not self.priming.done():
+                self.priming.cancel()  # its half-opened turn is ended by prime itself
+                with suppress(asyncio.CancelledError):
+                    await self.priming
             await self.stop(False)
 
     async def call(self, op, **args):

@@ -128,6 +128,22 @@ final class FakeInputs: AudioInputListing {
         #expect(result.data["results"]?.array?.first?["ok"]?.bool == true)
     }
 
+    @Test func theFirstTypedCharacterSaysARequestIsComingAndNothingOfIt() throws {
+        let s = ClientSession(config: SessionConfig())
+        var sent: [Envelope] = []
+        s.connection.sentTap = { sent.append($0) }
+        s.typingStarted()
+        #expect(sent.isEmpty)  // not to a brain that did not say it takes the event (an older one)
+        s.takesTextStart = true
+        s.typingStarted()
+        #expect(sent.map(\.type) == [EventType.inputTextStart])
+        guard case .object(let data) = sent[0].data else {
+            Issue.record("input.text.start carries an object")
+            return
+        }
+        #expect(data.isEmpty)
+    }
+
     @Test func historyReplayIsSentAsAReplayAndNeverRemembered() throws {
         let s = ClientSession(config: SessionConfig())
         var sent: [Envelope] = []

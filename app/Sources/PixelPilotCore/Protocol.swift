@@ -5,6 +5,8 @@ public enum EventType {
     // client -> brain
     public static let sessionCreate = "session.create"
     public static let inputTextAppend = "input.text.append"
+    /// The user began to type a request. Carries nothing of it.
+    public static let inputTextStart = "input.text.start"
     public static let inputAudioEnd = "input.audio.end"
     public static let commandResults = "computer.command.results"
     public static let inputNack = "computer.input.nack"
@@ -522,6 +524,9 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     /// The brain's half of the owner proof (BrainLaunch.ownerProof), only
     /// to the app that started it. Absent from any other brain.
     public var owner_proof: String? = nil
+    /// The brain takes `input.text.start`. Absent from older brains, which
+    /// answer that event with an error.
+    public var text_start: Bool? = nil
 }
 
 /// The user's memory changed: they asked, or it learned something they said.

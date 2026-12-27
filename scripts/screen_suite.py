@@ -76,8 +76,8 @@ async def run_case(case, chrome: Chrome, port: int, token: str, args, runs_dir: 
     t_start = time.monotonic()
     try:
         await client.connect(args.mode)
-        for text in case.asks:
-            final = await client.ask(text, timeout=args.timeout)
+        for i, text in enumerate(case.asks):
+            final = await client.ask(text, timeout=args.timeout, typing_s=args.typing if i == 0 else 0.0)
             ev = list(client.events)
             cmds = [e for e in ev if e["kind"] == "command"]
             acts = [e for e in cmds if e["line"].split()[0] in ACTS]
@@ -247,6 +247,12 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=150.0, help="seconds one request may take")
     ap.add_argument("--approve-after", type=float, default=0.0, help="seconds before a confirmation is answered")
     ap.add_argument("--deny", action="store_true", help="answer every confirmation no")
+    ap.add_argument(
+        "--typing",
+        type=float,
+        default=0.0,
+        help="seconds the request field is open before a case's first request is sent (the user types it)",
+    )
     ap.add_argument("--no-ax", action="store_true", help="answer ax.query with no elements (Accessibility not granted)")
     ap.add_argument("--cold", action="store_true", help="do not start the planner's process before the first case")
     ap.add_argument("--keep-contexts", action="store_true", help="keep each turn's planner context in the result file")

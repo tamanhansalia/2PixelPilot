@@ -391,12 +391,17 @@ class SimClient:
             self.note("closed", why=f"{type(exc).__name__}: {exc}"[:200])
             self.done.set()
 
-    async def ask(self, text: str, timeout: float = 150.0) -> dict:
-        """Type one request and wait for its task to end."""
+    async def ask(self, text: str, timeout: float = 150.0, typing_s: float = 0.0) -> dict:
+        """Type one request and wait for its task to end. typing_s: the
+        request field is opened that long before the request is sent, as by
+        a user who types it (input.text.start)."""
         self.title = text
         self.final = {}
         self.done.clear()
         self.events = [e for e in self.events if e["kind"] == "session.created"]
+        if typing_s > 0:
+            await self.event("input.text.start")
+            await asyncio.sleep(typing_s)
         self.asked_t = time.monotonic()
         await self.event("input.text.append", text=text)
         try:

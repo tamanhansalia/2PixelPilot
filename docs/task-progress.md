@@ -27,6 +27,8 @@ The progress records keep action categories in memory. They exclude typed values
 
 The ChatGPT planner processes one batch of commands per view without waiting for trailing text. After opening a destination or submitting a search, the planner can inspect the new screen in place of an unnecessary long wait. Explicit requests to wait are preserved. A verification turn can reuse a completed screen-settling check if no action or new screen change has occurred.
 
+With the ChatGPT plan in Drive or Background on the full screen, the planner's turn is opened while you are still asking: when you begin to talk, and when you type the first character of a request. That turn gets the planner's fixed instructions and nothing else (no screenshot, none of your words, no memory), and waits; your request is then answered in it. On mock mail and task screens with the real Terra Fast planner, 12 runs each, the first action came after a median 1.4 s with a three-second head start and 3.0 s without one; with a head start of one to two seconds, about 2 s. It costs one short model call for a request that had no open turn. A turn nobody used (you stopped typing, or the open microphone heard the room) doubles the pause before the next one, from one minute up to ten. `codex_prime = false` turns it off.
+
 Low-effort Fast mode gives the model 15 seconds for its first batch, then up to 45 seconds on a single recovery attempt if that turn issued no commands. These are model-response limits. A task can involve multiple turns, approvals and page loads.
 
 ### Local replay on December 26

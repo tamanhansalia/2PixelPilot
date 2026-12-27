@@ -129,6 +129,16 @@ KEEP_PREAMBLE = (
     "lines in place of the two example lines and nothing added (the answer is text, then one line per "
     "screenshot that starts with data:image/):\n\n" + KEEP_SCRIPT + "\n\n"
 )
+# A turn opened before the request is known (ChatGPTProvider.prime): the
+# model makes its first tool call and waits there, so the request, when it
+# comes, is only the answer to that call. Nothing of the screen, and none of
+# the user's words, are in it.
+PRIME_TEXT = (
+    "There is no request yet: the user is about to ask for something. There is nothing to look at and "
+    f"nothing to do before that. Call {TOOL_NAME} now with exactly one line, wait 1, and nothing else. "
+    "The answer to that call brings the user's request and the screen."
+)
+PRIME_BUDGET_S = 15.0  # a turn that has not reached its call by then is dropped
 KEEP_NOTE = (
     "2PixelPilot handled your lines. Below is the request and state now, then the screen now. An earlier "
     "request is finished unless the text below still names it.\n\n"
@@ -924,6 +934,14 @@ class CodexConnection:
         self.lock = asyncio.Lock()
         self.client: CodexClient | None = None
         self.live: LiveTurn | None = None
+        # Priming (ChatGPTProvider.prime): one in flight at most; `requests`
+        # counts the steps asked for, so a primed turn that arrives after a
+        # request began is dropped; `primed` is the parked turn no request
+        # has used yet, and `unused` how many of those in a row nobody used.
+        self.priming = False
+        self.requests = 0
+        self.primed: LiveTurn | None = None
+        self.unused = 0
 
     def take(self, client: CodexClient, key: tuple) -> LiveTurn | None:
         """The open turn, when the next step can go on in it. One that
@@ -934,8 +952,13 @@ class CodexConnection:
         if live.timer is not None:
             live.timer.cancel()
             live.timer = None
+        primed, self.primed = live is self.primed, None
         if live.ready(client, key):
+            if primed:
+                self.unused = 0
             return live
+        if primed:
+            self.unused += 1
         live.end()
         return None
 
@@ -949,6 +972,9 @@ class CodexConnection:
     def expire(self, live: LiveTurn) -> None:
         if self.live is live:
             self.live = None
+        if self.primed is live:
+            self.primed = None
+            self.unused += 1
         live.end()
 
     def close(self) -> None:
@@ -1080,6 +1106,67 @@ class ChatGPTProvider:
         """What an open turn was started with: a step that differs gets a new thread."""
         return (self.model, self.effort, self.speed, instructions)
 
+    async def prime(self, system: str) -> bool:
+        """Open the turn the next request will go on in, before the request
+        is known: the user began to talk or opened the request field.
+
+        The turn gets the planner's instructions and PRIME_TEXT, nothing of
+        the screen and none of the user's words. The model makes its first
+        tool call (the line in it is dropped, never run) and the turn is
+        parked there like one a finished step left open: the request's first
+        step is then the answer to that call, with no new thread and turn to
+        start and the instructions already read. True when a turn is parked.
+
+        Never in the way of a request: with a turn already open, or another
+        priming under way, nothing starts; a request that begins before this
+        turn reaches its call goes its own way and this turn is dropped. Any
+        failure is silent: the request then starts as it always did."""
+        conn = self.connection
+        if not self.keep_turn or conn.live is not None or conn.priming:
+            return False
+        conn.priming = True
+        asked = conn.requests
+        live: LiveTurn | None = None
+        try:
+            client = await self._client()
+            instructions, _ = build_input([Message("system", system)], (), keep=True)
+            items = [{"type": "text", "text": PRIME_TEXT, "text_elements": []}]
+            live = await self._open(client, instructions, items)
+            deadline = asyncio.get_running_loop().time() + PRIME_BUDGET_S
+            while True:
+                async with asyncio.timeout_at(deadline):
+                    msg = await live.queue.get()
+                if msg is None:
+                    return False
+                method = msg.get("method")
+                params = msg.get("params") or {}
+                if "id" in msg:  # a request from Codex
+                    if method != "item/tool/call" or params.get("tool") != TOOL_NAME or params.get("namespace"):
+                        await self._deny(client, msg)
+                        return False
+                    live.calls_seen.add(str(params.get("callId") or ""))
+                    live.call = msg  # answered by the request, or closed by end() below
+                    if conn.requests != asked or conn.live is not None or client.closed:
+                        return False  # a request came first and went its own way
+                    conn.park(live)
+                    conn.primed, live = live, None
+                    return True
+                if method == "item/started":
+                    item = params.get("item") or {}
+                    kind = item.get("type")
+                    if kind not in ALLOWED_ITEMS or (kind == "dynamicToolCall" and item.get("tool") != TOOL_NAME):
+                        return False
+                elif method == "thread/tokenUsage/updated":
+                    live.usage(params)
+                elif method == "turn/completed" or (method == "error" and not params.get("willRetry")):
+                    return False
+        except (TimeoutError, ProviderError, OSError):
+            return False
+        finally:
+            conn.priming = False
+            if live is not None:
+                live.end()
+
     async def stream(
         self,
         messages: list[Message],
@@ -1089,11 +1176,12 @@ class ChatGPTProvider:
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
         self.timing = StreamTiming()
+        conn = self.connection
+        conn.requests += 1  # a turn being primed now is too late for this step (prime)
         client = await self._client()
         keep = bool(self.keep_turn and self.single_batch)
         instructions, items = build_input(messages, images, keep=keep)
         step_text = items[-1]["text"]
-        conn = self.connection
         live = conn.take(client, self._key(instructions)) if keep else None
         if live is not None and len(step_text) > KEEP_MAX_TEXT_CHARS:
             live.end()

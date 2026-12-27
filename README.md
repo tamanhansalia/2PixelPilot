@@ -463,6 +463,8 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 | DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
 
+With the ChatGPT plan, the planner's fixed instructions go to OpenAI a moment before your request does: when you begin to talk or type one, so that the model is ready. Nothing of the screen and none of your words are in that; `codex_prime = false` in the config turns it off.
+
 A local model keeps it all on your Mac. Settings > Privacy & Safety switches between the whole screen and Private mode.
 
 ## Safety

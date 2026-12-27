@@ -157,6 +157,8 @@ class HandsFree:
         for event in events:
             if event.kind == "start":
                 self.busy, self.question = s.turn_busy(), s.asking
+                if not self.busy and not self.question:
+                    s.prime_planner()  # someone began to talk: the request can find its turn open
                 if self.use_early and (self.job is None or self.job.done()):
                     # Use the quiet tail to decode locally. EarlyTranscriber throws
                     # away the snapshot if even a soft final word arrives later.

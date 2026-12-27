@@ -290,6 +290,14 @@ class Config:
     # limits new turns per minute, and that made tasks stall. false = a new
     # thread and turn per step, as before.
     codex_keep_turn: bool = True
+    # When the user begins to talk, or opens the request field, the app's
+    # planner opens its Codex turn at once with its instructions only (nothing
+    # of the screen, none of the user's words), so the request finds a turn
+    # that is already waiting: the first action comes about a second sooner.
+    # It costs one short model call per request that had no open turn; after
+    # one that no request used, the next is held back longer each time.
+    # false = the turn opens when the request arrives, as before.
+    codex_prime: bool = True
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for

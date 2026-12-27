@@ -362,7 +362,13 @@ final class AppState: ObservableObject {
     @Published var status: ConnectionStatus = .off
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
-    @Published var draft = ""
+    @Published var draft = "" {
+        didSet {
+            // The first character of a request (the ask bar or the popover):
+            // tell the brain one is coming, never what it says.
+            if oldValue.isEmpty, !draft.isEmpty, status == .connected, disclosureAccepted { session?.typingStarted() }
+        }
+    }
     @Published var listening = false
     @Published var live = false
     @Published private(set) var handsFree = false
