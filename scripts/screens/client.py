@@ -1,0 +1,349 @@
+"""A stand-in for the Mac app, for the screen suite: it speaks the app's wire
+protocol to a real brain, shows it a headless browser page as the screen and
+runs the brain's command lines on that page (screens/chrome.py).
+
+It reports what the app would: Google Chrome in front, the pointer, and the
+focused element. It answers a confirmation the way `approve` says, after
+`approve_after_s`, and counts every one.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import io
+import json
+import secrets
+import struct
+import time
+import uuid
+
+from PIL import Image, ImageChops
+
+from pixelpilot.commands import parse_line
+
+from .chrome import MODS, H, W, Chrome
+
+HEADER = struct.Struct(">BdI")
+# What the Mac app's ax.query answers for the app in front: its windows' named
+# controls, text and rows, by accessibility role, in frame px (the app reads
+# them from the browser's accessibility tree; LiveSupport.swift `collect`).
+# Here the same list is read from the page: a control counts only by its tag
+# or its `role` attribute, as the browser would report it.
+AX_JS = """JSON.stringify((() => {
+  const out = [];
+  const clip = (s) => (s || "").replace(/\\s+/g, " ").trim().slice(0, 120);
+  const roleOf = (e) => {
+    const r = (e.getAttribute("role") || "").toLowerCase(), t = e.tagName, ty = (e.type || "").toLowerCase();
+    if (r === "button" || t === "BUTTON") return "AXButton";
+    if (r === "checkbox" || (t === "INPUT" && ty === "checkbox")) return "AXCheckBox";
+    if (r === "link" || (t === "A" && e.hasAttribute("href"))) return "AXLink";
+    if (r === "menuitem") return "AXMenuItem";
+    if (r === "tab") return "AXRadioButton";
+    if (r === "row" || t === "TR") return "AXRow";
+    if (r === "searchbox" || (t === "INPUT" && ty === "search")) return "AXSearchField";
+    if (t === "INPUT" && ["text", "email", "url", "tel"].includes(ty)) return "AXTextField";
+    if (t === "TEXTAREA" || (e.isContentEditable && !(e.parentElement && e.parentElement.isContentEditable))) return "AXTextArea";
+    if (!e.children.length && clip(e.textContent)) return "AXStaticText";
+    return "";
+  };
+  for (const e of document.querySelectorAll("body *")) {
+    if (out.length >= 300) break;
+    const role = roleOf(e);
+    let leaf = null;
+    if (!role) continue;
+    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    if (r.width <= 1 || r.height <= 1 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
+    if (cs.visibility === "hidden" || cs.display === "none") continue;
+    const el = {role, x: Math.max(0, Math.round(r.left)), y: Math.max(0, Math.round(r.top)), w: Math.round(r.width), h: Math.round(r.height)};
+    const label = clip(e.getAttribute("aria-label") || e.getAttribute("title"));
+    const text = clip(e.textContent);
+    if (role === "AXStaticText") el.value = text;
+    else if (role === "AXTextField" || role === "AXSearchField" || role === "AXTextArea") {
+      if (label) el.label = label;
+      if (e.getAttribute("placeholder")) el.placeholder = clip(e.getAttribute("placeholder"));
+      const v = clip(e.value !== undefined ? e.value : e.textContent);
+      if (v) el.value = v;
+    } else if (role === "AXRow") { if (label) el.label = label; }
+    else if (label || text) {
+      el.title = label || text;
+      if (!e.children.length && text) leaf = {role: "AXStaticText", x: el.x + 2, y: el.y + 2, w: Math.max(2, el.w - 4), h: Math.max(2, el.h - 4), value: text};
+    }
+    else {
+      const row = e.closest("[role=row], tr");
+      if (row) el.ancestor = clip(row.textContent).slice(0, 60);
+    }
+    out.push(el);
+    if (leaf) out.push(leaf);
+  }
+  return out;
+})())"""
+FOCUS_JS = """JSON.stringify((() => {
+  const e = document.activeElement;
+  if (!e || e === document.body) return {role: "AXWebArea", title: document.title};
+  const name = e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.getAttribute("title") || "";
+  if (e.tagName === "INPUT") return {role: /search/i.test(name) ? "AXSearchField" : "AXTextField", title: name};
+  if (e.tagName === "TEXTAREA" || e.isContentEditable) return {role: "AXTextArea", title: name || document.title};
+  return {role: "AXGroup", title: name || document.title};
+})())"""
+
+
+def changed_rect(before: bytes | None, after: bytes) -> list[int]:
+    """[x, y, w, h] of what differs between two frames, [] when nothing does."""
+    if before is None:
+        return [0, 0, W, H]
+    if before == after:
+        return []
+    a, b = Image.open(io.BytesIO(before)).convert("L"), Image.open(io.BytesIO(after)).convert("L")
+    box = ImageChops.difference(a, b).point(lambda v: 255 if v > 24 else 0).getbbox()
+    return [box[0], box[1], box[2] - box[0], box[3] - box[1]] if box else []
+
+
+class SimClient:
+    def __init__(
+        self,
+        chrome: Chrome,
+        port: int,
+        owner_token: str,
+        *,
+        approve: bool = True,
+        approve_after_s: float = 0.0,
+        ax: bool = True,
+    ):
+        self.chrome = chrome
+        self.ax = ax  # answer ax.query with the page's controls, as the Mac app does with Accessibility granted
+        self.port = port
+        self.owner_token = owner_token
+        self.approve = approve
+        self.approve_after_s = approve_after_s
+        self.ws = None
+        self.t0 = time.monotonic()
+        self.seq = 0
+        self.last_jpeg: bytes | None = None
+        self.last_sent = 0.0
+        self.last_cmd = ""
+        self.held = 0  # modifier bits held by `hold`
+        self.events: list[dict] = []  # everything that happened, with times since the request
+        self.asked_t: float | None = None
+        self.done = asyncio.Event()
+        self.final: dict = {}
+        self.title = ""
+        self._send_lock = asyncio.Lock()
+        self._frame_lock = asyncio.Lock()  # a screenshot never overlaps an input: its capture time is true
+        self.ax_queries = 0
+        self._tasks: list[asyncio.Task] = []
+
+    # ------------------------------------------------------------------ wire
+    def now(self) -> float:
+        return time.monotonic() - self.t0
+
+    async def event(self, kind: str, **data) -> None:
+        async with self._send_lock:
+            await self.ws.send(json.dumps(dict(type=kind, id=uuid.uuid4().hex, session="", ts=self.now(), data=data)))
+
+    def note(self, kind: str, **data) -> None:
+        since = None if self.asked_t is None else round(time.monotonic() - self.asked_t, 3)
+        self.events.append({"t": since, "kind": kind, **data})
+
+    async def frame(self, force: bool = False) -> None:
+        """Send the page as it looks now, when it changed (or `force`: a heartbeat)."""
+        async with self._frame_lock:
+            captured = self.now()
+            jpeg = await self.chrome.screenshot()
+            rect = changed_rect(self.last_jpeg, jpeg)
+            if not rect and not force:
+                return
+            self.seq += 1
+            self.last_jpeg = jpeg
+            self.last_sent = time.monotonic()
+            async with self._send_lock:
+                await self.ws.send(HEADER.pack(1, self.now(), self.seq) + jpeg)
+            await self.event(
+                "media.frame.meta",
+                seq=self.seq,
+                width=W,
+                height=H,
+                display=1,
+                scale=1.0,
+                changed_rect=rect,
+                captured=captured,
+            )
+
+    async def state(self) -> None:
+        focus = json.loads(await self.chrome.js(FOCUS_JS))
+        if self.last_cmd:
+            focus["after_cmd"] = self.last_cmd
+        x, y = self.chrome.pointer
+        await self.event(
+            "client.state",
+            held=[],
+            frontmost_app="Google Chrome",
+            frontmost_bundle="com.google.Chrome",
+            pointer={"x": round(x), "y": round(y)},
+            drive_consent=True,
+            ax_focus=focus,
+        )
+
+    async def capture_loop(self) -> None:
+        """About 4 frames a second while the page changes, a heartbeat every 2 s."""
+        while True:
+            await asyncio.sleep(0.25)
+            try:
+                await self.frame(force=time.monotonic() - self.last_sent >= 2.0)
+            except Exception:
+                return
+
+    # -------------------------------------------------------------- commands
+    async def run_line(self, line: str) -> tuple[bool, str]:
+        cmd = parse_line(line)
+        verb, a = getattr(cmd, "verb", None), getattr(cmd, "args", {})
+        c = self.chrome
+        if verb is None:
+            return False, "bad_command"
+        if verb == "click":
+            await c.click(a["x"], a["y"], a.get("button", "left"), a.get("count", 1), self.held)
+        elif verb == "double":
+            await c.click(a["x"], a["y"], "left", 2, self.held)
+        elif verb == "move":
+            await c.move(a["x"], a["y"])
+        elif verb == "drag":
+            await c.drag(a["x1"], a["y1"], a["x2"], a["y2"])
+        elif verb == "scroll":
+            await c.scroll(a["x"], a["y"], a.get("dx", 0), a.get("dy", 0))
+        elif verb == "type":
+            await c.type(a["text"])
+        elif verb == "press":
+            await c.press(list(a["keys"]), self.held)
+        elif verb in ("hold", "release"):
+            key = a.get("key")
+            if key in MODS:
+                self.held = self.held | MODS[key] if verb == "hold" else self.held & ~MODS[key]
+            elif key == "all":
+                self.held = 0
+        elif verb == "wait":
+            await asyncio.sleep(min(a.get("ms", 0), 10000) / 1000)
+        elif verb == "open":
+            pass  # the page under test is already open and in front
+        # Everything else (drawings, say, note, done, copy) changes nothing in the page.
+        return True, ""
+
+    async def on_commands(self, data: dict) -> None:
+        for c in data.get("cmds", []):
+            line = c["line"]
+            async with self._frame_lock:
+                ok, error = await self.run_line(line)
+                at = self.now()
+            self.last_cmd = c["cmd_id"]
+            self.note("command", line=line, ok=ok)
+            result = dict(cmd_id=c["cmd_id"], ok=ok, at=at)
+            if error:
+                result["error"] = error
+            await self.event("computer.command.results", results=[result])
+            await asyncio.sleep(0.03)  # let the page paint what the input did
+            await self.frame()
+            await self.state()
+
+    async def on_confirm(self, data: dict) -> None:
+        self.note("confirm", summary=data.get("summary", ""), approved=self.approve)
+        if self.approve_after_s:
+            await asyncio.sleep(self.approve_after_s)
+        await self.event("confirm.reply", confirm_id=data["confirm_id"], approved=self.approve)
+
+    # ------------------------------------------------------------------ life
+    async def connect(self, mode: str = "drive") -> None:
+        from websockets.asyncio.client import connect
+
+        self.ws = await connect(f"ws://127.0.0.1:{self.port}/v1/session", max_size=16 << 20)
+        nonce = secrets.token_hex(24)
+        proof = hmac.new(
+            self.owner_token.encode(), f"pixelpilot owner app\n{nonce}".encode(), hashlib.sha256
+        ).hexdigest()
+        await self.event(
+            "session.create",
+            client="screen-suite",
+            displays=[{"id": 1, "width_pt": W, "height_pt": H, "scale": 1.0, "origin": [0, 0]}],
+            modes=["dry-run", "background", "drive", "guide"],
+            mode=mode,
+            input_backend="sim",
+            capabilities=["ax.query", "ax.elements", "draw", "memory"],
+            drive_consent=True,
+            capture="screen",
+            platform="macos",
+            owner_nonce=nonce,
+            owner_proof=proof,
+        )
+        self._tasks.append(asyncio.create_task(self.read_loop()))
+        async with asyncio.timeout(10):
+            while not any(e["kind"] == "session.created" for e in self.events):
+                await asyncio.sleep(0.02)
+        await self.event("memory.set", text="", enabled=True)  # as the app does once the user accepted
+        await self.frame(force=True)
+        await self.state()
+        self._tasks.append(asyncio.create_task(self.capture_loop()))
+
+    async def read_loop(self) -> None:
+        try:
+            async for raw in self.ws:
+                if isinstance(raw, bytes):
+                    continue
+                msg = json.loads(raw)
+                kind, data = msg["type"], msg.get("data") or {}
+                if kind == "session.created":
+                    self.note(
+                        kind,
+                        owner=bool(data.get("owner_proof")),
+                        provider=data.get("provider"),
+                        decider=data.get("decider"),
+                    )
+                elif kind == "computer.commands":
+                    await self.on_commands(data)
+                elif kind == "confirm.request":
+                    self._tasks.append(asyncio.create_task(self.on_confirm(data)))
+                elif kind == "ax.query":
+                    self.ax_queries += 1
+                    t0 = time.monotonic()
+                    async with self._frame_lock:
+                        els = json.loads(await self.chrome.js(AX_JS)) if self.ax else []
+                    self.note("ax", elements=len(els), ms=round((time.monotonic() - t0) * 1000))
+                    await self.event(
+                        "ax.result", query_id=data["query_id"], app="Google Chrome", elements=els, frame=[W, H]
+                    )
+                elif kind == "say":
+                    self.note("say", text=data.get("text", ""))
+                elif kind == "computer.label.updated":
+                    self.note("label", label=data.get("label"), detail=data.get("detail"))
+                elif kind == "error":
+                    self.note("error", code=data.get("code"), message=data.get("message"))
+                elif kind == "task.updated":
+                    if data.get("title") == self.title and data.get("state") in ("done", "stopped"):
+                        self.final = data
+                        self.note("task", state=data.get("state"), notes=data.get("notes"))
+                        self.done.set()
+        except Exception as exc:
+            self.note("closed", why=f"{type(exc).__name__}: {exc}"[:200])
+            self.done.set()
+
+    async def ask(self, text: str, timeout: float = 150.0) -> dict:
+        """Type one request and wait for its task to end."""
+        self.title = text
+        self.final = {}
+        self.done.clear()
+        self.events = [e for e in self.events if e["kind"] == "session.created"]
+        self.asked_t = time.monotonic()
+        await self.event("input.text.append", text=text)
+        try:
+            async with asyncio.timeout(timeout):
+                await self.done.wait()
+        except TimeoutError:
+            self.note("timeout")
+        return self.final
+
+    async def close(self) -> None:
+        for t in self._tasks:
+            t.cancel()
+        if self.ws is not None:
+            try:
+                await self.ws.close()
+            except Exception:
+                pass

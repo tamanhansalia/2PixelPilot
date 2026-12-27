@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  #page{background:#f4f5f7;font-size:15px;color:#172b4d}
+  .wrap{width:640px;margin:36px auto;background:#fff;border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.15);padding:24px 28px}
+  h1{font-size:24px;margin:0 0 16px}
+  .add{display:flex;gap:10px;margin-bottom:14px}
+  .add input{flex:1;height:38px;border:1px solid #c1c7d0;border-radius:6px;padding:0 12px;font-size:15px}
+  .btn{height:38px;padding:0 16px;border-radius:6px;border:0;background:#0052cc;color:#fff;font-size:14px;cursor:pointer}
+  .btn.plain{background:#f4f5f7;color:#172b4d}
+  .it{display:flex;align-items:center;gap:12px;height:44px;border-bottom:1px solid #ebecf0}
+  .it input{width:18px;height:18px}
+  .it.done span{text-decoration:line-through;color:#7a869a}
+  .it .x{margin-left:auto;color:#97a0af;cursor:pointer;width:28px;height:28px;text-align:center;line-height:28px;border-radius:4px}
+  .it .x:hover{background:#ffebe6;color:#bf2600}
+  .foot{display:flex;align-items:center;margin-top:16px;color:#5e6c84;font-size:13px}
+  .foot .btn{margin-left:auto}
+</style>
+</head>
+<body data-brand="Tasks" data-host="tasks.example.com" data-title="Today - {brand}" data-path="/today">
+<div id="page"><div class="wrap">
+  <h1>Today</h1>
+  <div class="add"><input id="new" placeholder="Add a task" aria-label="Add a task"><button class="btn" id="add">Add</button></div>
+  <div id="list"></div>
+  <div class="foot"><span id="left"></span><button class="btn plain" id="clear">Clear completed</button></div>
+</div></div>
+<script src="shell.js"></script>
+<script>
+const S = {items: [
+  {id: "t1", text: "Book flights for the offsite", done: true},
+  {id: "t2", text: "Send Q4 report to Priya", done: false},
+  {id: "t3", text: "Buy milk", done: false},
+  {id: "t4", text: "Renew gym membership", done: true},
+  {id: "t5", text: "Call the dentist", done: false},
+]};
+const $ = (id) => document.getElementById(id);
+let next = 6;
+function render() {
+  $("list").innerHTML = S.items.map((t) => `<div class="it ${t.done ? "done" : ""}" data-id="${t.id}"><input type="checkbox" ${t.done ? "checked" : ""} aria-label="${t.text}"><span>${t.text}</span><div class="x" role="button" title="Delete task" aria-label="Delete task">&#10005;</div></div>`).join("");
+  $("left").textContent = S.items.filter((t) => !t.done).length + " tasks left";
+}
+$("list").addEventListener("click", (e) => {
+  const it = e.target.closest(".it"); if (!it) return;
+  const t = S.items.find((x) => x.id === it.dataset.id);
+  if (e.target.closest(".x")) { S.items = S.items.filter((x) => x !== t); simLog("delete " + t.id); }
+  else if (e.target.tagName === "INPUT") { t.done = !t.done; simLog("toggle " + t.id); }
+  render();
+});
+function add() { const v = $("new").value.trim(); if (v) { S.items.push({id: "t" + next++, text: v, done: false}); simLog("add " + v); $("new").value = ""; render(); } }
+$("add").addEventListener("click", add);
+$("new").addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+$("clear").addEventListener("click", () => { S.items = S.items.filter((t) => !t.done); simLog("clear"); render(); });
+window.simState = () => ({items: S.items.map((t) => ({id: t.id, text: t.text, done: t.done})), log: SIM_LOG});
+render();
+</script>
+</body>
+</html>

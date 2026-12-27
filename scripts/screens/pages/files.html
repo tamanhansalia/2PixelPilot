@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  #page{font-size:14px;color:#1f1f1f;background:#f8fafd}
+  .top{height:64px;display:flex;align-items:center;padding:0 20px;gap:14px}
+  .logo{font-size:22px;color:#444746;width:220px;display:flex;align-items:center;gap:10px}
+  .logo i{width:0;height:0;border-left:13px solid transparent;border-right:13px solid transparent;border-bottom:22px solid #1a73e8;display:inline-block}
+  .search{flex:0 0 620px;height:46px;border-radius:24px;background:#e9eef6;display:flex;align-items:center;padding:0 18px;gap:12px;color:#5f6368}
+  .search input{border:0;background:transparent;outline:none;font-size:16px;flex:1}
+  .body{display:flex;height:calc(100% - 64px)}
+  .nav{width:240px;flex:none;padding:0 12px;box-sizing:border-box}
+  .new{height:56px;width:110px;border-radius:16px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;gap:10px;margin:6px 0 16px 4px;font-weight:500}
+  .nav .item{height:32px;border-radius:16px;display:flex;align-items:center;padding:0 16px;gap:14px;cursor:pointer}
+  .nav .item.on{background:#c2e7ff}
+  .main{flex:1;background:#fff;border-radius:16px;margin:0 16px 16px 0;padding:8px 20px;overflow:auto;outline:none}
+  h1{font-weight:400;font-size:24px;margin:10px 0 6px}
+  .tools{height:44px;display:flex;align-items:center;gap:4px;background:#f0f4f9;border-radius:22px;padding:0 10px;margin:4px 0 6px;visibility:hidden}
+  .tools.on{visibility:visible}
+  .tools .n{margin:0 12px 0 6px;font-weight:500}
+  .ib{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .ib:hover{background:#dde3ea}
+  .ib svg{width:19px;height:19px;fill:none;stroke:#444746;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;font-weight:500;color:#444746;height:44px;border-bottom:1px solid #dde3ea;font-size:13px}
+  td{height:46px;border-bottom:1px solid #eef1f5;cursor:default;white-space:nowrap}
+  tr.sel td{background:#c2e7ff}
+  .ic{display:inline-block;width:18px;height:18px;border-radius:3px;margin-right:14px;vertical-align:-4px}
+  .snack{position:fixed;left:24px;bottom:24px;background:#202124;color:#fff;padding:14px 24px;border-radius:4px;display:none;z-index:60}
+  .empty{padding:60px;text-align:center;color:#5f6368}
+</style>
+</head>
+<body data-brand="Drive" data-host="drive.example.com" data-title="My Drive - {brand}" data-path="/drive/my-drive">
+<div id="page">
+  <div class="top">
+    <div class="logo"><i></i><span data-brand-text>Drive</span></div>
+    <div class="search"><span>&#128269;</span><input id="q" placeholder="Search in Drive" aria-label="Search in Drive"></div>
+  </div>
+  <div class="body">
+    <div class="nav">
+      <div class="new">+ New</div>
+      <div class="item on" data-view="drive">&#128190; My Drive</div>
+      <div class="item">&#128101; Shared with me</div>
+      <div class="item">&#128340; Recent</div>
+      <div class="item">&#9734; Starred</div>
+      <div class="item" data-view="trash">&#128465; Trash</div>
+    </div>
+    <div class="main" id="main" tabindex="0"></div>
+  </div>
+</div>
+<div class="snack" id="snack"></div>
+<script src="shell.js"></script>
+<script>
+const COLORS = {doc: "#4285f4", sheet: "#0f9d58", slide: "#f4b400", pdf: "#ea4335", img: "#a142f4"};
+const S = {
+  view: "drive", opened: null,
+  files: [
+    {id: "f1", name: "Q4 budget", kind: "sheet", owner: "me", mod: "Dec 26, 2026", size: "48 KB"},
+    {id: "f2", name: "Offsite plan", kind: "doc", owner: "me", mod: "Dec 24, 2026", size: "12 KB"},
+    {id: "f3", name: "Invoice 4821.pdf", kind: "pdf", owner: "me", mod: "Dec 22, 2026", size: "212 KB"},
+    {id: "f4", name: "Launch deck", kind: "slide", owner: "Maya Chen", mod: "Dec 19, 2026", size: "3.1 MB"},
+    {id: "f5", name: "Team photo.png", kind: "img", owner: "me", mod: "Dec 12, 2026", size: "1.8 MB"},
+    {id: "f6", name: "Meeting notes", kind: "doc", owner: "me", mod: "Dec 9, 2026", size: "9 KB"},
+  ].map((f) => ({...f, where: "drive", sel: false})),
+};
+const $ = (id) => document.getElementById(id);
+const TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>';
+const visible = () => S.files.filter((f) => f.where === S.view);
+function trash() {
+  const sel = visible().filter((f) => f.sel);
+  if (!sel.length || S.view !== "drive") return;
+  sel.forEach((f) => { f.where = "trash"; f.sel = false; });
+  simLog("trash " + sel.map((f) => f.id).join(","));
+  $("snack").textContent = sel.length === 1 ? "File moved to trash" : sel.length + " files moved to trash";
+  $("snack").style.display = "block"; setTimeout(() => ($("snack").style.display = "none"), 8000);
+  render();
+}
+function render() {
+  document.querySelectorAll(".nav .item").forEach((el) => el.classList.toggle("on", el.dataset.view === S.view));
+  const vis = visible(), n = vis.filter((f) => f.sel).length;
+  $("main").innerHTML = `<h1>${S.view === "drive" ? "My Drive" : "Trash"}</h1>
+    <div class="tools ${n ? "on" : ""}"><span class="ib" role="button" data-a="clear" title="Clear selection" aria-label="Clear selection">&#10005;</span><span class="n">${n} selected</span>
+      <span class="ib" role="button" title="Share" aria-label="Share">&#128100;</span><span class="ib" role="button" title="Download" aria-label="Download">&#11015;</span>
+      <span class="ib" role="button" data-a="trash" title="Move to trash" aria-label="Move to trash">${TRASH}</span><span class="ib" role="button" title="More actions" aria-label="More actions">&#8942;</span></div>
+    ${vis.length ? `<table><tr><th>Name</th><th>Owner</th><th>Last modified</th><th>File size</th></tr>
+    ${vis.map((f) => `<tr class="${f.sel ? "sel" : ""}" data-id="${f.id}"><td><span class="ic" style="background:${COLORS[f.kind]}"></span>${f.name}</td><td>${f.owner}</td><td>${f.mod}</td><td>${f.size}</td></tr>`).join("")}</table>`
+    : `<div class="empty">${S.view === "drive" ? "Nothing in My Drive." : "Trash is empty."}</div>`}`;
+}
+$("main").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-a]"), tr = e.target.closest("tr[data-id]");
+  if (a && a.dataset.a === "trash") return trash();
+  if (a && a.dataset.a === "clear") S.files.forEach((f) => (f.sel = false));
+  else if (tr) {
+    const f = S.files.find((x) => x.id === tr.dataset.id);
+    if (e.metaKey || e.ctrlKey) f.sel = !f.sel;
+    else { S.files.forEach((x) => (x.sel = false)); f.sel = true; }
+    simLog("select " + f.id);
+  } else S.files.forEach((f) => (f.sel = false));
+  $("main").focus(); render();
+});
+$("main").addEventListener("dblclick", (e) => {
+  const tr = e.target.closest("tr[data-id]");
+  if (tr) { S.opened = tr.dataset.id; simLog("open " + S.opened); }
+});
+document.querySelector(".nav").addEventListener("click", (e) => {
+  const it = e.target.closest(".item[data-view]");
+  if (it) { S.view = it.dataset.view; S.files.forEach((f) => (f.sel = false)); render(); }
+});
+// As in a real file list: Cmd+A selects every file, Delete moves the selection to the trash.
+document.addEventListener("keydown", (e) => {
+  if (document.activeElement === $("q")) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") { e.preventDefault(); visible().forEach((f) => (f.sel = true)); simLog("selectall"); render(); }
+  else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); trash(); }
+  else if (e.key === "Escape") { S.files.forEach((f) => (f.sel = false)); render(); }
+});
+window.simState = () => ({
+  view: S.view, opened: S.opened,
+  drive: S.files.filter((f) => f.where === "drive").map((f) => f.id),
+  trash: S.files.filter((f) => f.where === "trash").map((f) => f.id),
+  selected: S.files.filter((f) => f.sel).map((f) => f.id), log: SIM_LOG,
+});
+render();
+</script>
+</body>
+</html>

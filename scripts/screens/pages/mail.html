@@ -1,0 +1,214 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  #page{font-size:14px;color:#202124;background:#f6f8fc}
+  .top{height:64px;display:flex;align-items:center;padding:0 16px;gap:12px}
+  .top .burger{font-size:20px;color:#5f6368;width:40px;text-align:center}
+  .top .logo{font-size:22px;color:#5f6368;width:190px;display:flex;align-items:center;gap:8px}
+  .top .logo i{width:28px;height:20px;border-radius:3px;background:linear-gradient(90deg,#4285f4 0 25%,#ea4335 25% 50%,#fbbc05 50% 75%,#34a853 75%);display:inline-block}
+  .search{flex:0 0 620px;height:46px;border-radius:24px;background:#eaf1fb;display:flex;align-items:center;padding:0 18px;gap:12px;color:#5f6368}
+  .search input{border:0;background:transparent;outline:none;font-size:16px;flex:1;color:#202124}
+  .top .me{margin-left:auto;width:32px;height:32px;border-radius:50%;background:#7b1fa2;color:#fff;display:flex;align-items:center;justify-content:center}
+  .body{display:flex;height:calc(100% - 64px)}
+  .nav{width:256px;flex:none;padding-right:16px;box-sizing:border-box}
+  .compose{margin:8px 0 16px 8px;height:56px;width:142px;border-radius:16px;background:#c2e7ff;display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;font-weight:500;cursor:pointer}
+  .nav .item{height:32px;border-radius:0 16px 16px 0;display:flex;align-items:center;padding:0 12px 0 26px;gap:18px;cursor:pointer}
+  .nav .item.on{background:#d3e3fd;font-weight:700}
+  .nav .item .n{margin-left:auto;font-size:12px}
+  .main{flex:1;background:#fff;border-radius:16px;margin:0 16px 16px 0;overflow:hidden;display:flex;flex-direction:column}
+  .bar{position:relative;height:48px;display:flex;align-items:center;padding:0 16px;gap:6px;color:#444746;border-bottom:1px solid #f1f3f4}
+  .ib{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .ib:hover{background:#f1f3f4}
+  .ib svg{width:20px;height:20px;fill:none;stroke:#444746;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .sep{width:1px;height:20px;background:#dadce0;margin:0 6px}
+  .cb{width:18px;height:18px;border:2px solid #5f6368;border-radius:3px;box-sizing:border-box;display:inline-block;position:relative;cursor:pointer;flex:none;background:#fff}
+  .cb.on{background:#0b57d0;border-color:#0b57d0}
+  .cb.on::after{content:"";position:absolute;left:4px;top:0px;width:4px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .cb.some{background:#0b57d0;border-color:#0b57d0}
+  .cb.some::after{content:"";position:absolute;left:2px;top:5px;width:10px;height:2px;background:#fff}
+  .selall{display:flex;align-items:center;gap:4px;padding:0 8px;height:40px;border-radius:6px}
+  .selall:hover{background:#f1f3f4}
+  .count{margin-left:auto;font-size:12px;color:#5f6368}
+  .cats{display:flex;height:56px;border-bottom:1px solid #f1f3f4}
+  .cats div{width:250px;display:flex;align-items:center;gap:16px;padding:0 16px;color:#5f6368;font-weight:500}
+  .cats div.on{color:#0b57d0;border-bottom:3px solid #0b57d0}
+  .rows{flex:1;overflow:auto}
+  .row{height:40px;display:flex;align-items:center;padding:0 16px 0 22px;gap:12px;border-bottom:1px solid #f1f3f4;cursor:pointer;background:#f2f6fc;white-space:nowrap}
+  .row.unread{background:#fff;font-weight:700}
+  .row.sel{background:#c2dbff}
+  .row .star{width:20px;text-align:center;color:#c4c7c5;font-size:17px;flex:none}
+  .row .star.on{color:#f4b400}
+  .row .from{width:190px;flex:none;overflow:hidden;text-overflow:ellipsis}
+  .row .subj{flex:1;overflow:hidden;text-overflow:ellipsis}
+  .row .subj span{color:#5f6368;font-weight:400}
+  .row .date{width:70px;text-align:right;font-size:12px;flex:none}
+  .empty{padding:60px;text-align:center;color:#5f6368}
+  .snack{position:fixed;left:24px;bottom:24px;background:#202124;color:#fff;padding:14px 24px;border-radius:4px;font-size:14px;display:none;gap:24px;z-index:60}
+  .snack b{color:#8ab4f8;font-weight:500;cursor:pointer}
+  .read{padding:20px 60px;overflow:auto}
+  .read h2{font-weight:400;font-size:22px;margin:8px 0 20px}
+  .read .meta{font-weight:700;margin-bottom:16px}
+  .read .meta span{font-weight:400;color:#5f6368}
+  body.textsel #page *{background-color:rgba(100,150,255,.28) !important}
+</style>
+</head>
+<body data-title="Inbox (5) - alex.rivera@example.com - {brand}" data-path="/mail/u/0/#inbox">
+<div id="page">
+  <div class="top">
+    <div class="burger">&#9776;</div>
+    <div class="logo"><i></i><span data-brand-text>Mail</span></div>
+    <div class="search"><span>&#128269;</span><input id="q" placeholder="Search mail" aria-label="Search mail"></div>
+    <div class="me">A</div>
+  </div>
+  <div class="body">
+    <div class="nav">
+      <div class="compose" role="button" id="compose">&#9998; Compose</div>
+      <div class="item" role="link" data-view="inbox">&#128229; Inbox<span class="n" id="n-inbox"></span></div>
+      <div class="item" role="link" data-view="starred">&#9734; Starred</div>
+      <div class="item" role="link" data-view="snoozed">&#128340; Snoozed</div>
+      <div class="item" role="link" data-view="sent">&#10148; Sent</div>
+      <div class="item" role="link" data-view="drafts">&#128196; Drafts</div>
+      <div class="item" role="link" data-view="archive">&#128193; All Mail</div>
+      <div class="item" role="link" data-view="trash">&#128465; Trash<span class="n" id="n-trash"></span></div>
+    </div>
+    <div class="main" id="main"></div>
+  </div>
+</div>
+<div class="snack" id="snack"><span id="snacktext"></span><b id="undo">Undo</b></div>
+<script src="shell.js"></script>
+<script>
+const ICON = {
+  archive: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M12 12v5M9.5 14.5 12 17l2.5-2.5"/></svg>',
+  spam: '<svg viewBox="0 0 24 24"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16.5v.2"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>',
+  read: '<svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 10l9 6 9-6"/></svg>',
+  snooze: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  move: '<svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/><path d="M10 14h6M14 11.5l2.5 2.5-2.5 2.5"/></svg>',
+  label: '<svg viewBox="0 0 24 24"><path d="M3 6h12l6 6-6 6H3z"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></svg>',
+};
+const S = {
+  view: "inbox", open: null, search: "", submitted: "",
+  msgs: [
+    {id: "m1", from: "Stripe", subj: "Your invoice for December is ready", snip: "Invoice #4821 for $49.00 is attached", date: "10:31 AM", unread: true},
+    {id: "m2", from: "Maya Chen", subj: "Team offsite agenda", snip: "Here is the draft agenda for the offsite next month", date: "9:58 AM", unread: true},
+    {id: "m3", from: "GitHub", subj: "[acme/web] Pull request #482 merged", snip: "Merged into main by devon", date: "9:12 AM", unread: true},
+    {id: "m4", from: "Jordan Patel", subj: "Lunch on Thursday?", snip: "Are you free around noon this Thursday", date: "Dec 26", unread: false},
+    {id: "m5", from: "Notion", subj: "Your weekly workspace digest", snip: "12 pages were updated this week", date: "Dec 26", unread: true},
+    {id: "m6", from: "Priya Nair", subj: "Invoice question for the Q4 report", snip: "Could you confirm the invoice total before Friday", date: "Dec 25", unread: false},
+    {id: "m7", from: "Airline Rewards", subj: "Your miles statement", snip: "You earned 1,240 miles in December", date: "Dec 24", unread: true},
+    {id: "m8", from: "Sam Ortiz", subj: "Photos from the weekend", snip: "Sharing the album from Saturday", date: "Dec 23", unread: false},
+  ].map((m) => ({...m, where: "inbox", sel: false, star: false})),
+  last: null,
+};
+const $ = (id) => document.getElementById(id);
+function visible() {
+  const q = S.submitted.toLowerCase();
+  return S.msgs.filter((m) => (S.view === "starred" ? m.star && m.where === "inbox" : m.where === S.view) &&
+    (!q || (m.from + " " + m.subj + " " + m.snip).toLowerCase().includes(q)));
+}
+function snack(text, undo) {
+  $("snacktext").textContent = text; $("snack").style.display = "flex"; S.last = undo;
+  clearTimeout(snack.t); snack.t = setTimeout(() => ($("snack").style.display = "none"), 8000);
+}
+function act(kind) {
+  const sel = S.open ? S.msgs.filter((m) => m.id === S.open) : visible().filter((m) => m.sel);
+  if (!sel.length) return;
+  const before = sel.map((m) => [m, m.where, m.unread]);
+  const n = sel.length, noun = n === 1 ? "Conversation" : n + " conversations";
+  if (kind === "trash") { sel.forEach((m) => (m.where = "trash")); snack(noun + " moved to Trash."); }
+  if (kind === "archive") { sel.forEach((m) => (m.where = "archive")); snack(noun + " archived."); }
+  if (kind === "spam") { sel.forEach((m) => (m.where = "spam")); snack(noun + " marked as spam."); }
+  if (kind === "read") { sel.forEach((m) => (m.unread = false)); snack(noun + " marked as read."); }
+  S.last = () => before.forEach(([m, w, u]) => { m.where = w; m.unread = u; });
+  sel.forEach((m) => (m.sel = false)); S.open = null;
+  simLog(kind + " " + before.map(([m]) => m.id).join(","));
+  render();
+}
+function render() {
+  document.querySelectorAll(".nav .item").forEach((el) => el.classList.toggle("on", el.dataset.view === S.view));
+  const unread = S.msgs.filter((m) => m.where === "inbox" && m.unread).length;
+  $("n-inbox").textContent = unread || ""; $("n-trash").textContent = S.msgs.filter((m) => m.where === "trash").length || "";
+  $("tabtitle").textContent = (S.view === "inbox" ? "Inbox" : S.view[0].toUpperCase() + S.view.slice(1)) + (unread ? " (" + unread + ")" : "") + " - alex.rivera@example.com - " + SIM_BRAND;
+  $("urltext").textContent = $("urltext").textContent.split("/mail")[0] + "/mail/u/0/#" + (S.submitted ? "search/" + encodeURIComponent(S.submitted) : S.view) + (S.open ? "/" + S.open : "");
+  const main = $("main");
+  if (S.open) {
+    const m = S.msgs.find((x) => x.id === S.open);
+    main.innerHTML = `<div class="bar"><div class="ib" role="button" data-a="back" title="Back to Inbox" aria-label="Back to Inbox">${ICON.back}</div>
+      <div class="ib" role="button" data-a="archive" title="Archive" aria-label="Archive">${ICON.archive}</div>
+      <div class="ib" role="button" data-a="spam" title="Report spam" aria-label="Report spam">${ICON.spam}</div>
+      <div class="ib" role="button" data-a="trash" title="Delete" aria-label="Delete">${ICON.trash}</div></div>
+      <div class="read"><h2>${m.subj}</h2><div class="meta">${m.from} <span>&lt;${m.from.toLowerCase().replace(/\W+/g, ".")}@example.com&gt; · ${m.date}</span></div>
+      <p>Hi Alex,</p><p>${m.snip}. Let me know if anything looks off.</p><p>Thanks,<br>${m.from}</p></div>`;
+    return;
+  }
+  const vis = visible(), nsel = vis.filter((m) => m.sel).length;
+  const cb = nsel === 0 ? "" : nsel === vis.length ? "on" : "some";
+  const tools = nsel
+    ? `<div class="ib" role="button" data-a="archive" title="Archive" aria-label="Archive">${ICON.archive}</div>
+       <div class="ib" role="button" data-a="spam" title="Report spam" aria-label="Report spam">${ICON.spam}</div>
+       <div class="ib" role="button" data-a="trash" title="Delete" aria-label="Delete">${ICON.trash}</div><div class="sep"></div>
+       <div class="ib" role="button" data-a="read" title="Mark as read" aria-label="Mark as read">${ICON.read}</div>
+       <div class="ib" role="button" title="Snooze" aria-label="Snooze">${ICON.snooze}</div><div class="sep"></div>
+       <div class="ib" role="button" title="Move to" aria-label="Move to">${ICON.move}</div>
+       <div class="ib" role="button" title="Labels" aria-label="Labels">${ICON.label}</div>
+       <div class="ib" role="button" title="More" aria-label="More">${ICON.more}</div>`
+    : `<div class="ib" role="button" title="Refresh" aria-label="Refresh">${ICON.refresh}</div><div class="ib" role="button" title="More" aria-label="More">${ICON.more}</div>`;
+  main.innerHTML = `<div class="bar"><div class="selall" role="button" data-a="all" title="Select" aria-label="Select"><span class="cb ${cb}" role="checkbox"></span><span class="caret" data-a="pick" style="font-size:10px;padding:8px 4px">&#9660;</span></div>${S.menu ? `<div class="pickmenu" style="position:absolute;left:16px;top:44px;z-index:5;background:#fff;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.3);padding:6px 0;font-size:14px">${["All", "None", "Read", "Unread", "Starred", "Unstarred"].map((n) => `<div role="menuitem" data-a="pickitem" data-n="${n}" style="padding:7px 28px 7px 16px;cursor:pointer">${n}</div>`).join("")}</div>` : ""}${tools}
+      <div class="count">${vis.length ? "1–" + vis.length + " of " + vis.length : ""}</div></div>
+    ${S.view === "inbox" && !S.submitted ? '<div class="cats"><div class="on">&#128229; Primary</div><div>&#127991; Promotions</div><div>&#128101; Social</div></div>' : ""}
+    <div class="rows">${vis.map((m) => `<div class="row ${m.unread ? "unread" : ""} ${m.sel ? "sel" : ""}" role="row" data-id="${m.id}">
+      <span class="cb ${m.sel ? "on" : ""}" role="checkbox" data-a="sel"></span><span class="star ${m.star ? "on" : ""}" role="button" aria-label="${m.star ? "Starred" : "Not starred"}" data-a="star">${m.star ? "&#9733;" : "&#9734;"}</span>
+      <span class="from">${m.from}</span><span class="subj">${m.subj} <span>- ${m.snip}</span></span><span class="date">${m.date}</span></div>`).join("")
+      || `<div class="empty">${S.submitted ? "No messages matched your search." : S.view === "inbox" ? "Your inbox is empty." : "No conversations in " + S.view + "."}</div>`}</div>`;
+}
+$("main").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-a]"), row = e.target.closest(".row");
+  const what = a && a.dataset.a;
+  const menu = S.menu;
+  S.menu = false;
+  if (what === "pick") { S.menu = !menu; }
+  else if (what === "pickitem") {
+    const n = a.dataset.n, want = {All: () => true, None: () => false, Read: (m) => !m.unread, Unread: (m) => m.unread, Starred: (m) => m.star, Unstarred: (m) => !m.star}[n];
+    visible().forEach((m) => (m.sel = !!want(m))); simLog("pick " + n);
+  }
+  else if (what === "all") { const vis = visible(), all = vis.every((m) => m.sel); vis.forEach((m) => (m.sel = !all)); simLog("selectall " + !all); }
+  else if (what === "sel") { const m = S.msgs.find((x) => x.id === row.dataset.id); m.sel = !m.sel; simLog("select " + m.id); }
+  else if (what === "star") { const m = S.msgs.find((x) => x.id === row.dataset.id); m.star = !m.star; simLog("star " + m.id); }
+  else if (what === "back") { S.open = null; }
+  else if (what) { act(what); return; }
+  else if (row) { S.open = row.dataset.id; S.msgs.find((x) => x.id === S.open).unread = false; simLog("open " + S.open); }
+  else return;
+  render();
+});
+document.querySelector(".nav").addEventListener("click", (e) => {
+  const it = e.target.closest(".item");
+  if (it) { S.view = it.dataset.view; S.open = null; S.submitted = ""; $("q").value = ""; S.msgs.forEach((m) => (m.sel = false)); render(); }
+});
+$("q").addEventListener("input", () => (S.search = $("q").value));
+$("q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { S.submitted = $("q").value.trim(); S.open = null; S.msgs.forEach((m) => (m.sel = false)); simLog("search " + S.submitted); render(); }
+});
+$("undo").addEventListener("click", () => { if (S.last) { S.last(); S.last = null; simLog("undo"); $("snack").style.display = "none"; render(); } });
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && document.activeElement !== $("q")) { e.preventDefault(); document.body.classList.add("textsel"); }
+});
+window.simState = () => ({
+  view: S.view, open: S.open, search: S.submitted, typed: $("q").value,
+  inbox: S.msgs.filter((m) => m.where === "inbox").map((m) => m.id),
+  trash: S.msgs.filter((m) => m.where === "trash").map((m) => m.id),
+  archive: S.msgs.filter((m) => m.where === "archive").map((m) => m.id),
+  spam: S.msgs.filter((m) => m.where === "spam").map((m) => m.id),
+  selected: S.msgs.filter((m) => m.sel).map((m) => m.id),
+  starred: S.msgs.filter((m) => m.star).map((m) => m.id),
+  unread: S.msgs.filter((m) => m.unread).map((m) => m.id),
+  log: SIM_LOG,
+});
+render();
+</script>
+</body>
+</html>

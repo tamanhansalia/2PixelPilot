@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  #page{background:#f9fbfd;font-size:14px;color:#202124}
+  .head{height:64px;display:flex;align-items:center;padding:0 16px;gap:12px}
+  .head i{width:26px;height:34px;border-radius:3px;background:#4285f4;display:inline-block}
+  .head .t{font-size:18px} .head .m{font-size:13px;color:#444746;display:flex;gap:14px;margin-top:2px}
+  .tb{height:40px;margin:0 16px;border-radius:20px;background:#edf2fa;display:flex;align-items:center;padding:0 18px;gap:18px;color:#444746}
+  .paper{width:816px;min-height:520px;margin:18px auto;background:#fff;box-shadow:0 0 0 1px #dadce0;padding:72px 96px;box-sizing:border-box;
+    font-family:Arial,sans-serif;font-size:15px;line-height:1.6;outline:none}
+  .paper h1{font-size:26px;font-weight:400;margin:0 0 12px}
+</style>
+</head>
+<body data-brand="Docs" data-host="docs.example.com" data-title="Offsite plan - {brand}" data-path="/document/d/1x9/edit">
+<div id="page">
+  <div class="head"><i></i><div><div class="t">Offsite plan</div><div class="m"><span>File</span><span>Edit</span><span>View</span><span>Insert</span><span>Format</span><span>Tools</span><span>Help</span></div></div></div>
+  <div class="tb"><span>&#8630;</span><span>&#8631;</span><span>100%</span><span>Normal text</span><span>Arial</span><span>11</span><b>B</b><i>I</i><u>U</u></div>
+  <div class="paper" id="ed" contenteditable="true" spellcheck="false"><h1>Offsite plan</h1><p>Day one covers the product roadmap and a team dinner in the evening.</p><p>Day two is workshops in the morning, then travel home after lunch.</p><p>Budget notes and open questions go below this line.</p></div>
+</div>
+<script src="shell.js"></script>
+<script>
+const ed = document.getElementById("ed");
+ed.focus();
+window.simState = () => ({text: ed.innerText.trim(), log: SIM_LOG});
+</script>
+</body>
+</html>
