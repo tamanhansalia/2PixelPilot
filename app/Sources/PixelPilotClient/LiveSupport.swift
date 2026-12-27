@@ -3,6 +3,15 @@ import AppKit
 import PixelPilotCore
 
 extension AXNode: ContextNode {}
+extension AXNode: PointNode {}
+
+/// What `AXSearch.at` reads of an element, beyond the context rules: AXNode
+/// in the app, a plain tree in tests.
+protocol PointNode: ContextNode {
+    var frame: CGRect? { get }
+    var identifier: String { get }
+    func string(_ name: String) -> String?
+}
 
 /// Answers `ax.query`: the actionable elements of the target app (or, only
 /// in a session without a target, the frontmost app) with their frames in
@@ -114,6 +123,91 @@ public enum AXSearch {
             }
         }
         return (a.localizedName, out)
+    }
+
+    // MARK: one point (`ax.query` with `at`)
+
+    /// Roles a click acts on by itself: the walk up from a hit element is
+    /// reported up to the first of these.
+    static let controlRoles: Set<String> = AXNode.textRoles.union(AXNode.pressRoles).union(["AXSecureTextField"])
+
+    /// What a click at a frame point lands on right now: the element the
+    /// app's own hit test finds there, then what it sits in, innermost
+    /// first, up to and including its first control (a button, a link, a
+    /// checkbox, a text field...). The innermost is reported whatever its
+    /// role, so the brain can tell a control from a row or a bare group.
+    /// For the safety gate (Session.elements_at), which names a pixel click
+    /// by it; so every doubt answers with nothing:
+    ///
+    /// - another app's window, a 2PixelPilot window that takes clicks, the
+    ///   Dock or nothing at all is on top at the point (`lands`);
+    /// - the app does not answer, or answers with an element of another
+    ///   process or one whose frame does not hold the point;
+    /// - the tree above the element is deeper than the walk goes.
+    ///
+    /// One hit test and a walk up a few parents, not a walk of the window:
+    /// a mail list with thousands of nodes answers as fast as a dialog.
+    public static func at(x: Int, y: Int, of a: NSRunningApplication?, mapping: Mapping?,
+                          lands: (pid_t, CGPoint) -> Bool = AXSearch.clickLands) -> [AXElementInfo] {
+        guard let a, let m = mapping, x >= 0, y >= 0, x < m.shotW, y < m.shotH else { return [] }
+        let g = m.toGlobal(Double(x), Double(y))
+        let p = CGPoint(x: g.x, y: g.y)
+        let pid = a.processIdentifier
+        guard lands(pid, p) else { return [] }
+        let root = AXNode.application(pid: pid)
+        // An app that hangs answers late: the brain stopped waiting long before.
+        AXUIElementSetMessagingTimeout(root.element, 0.5)
+        guard let hit = root.elementOrDeepest(at: p, maxNodes: 300), hit.pid == pid else { return [] }
+        return describe(hit, at: p, mapping: m)
+    }
+
+    /// `at` once the element is found: the reply's elements.
+    static func describe<N: PointNode>(_ hit: N, at p: CGPoint, mapping m: Mapping) -> [AXElementInfo] {
+        var out: [AXElementInfo] = []
+        for (i, e) in ElementContext.chain(from: hit).enumerated() {
+            if e.role == "AXWindow" { break }
+            guard let f = e.node.frame, f.width > 1, f.height > 1, f.contains(p), let r = shotRect(f, m) else {
+                // The element under the point must hold it; an ancestor that
+                // does not (a clipped or scrolled container) is not what the
+                // click lands on, and nothing above it is either.
+                if i == 0 { return [] }
+                break
+            }
+            if isSecure(role: e.role, subrole: e.subrole) {
+                // By role and frame only, as in the list (never a name or value).
+                out.append(AXElementInfo(role: "AXSecureTextField", x: r.x, y: r.y, w: r.w, h: r.h))
+                break
+            }
+            let n = e.node
+            let id = n.identifier
+            let placeholder = n.string("AXPlaceholderValue") ?? ""
+            let help = String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
+            let value = String((n.value ?? "").prefix(120))
+            let unnamed = e.title.isEmpty && e.label.isEmpty && placeholder.isEmpty && help.isEmpty && id.isEmpty
+            let role = reportedRole(role: e.role, subrole: e.subrole)
+            out.append(AXElementInfo(role: role, title: e.title.nilIfEmpty, label: e.label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
+                                     id: id.nilIfEmpty, value: value.nilIfEmpty, x: r.x, y: r.y, w: r.w, h: r.h,
+                                     help: help.nilIfEmpty, ancestor: unnamed ? e.ancestor.nilIfEmpty : nil,
+                                     dialog: e.dialog.nilIfEmpty, layer: e.layer))
+            if controlRoles.contains(e.role) { break }
+        }
+        return out
+    }
+
+    /// Would a click at a global point reach a window of `pid`? Asked of the
+    /// system's own hit test (the system-wide accessibility element): it
+    /// answers with the element of whichever app takes a pointer event
+    /// there, across apps and window layers, and looks through windows that
+    /// let events through. The list of on-screen windows cannot tell: the
+    /// Dock owns an invisible window over the whole screen (macOS 27), and a
+    /// window's frame says nothing of where it takes clicks. A 2PixelPilot
+    /// window on top where it takes clicks (the status pill, a drawn card)
+    /// answers with this process, so the point is not the app's.
+    public static func clickLands(on pid: pid_t, at p: CGPoint) -> Bool {
+        let system = AXNode.systemWide
+        AXUIElementSetMessagingTimeout(system.element, 0.5)
+        guard let top = system.element(at: p) else { return false }
+        return top.pid == pid
     }
 
     /// An AX frame (global points) in screenshot pixels, clipped to the

@@ -260,6 +260,9 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 public struct AXQuery: Codable, Equatable, Sendable {
     public var query_id: String
     public var app: String?
+    /// [x, y] in frame pixels (capability `ax.at`): answer with what a click
+    /// there lands on now, not with the app's whole element list.
+    public var at: [Int]?
 }
 
 /// One actionable element, frame in screenshot pixels of the latest frame.
@@ -316,12 +319,18 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var windows: [[Int]]?
     /// [width, height] of the frame these pixel coordinates belong to.
     public var frame: [Int]?
-    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil) {
+    /// The query's `at`, echoed: `elements` is then the element a click at
+    /// that point lands on and what it sits in, innermost first, up to its
+    /// first control (`AXSearch.at`). Empty when nothing can be named.
+    public var at: [Int]?
+    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil,
+                at: [Int]? = nil) {
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
+        self.at = at
     }
 }
 
@@ -760,7 +769,7 @@ public enum PixelPilot {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:\(AppIdentity.current.brainPort)/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.at", "ax.elements", "live", "voice.out"]
     /// Instant commands that need no model or key (src/pixelpilot/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

@@ -119,7 +119,7 @@ public struct AXNode: CustomStringConvertible {
     /// Hit test with a fallback: when the app does not answer the hit test
     /// (seen right after launch), walk its windows for the smallest element
     /// whose frame holds the point.
-    public func elementOrDeepest(at p: CGPoint) -> AXNode? {
+    public func elementOrDeepest(at p: CGPoint, maxNodes: Int = 3000) -> AXNode? {
         // Inactive apps can answer with an element that does not hold the point
         // (often their menu bar); ignore such hits.
         let hit = element(at: p).flatMap { h -> AXNode? in
@@ -135,7 +135,7 @@ public struct AXNode: CustomStringConvertible {
         let roots = hit.map { $0.role == "AXApplication" ? allWindows : [$0] } ?? allWindows
         var stack = roots.filter { $0.frame?.contains(p) ?? false }
         var seen = 0
-        while let n = stack.popLast(), seen < 3000 {
+        while let n = stack.popLast(), seen < maxNodes {
             seen += 1
             guard let f = n.frame, f.contains(p) else { continue }
             let area = f.width * f.height

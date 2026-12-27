@@ -2160,37 +2160,46 @@ class Session:
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
     async def elements_at(self, x, y):
-        """The control under a frame point right now, as the client's
-        accessibility read lists it, for a session without element tables
-        (Drive on the full screen): [control], or [control, the text or image
-        on it] when the client lists that by itself (a button's label). []
-        when it cannot be named.
+        """What a click at a frame point lands on right now, for a session
+        without element tables (Drive on the full screen): [control], or
+        [control, the text or image on it] (a button's label). [] when it
+        cannot be named.
+
+        The client answers one point (`ax.query` with `at`, capability
+        `ax.at`): the element its app's hit test finds there, then what that
+        sits in, innermost first, up to its first control.
 
         For the safety gate only (Brain._named): it lets a click on a checkbox
         pass and a click on button "Delete" ask, instead of asking at every
         click of a task whose words are risky. So it fails closed. [] when
-        the client cannot answer or did not within AT_TIMEOUT_S, the answer
-        is for another frame size, nothing listed is under the point, or what
-        is there is not a control: a row, a cell, or text or an image outside
-        any control, can hold a control the list did not reach, or one that
-        shows only under the pointer."""
-        if self.target_app or self.local or "ax.query" not in self.capabilities:
+        the client cannot answer one point or did not within AT_TIMEOUT_S,
+        the answer is for another point or frame size, something in it does
+        not hold the point, or what is there is not a control: a row, a cell,
+        a bare group, or text or an image that does not sit directly on a
+        control, can act on its own. Only inside a text field or text area
+        is everything its text: a paragraph, a line, a word."""
+        if self.target_app or self.local or "ax.at" not in self.capabilities:
+            return []
+        if type(x) is not int or type(y) is not int:
             return []
         try:
-            els = await self.ax_query(AT_TIMEOUT_S)
+            reply = await self.ax_at(x, y)
         except Exception:
             return []
         newest = self.ring.newest()
-        if not els or newest is None or self.ax_frame != [newest.width, newest.height]:
+        if not isinstance(reply, dict) or reply.get("at") != [x, y] or newest is None:
             return []
-        hits = []
-        for i, e in enumerate(els):
-            box = [e.get(k) for k in ("x", "y", "w", "h")]
-            if not all(type(v) is int for v in box) or box[2] <= 0 or box[3] <= 0:
-                continue
-            if box[0] <= x < box[0] + box[2] and box[1] <= y < box[1] + box[3]:
-                hits.append((box[2] * box[3], i, e, box))
-        hits.sort(key=lambda h: h[:2])
+        els = reply.get("elements")
+        if reply.get("frame") != [newest.width, newest.height] or not isinstance(els, list):
+            return []
+        chain = []
+        for e in els:
+            box = [e.get(k) for k in ("x", "y", "w", "h")] if isinstance(e, dict) else []
+            if len(box) != 4 or not all(type(v) is int for v in box) or box[2] <= 0 or box[3] <= 0:
+                return []
+            if not (box[0] <= x < box[0] + box[2] and box[1] <= y < box[1] + box[3]):
+                return []
+            chain.append((e, box))
 
         def clean(e, box):
             role = _clean_text(e.get("role")) or ""
@@ -2202,22 +2211,33 @@ class Session:
                     el[k] = v
             return el
 
-        if not hits:
+        if not chain:
             return []
-        _, _, e, box = hits[0]
+        e, box = chain[0]
         if e.get("role") in AT_ROLES:
             return [clean(e, box)]
-        if e.get("role") not in AT_LABEL_ROLES:
+        # The first control around it is what the click acts on...
+        at = next((i for i, (c, _) in enumerate(chain) if c.get("role") in AT_ROLES), None)
+        if at is None:
             return []
-        # Text or an image: the smallest control that holds all of it is the
-        # control it labels. Its own words are checked too (targets), unless
-        # the control is a text field, where they are what the user wrote.
-        for _, _, c, cbox in hits[1:]:
-            inside = cbox[0] <= box[0] and cbox[1] <= box[1] and box[0] + box[2] <= cbox[0] + cbox[2]
-            if c.get("role") in AT_ROLES and inside and box[1] + box[3] <= cbox[1] + cbox[3]:
-                control = clean(c, cbox)
-                return [control] if c.get("role") in AT_TEXT_ROLES else [control, clean(e, box)]
-        return []
+        c, cbox = chain[at]
+        if c.get("role") in AT_TEXT_ROLES:
+            # ...a text field: a click anywhere in it lands in its text (a
+            # paragraph, a line, a word), which is what the user wrote and
+            # names nothing.
+            return [clean(c, cbox)]
+        # ...any other control: only when the point is on its own text or
+        # image, with nothing but text or images in between (a group there
+        # can act on its own). Those words are checked too (targets).
+        if any(m.get("role") not in AT_LABEL_ROLES for m, _ in chain[:at]):
+            return []
+        return [clean(c, cbox), clean(e, box)]
+
+    async def ax_at(self, x, y):
+        """The client's answer for one frame point (`ax.query` with `at`), or
+        None when it did not answer in time."""
+        key = "ax_" + uuid.uuid4().hex
+        return await self.request(key, "ax.query", AT_TIMEOUT_S, query_id=key, at=[x, y])
 
     async def ax_query(self, timeout=2.0):
         """Actionable elements of the session's target app (only that app when

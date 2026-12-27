@@ -79,6 +79,68 @@ AX_JS = """JSON.stringify((() => {
   }
   return out;
 })())"""
+# One point (`ax.query` with `at`), as a Chromium page answers the Mac app's
+# hit test: the text under the point when there is some, then every element
+# up the tree that Accessibility would list, up to and including the first
+# control. A plain div or span is left out of that tree; a paragraph, a list
+# item, a table cell, and anything given a label or a tab stop without a
+# role, is a group.
+AX_AT_JS = """JSON.stringify(((X, Y) => {
+  const clip = (s) => (s || "").replace(/\\s+/g, " ").trim().slice(0, 120);
+  const CONTROLS = ["AXButton", "AXCheckBox", "AXLink", "AXMenuItem", "AXRadioButton", "AXSearchField", "AXTextField", "AXTextArea"];
+  const roleOf = (e) => {
+    const r = (e.getAttribute("role") || "").toLowerCase(), t = e.tagName, ty = (e.type || "").toLowerCase();
+    if (r === "button" || t === "BUTTON") return "AXButton";
+    if (r === "checkbox" || (t === "INPUT" && ty === "checkbox")) return "AXCheckBox";
+    if (r === "link" || (t === "A" && e.hasAttribute("href"))) return "AXLink";
+    if (r === "menuitem") return "AXMenuItem";
+    if (r === "tab") return "AXRadioButton";
+    if (r === "row" || t === "TR") return "AXRow";
+    if (r === "searchbox" || (t === "INPUT" && ty === "search")) return "AXSearchField";
+    if (t === "INPUT" && ["text", "email", "url", "tel"].includes(ty)) return "AXTextField";
+    if (t === "TEXTAREA" || (e.isContentEditable && !(e.parentElement && e.parentElement.isContentEditable))) return "AXTextArea";
+    if (t === "IMG" || t === "svg") return "AXImage";
+    if (["P", "LI", "TD", "TH", "H1", "H2", "H3", "LABEL", "UL", "OL", "TABLE"].includes(t)) return "AXGroup";
+    if (r || e.hasAttribute("aria-label") || e.hasAttribute("tabindex")) return "AXGroup";
+    return "";
+  };
+  const box = (r) => ({x: Math.max(0, Math.floor(r.left)), y: Math.max(0, Math.floor(r.top)),
+                       w: Math.max(1, Math.ceil(r.right) - Math.max(0, Math.floor(r.left))),
+                       h: Math.max(1, Math.ceil(r.bottom) - Math.max(0, Math.floor(r.top)))});
+  let e = document.elementFromPoint(X, Y);
+  if (!e) return [];
+  const out = [];
+  // The text itself, when the point is on it (never an input's own value).
+  for (const n of e.childNodes) {
+    if (n.nodeType !== 3 || !clip(n.textContent)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    if (r.left <= X && X < r.right && r.top <= Y && Y < r.bottom) { out.push({role: "AXStaticText", value: clip(n.textContent), ...box(r)}); break; }
+  }
+  for (; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+    const role = roleOf(e);
+    if (!role) continue;
+    const r = e.getBoundingClientRect();
+    if (!(r.left <= X && X < r.right && r.top <= Y && Y < r.bottom)) break;
+    const el = {role, ...box(r)};
+    const label = clip(e.getAttribute("aria-label") || e.getAttribute("title"));
+    if (["AXTextField", "AXSearchField", "AXTextArea"].includes(role)) {
+      if (label) el.label = label;
+      if (e.getAttribute("placeholder")) el.placeholder = clip(e.getAttribute("placeholder"));
+      const v = clip(e.value !== undefined ? e.value : e.textContent);
+      if (v) el.value = v;
+    } else if (label) el.label = label;
+    else if (CONTROLS.includes(role) && clip(e.textContent)) el.title = clip(e.textContent);
+    else if (CONTROLS.includes(role)) {
+      const row = e.closest("[role=row], tr");
+      if (row) el.ancestor = clip(row.textContent).slice(0, 60);
+    }
+    out.push(el);
+    if (CONTROLS.includes(role)) break;
+  }
+  return out;
+})(%d, %d))"""
 FOCUS_JS = """JSON.stringify((() => {
   const e = document.activeElement;
   if (!e || e === document.body) return {role: "AXWebArea", title: document.title};
@@ -266,7 +328,7 @@ class SimClient:
             modes=["dry-run", "background", "drive", "guide"],
             mode=mode,
             input_backend="sim",
-            capabilities=["ax.query", "ax.elements", "draw", "memory"],
+            capabilities=["ax.query", "ax.at", "ax.elements", "draw", "memory"],
             drive_consent=True,
             capture="screen",
             platform="macos",
@@ -303,12 +365,17 @@ class SimClient:
                 elif kind == "ax.query":
                     self.ax_queries += 1
                     t0 = time.monotonic()
+                    at = data.get("at")
                     async with self._frame_lock:
-                        els = json.loads(await self.chrome.js(AX_JS)) if self.ax else []
-                    self.note("ax", elements=len(els), ms=round((time.monotonic() - t0) * 1000))
-                    await self.event(
-                        "ax.result", query_id=data["query_id"], app="Google Chrome", elements=els, frame=[W, H]
-                    )
+                        if not self.ax:
+                            els = []
+                        elif at:
+                            els = json.loads(await self.chrome.js(AX_AT_JS % (at[0], at[1])))
+                        else:
+                            els = json.loads(await self.chrome.js(AX_JS))
+                    self.note("ax", elements=len(els), ms=round((time.monotonic() - t0) * 1000), at=at)
+                    reply = dict(query_id=data["query_id"], app="Google Chrome", elements=els, frame=[W, H])
+                    await self.event("ax.result", **reply, **({"at": at} if at else {}))
                 elif kind == "say":
                     self.note("say", text=data.get("text", ""))
                 elif kind == "computer.label.updated":

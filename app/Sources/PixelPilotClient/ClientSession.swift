@@ -180,6 +180,7 @@ public final class ClientSession {
     public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     let work = DispatchQueue(label: "pixelpilot.exec")
     let axWork = DispatchQueue(label: "pixelpilot.ax")
+    let axPoint = DispatchQueue(label: "pixelpilot.ax.point")
     public private(set) var live: LiveState?
     /// Whether the app's microphone is capturing right now (push to talk
     /// held, or Live on). The app owns the microphone, so it answers; nil
@@ -859,6 +860,21 @@ public final class ClientSession {
         let bound = config.isPrivate ? capturer?.bound : nil
         let mapping = latest
         let t0 = Date()
+        if let at = q.at {
+            // One point (`ax.at`): its own queue, so a slow read of a whole
+            // window never holds the answer the safety gate waits for.
+            axPoint.async { [weak self] in
+                let app = AXSearch.app(target: target, bound: bound)
+                let els = at.count == 2 ? AXSearch.at(x: at[0], y: at[1], of: app, mapping: mapping) : []
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.send(EventType.axResult, AXResult(queryID: q.query_id, app: app?.localizedName, elements: els,
+                                                              frame: mapping.map { [$0.shotW, $0.shotH] }, at: at))
+                    self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+                }
+            }
+            return
+        }
         axWork.async { [weak self] in
             let app = AXSearch.app(target: target, bound: bound)
             let (name, els) = AXSearch.elements(of: app, mapping: mapping)

@@ -1,6 +1,6 @@
 """Drive on the full screen has no element table. A line that would ask only
 because nothing names what it lands on is looked at again: the client says
-what is under the point (ax.query), and a checkbox or a text field no longer
+what is under the point (ax.query with `at`), and a checkbox or a text field no longer
 asks while button "Delete" still does. Only fake screens and a test WebSocket.
 """
 
@@ -71,56 +71,131 @@ def test_picks_never_lifts_an_always_ask(monkeypatch):
     assert v.action == "confirm" and v.force
 
 
+CONTROLS = {"AXCheckBox", "AXButton", "AXTextField", "AXTextArea", "AXSearchField", "AXLink", "AXSecureTextField"}
+
+
+def chain_at(elements, x, y):
+    """A client's answer for one point: the listed elements that hold it,
+    innermost (smallest) first, up to and including the first control."""
+    hits = [e for e in elements if e["x"] <= x < e["x"] + e["w"] and e["y"] <= y < e["y"] + e["h"]]
+    hits.sort(key=lambda e: e["w"] * e["h"])
+    out = []
+    for e in hits:
+        out.append(e)
+        if e["role"] in CONTROLS:
+            break
+    return out
+
+
 def test_elements_at_names_controls_only_and_fails_closed():
     async def run():
         s = session()
         s.local = False  # an app client, as over the WebSocket
         f = s.ring.newest()
-        s.capabilities = {"ax.query"}
+        s.capabilities = {"ax.query", "ax.at"}
         text_on_button = dict(role="AXStaticText", value="Delete", x=62, y=22, w=10, h=8)
         row = dict(role="AXRow", x=0, y=82, w=120, h=12)
         text_in_row = dict(role="AXStaticText", value="Team offsite", x=30, y=84, w=40, h=8)
         text_in_body = dict(role="AXStaticText", value="Please delete the draft", x=12, y=42, w=80, h=8)
-        listed = [CHECKBOX, DELETE, text_on_button, row, text_in_row, BODY, text_in_body, "junk", dict(role="AXButton")]
+        password = dict(role="AXSecureTextField", title="never sent on", x=10, y=100, w=60, h=12)
+        listed = [CHECKBOX, DELETE, text_on_button, row, text_in_row, BODY, text_in_body, password]
+        asked = []
 
-        async def answer(timeout=2.0):
-            s.ax_frame = [f.width, f.height]
-            return [e for e in listed if isinstance(e, dict)]
+        async def answer(x, y, **change):
+            asked.append((x, y))
+            return {"at": [x, y], "frame": [f.width, f.height], "elements": chain_at(listed, x, y)} | change
 
-        s.ax_query = answer
+        s.ax_at = answer
         assert [e["role"] for e in await s.elements_at(15, 25)] == ["AXCheckBox"]
-        # A button's text is listed by itself: the button, then its words (both are checked).
+        assert asked == [(15, 25)]
+        # A button's text is the innermost element: the button, then its words (both are checked).
         got = await s.elements_at(65, 25)
         assert [(e["role"], e.get("title") or e.get("value")) for e in got] == [
             ("AXButton", "Delete"),
             ("AXStaticText", "Delete"),
         ]
         assert await s.elements_at(61, 21) == [dict(DELETE)]
-        # Text in a row is not a control: a row can hold one that shows only under the pointer.
+        # Text in a row is not a control: a row acts on its own, and can hold
+        # a control that shows only under the pointer.
         assert await s.elements_at(40, 87) == [] and await s.elements_at(5, 87) == []
         # Text in a text area is what the user wrote, not a label.
         assert [e["role"] for e in await s.elements_at(20, 45)] == ["AXTextArea"]
-        assert await s.elements_at(125, 5) == []  # nothing listed there
-        # Fail closed: another frame size, no answer, no capability, a session with element tables.
-        s.ax_query = AsyncMock(return_value=[CHECKBOX])
-        s.ax_frame = [f.width + 1, f.height]
+        assert await s.elements_at(125, 5) == []  # the client found nothing there
+        # A password field by role and frame only.
+        assert await s.elements_at(20, 105) == [dict(role="AXSecureTextField", x=10, y=100, w=60, h=12)]
+
+        # A paragraph in a text area is its text too, whatever lies in between.
+        paragraph = dict(role="AXGroup", x=11, y=41, w=90, h=10)
+
+        async def rich(x, y):
+            return {"at": [x, y], "frame": [f.width, f.height], "elements": [text_in_body, paragraph, BODY]}
+
+        s.ax_at = rich
+        assert await s.elements_at(20, 45) == [dict(BODY)]
+
+        async def empty_line(x, y):
+            return {"at": [x, y], "frame": [f.width, f.height], "elements": [paragraph, BODY]}
+
+        s.ax_at = empty_line
+        assert await s.elements_at(20, 45) == [dict(BODY)]
+
+        # Something of its own between the text and a button: the click is not the button's.
+        group = dict(role="AXGroup", label="Remove", x=61, y=21, w=12, h=10)
+
+        async def nested(x, y):
+            return {"at": [x, y], "frame": [f.width, f.height], "elements": [text_on_button, group, DELETE]}
+
+        s.ax_at = nested
+        assert await s.elements_at(65, 25) == []
+
+        # A bare group right under the point, inside a button: not the button's either.
+        async def bare(x, y):
+            return {"at": [x, y], "frame": [f.width, f.height], "elements": [group, DELETE]}
+
+        s.ax_at = bare
+        assert await s.elements_at(65, 25) == []
+
+        # Fail closed: an answer for another point or frame size, an element
+        # that does not hold the point, a malformed one, no answer, an error.
+        for change in (
+            {"at": [16, 25]},
+            {"at": None},
+            {"frame": [f.width + 1, f.height]},
+            {"elements": [DELETE]},
+            {"elements": [CHECKBOX, "junk"]},
+            {"elements": [dict(CHECKBOX, w=0)]},
+            {"elements": [dict(role="AXCheckBox")]},
+            {"elements": "AXCheckBox"},
+        ):
+
+            async def wrong(x, y, change=change):
+                return await answer(x, y, **change)
+
+            s.ax_at = wrong
+            assert await s.elements_at(15, 25) == [], change
+        s.ax_at = AsyncMock(return_value=None)
         assert await s.elements_at(15, 25) == []
-        s.ax_query = AsyncMock(side_effect=RuntimeError("client gone"))
+        s.ax_at = AsyncMock(side_effect=RuntimeError("client gone"))
         assert await s.elements_at(15, 25) == []
-        s.ax_query = answer
-        s.capabilities = set()
-        assert await s.elements_at(15, 25) == []
+        # Never asked: a client that lists elements but cannot answer one
+        # point, a session with element tables, a point that is no pixel.
+        s.ax_at = AsyncMock(return_value=None)
         s.capabilities = {"ax.query"}
+        assert await s.elements_at(15, 25) == []
+        s.capabilities = {"ax.query", "ax.at"}
         s.target_app = "Notes"
         assert await s.elements_at(15, 25) == []
+        s.target_app = None
+        assert await s.elements_at(15.5, 25) == [] and await s.elements_at(True, 25) == []
+        s.ax_at.assert_not_awaited()
 
     asyncio.run(run())
 
 
 async def drive(monkeypatch, script, title, elements, moves, capability=True):
     """One typed request in Drive with a scripted planner and a client that
-    answers ax.query with `elements`. Returns (lines posted, questions asked,
-    the task's final state)."""
+    answers ax.query for one point from `elements`. Returns (lines posted,
+    questions asked, the task's final state, the points asked about)."""
     planner = FakeProvider(script=script, chunk=500)
     planner.name = "chatgpt:test"
     planner.close_after_done = True
@@ -128,8 +203,10 @@ async def drive(monkeypatch, script, title, elements, moves, capability=True):
     monkeypatch.setattr(Session, "planner", lambda *args: planner)
     posted, asks, queries = [], [], []
     async with client("drive", provider="chatgpt:test", decider="local") as (ws, s):
+        # A client that lists elements; one that also answers a single point.
+        s.capabilities.add("ax.query")
         if capability:
-            s.capabilities.add("ax.query")
+            s.capabilities.add("ax.at")
         await send(ws, "memory.set", text="enabled")
         await send(ws, "client.state", **STATE)
         await page_moved(ws, s, "gray")
@@ -139,15 +216,16 @@ async def drive(monkeypatch, script, title, elements, moves, capability=True):
                 ev = json.loads(await ws.recv())
                 kind, d = ev["type"], ev["data"]
                 if kind == "ax.query":
-                    queries.append(d["query_id"])
+                    queries.append(d["at"])
                     f = s.ring.newest()
                     await send(
                         ws,
                         "ax.result",
                         query_id=d["query_id"],
                         app="Mail",
-                        elements=elements,
+                        elements=chain_at(elements, *d["at"]),
                         frame=[f.width, f.height],
+                        at=d["at"],
                     )
                 elif kind == "confirm.request":
                     asks.append(d)
@@ -176,9 +254,9 @@ def test_select_all_and_delete_asks_once_at_the_delete_button(monkeypatch, named
         # The checkbox only picks; the change itself asks, by name.
         assert posted[0] == ("click 15 25", False) and ("click 67 25", True) in posted
         assert len(asks) == 1 and 'button "Delete"' in asks[0]["summary"]
-        assert len(queries) == 2
+        assert queries == [[15, 25], [67, 25]]
     else:
-        # A client that cannot say what is there: every click asks, as before.
+        # A client that cannot say what is at a point: every click asks, as before.
         assert len(asks) == 2 and not queries
 
 

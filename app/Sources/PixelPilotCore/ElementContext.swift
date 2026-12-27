@@ -110,6 +110,68 @@ public enum ElementContext {
 
 /// A node of the accessibility tree as the context rules read it: AXNode
 /// in the client, a small fake tree in tests.
+/// One element on the way from a hit-tested element up to its window
+/// (`ElementContext.chain`), with the context the element list gives it.
+public struct ChainEntry<N: ContextNode> {
+    public let node: N
+    public let role: String
+    public let subrole: String
+    public let title: String
+    public let label: String
+    /// Its nearest named ancestor below the window, "" when none.
+    public let ancestor: String
+    /// The title and text of the nearest dialog around it, "" when none.
+    public let dialog: String
+    /// The open menu, popover, sheet or dialog it is or sits in.
+    public let layer: String?
+}
+
+extension ElementContext {
+    /// The element a hit test found and everything it sits in, innermost
+    /// first, up to and including its window, each with the context
+    /// `AXSearch.collect` gives a listed element: nearest named ancestor,
+    /// dialog text, open container.
+    ///
+    /// A password field on the way cuts off everything inside it: the chain
+    /// then starts at that field. Empty when the walk does not reach a
+    /// window or the application, because the tree is deeper than `maxDepth`
+    /// or an element did not give its parent (an app that answers late): a
+    /// cut chain could miss the dialog that says what its OK button does.
+    public static func chain<N: ContextNode>(from hit: N, maxDepth: Int = 64) -> [ChainEntry<N>] {
+        var nodes: [(n: N, role: String, subrole: String, title: String, label: String)] = []
+        var cur: N? = hit
+        var rooted = false
+        while let n = cur, nodes.count < maxDepth {
+            let role = n.role
+            if role == "AXApplication" { rooted = true; break }
+            let subrole = n.subrole
+            if isSecure(role: role, subrole: subrole) { nodes.removeAll() }
+            nodes.append((n, role, subrole, n.title, n.label))
+            if role == "AXWindow" { rooted = true; break }
+            cur = n.parent
+        }
+        guard rooted else { return [] }
+        var dialogs: [Int: String] = [:]
+        func own(_ j: Int) -> String { nodes[j].title.isEmpty ? nodes[j].label : nodes[j].title }
+        return nodes.indices.map { i in
+            var ancestor = ""
+            for j in nodes.indices.dropFirst(i + 1) {
+                if nodes[j].role == "AXWindow" { break }
+                if !own(j).isEmpty { ancestor = String(own(j).prefix(nameLimit)); break }
+            }
+            var dialog = ""
+            for j in nodes.indices.dropFirst(i + 1) where isDialog(role: nodes[j].role, subrole: nodes[j].subrole, title: own(j)) {
+                if dialogs[j] == nil { dialogs[j] = dialogText(of: nodes[j].n, title: own(j)) }
+                dialog = dialogs[j] ?? ""
+                break
+            }
+            let layer = nodes.indices.dropFirst(i).lazy.compactMap { ElementContext.layer(role: nodes[$0].role, subrole: nodes[$0].subrole) }.first
+            return ChainEntry(node: nodes[i].n, role: nodes[i].role, subrole: nodes[i].subrole, title: nodes[i].title,
+                              label: nodes[i].label, ancestor: ancestor, dialog: dialog, layer: layer)
+        }
+    }
+}
+
 public protocol ContextNode {
     var role: String { get }
     var subrole: String { get }

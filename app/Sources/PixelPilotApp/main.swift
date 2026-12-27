@@ -615,6 +615,8 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     Shots.run(name: argv[i + 1], argv: argv)
 } else if let i = argv.firstIndex(of: "--self-test"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
+} else if let i = argv.firstIndex(of: "--ax-at"), i + 1 < argv.count {
+    exit(AXProbe.run(to: argv[i + 1], argv: Array(argv[(i + 2)...])) ? 0 : 1)
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate

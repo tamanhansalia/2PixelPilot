@@ -24,7 +24,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "memory"],
+  "x-capabilities": ["ax.query", "ax.at", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "memory"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -358,9 +358,13 @@
         "app": {"type": ["string", "null"]},
         "elements": {"type": "array", "items": {"$ref": "#/$defs/AXElement"}},
         "windows": {"type": "array", "items": {"$ref": "#/$defs/Rect"}},
-        "frame": {"$ref": "#/$defs/Size"}
+        "frame": {"$ref": "#/$defs/Size"},
+        "at": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "The query's at, echoed. elements is then the element the app's own hit test finds at that point and what it sits in, innermost first, up to and including its first control (a button, a link, a checkbox, a text field); the innermost is given whatever its role. Empty when the click would not reach the app (another app's window on top) or the app does not answer. The brain's safety gate names a pixel click by it, so a client answers with nothing when in doubt."}
       },
-      "examples": [{"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]}]
+      "examples": [
+        {"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]},
+        {"query_id": "ax_2", "app": "Google Chrome", "at": [446, 192], "frame": [1280, 800], "elements": [{"role": "AXStaticText", "value": "Delete", "x": 432, "y": 184, "w": 28, "h": 16}, {"role": "AXButton", "title": "Delete", "x": 430, "y": 176, "w": 32, "h": 32}]}
+      ]
     },
     "AXElements": {
       "x-events": ["ax.elements"], "x-direction": "client-to-brain", "x-swift": "AXElements",
@@ -559,10 +563,14 @@
     },
     "AXQuery": {
       "x-events": ["ax.query"], "x-direction": "brain-to-client", "x-swift": "AXQuery",
-      "description": "Only sent to clients whose session.create capabilities include ax.query. The answer holds only the bound target app's elements, or the frontmost app's in a session without a target.",
+      "description": "Only sent to clients whose session.create capabilities include ax.query. The answer holds only the bound target app's elements, or the frontmost app's in a session without a target. at (only to clients with capability ax.at): one frame point; the answer is then what a click there lands on right now, not the app's element list.",
       "type": "object", "required": ["query_id"], "additionalProperties": false,
-      "properties": {"query_id": {"type": "string"}, "app": {"type": ["string", "null"]}},
-      "examples": [{"query_id": "ax_1"}]
+      "properties": {
+        "query_id": {"type": "string"},
+        "app": {"type": ["string", "null"]},
+        "at": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[x, y] in frame pixels."}
+      },
+      "examples": [{"query_id": "ax_1"}, {"query_id": "ax_2", "at": [446, 192]}]
     }
   }
 }
