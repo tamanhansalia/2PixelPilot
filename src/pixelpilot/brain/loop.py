@@ -187,6 +187,9 @@ TEXT_ROLES = {
 # box or putting the caret in a text field changes nothing a later, asked
 # line cannot show. Never a password field.
 PICK_ROLES = {"AXCheckBox", "AXRadioButton"} | (TEXT_ROLES - {"AXSecureTextField", "password"})
+# How far from a point a screen change still counts as "there" while the
+# client names what is under it (Brain._moved_near), in frame px.
+NAMED_NEAR_PX = 80
 # A client refused a line with `secure_field`: the focus is a password field,
 # or the client could not read it (it fails closed).
 SECURE_FOCUS_REASON = "always asks: credentials: the focused field is a password field, or could not be read"
@@ -1458,26 +1461,44 @@ class Brain:
         return []
 
     async def _locate(self, x: int, y: int) -> list[dict]:
-        """`locate`, once the screen is still after an earlier line of this
-        turn; [] when it is not, or it changed while the client looked."""
-        if self._acted_since_look and not await self._still():
+        """`locate`, once the screen around the point is still after an
+        earlier line of this turn; [] when it is not, or it changed there
+        while the client looked."""
+        if self._acted_since_look and not await self._still(x, y):
             return []
-        changes = getattr(self.ring, "changes", None)
+        seq = getattr(self.ring, "seq", 0)
         els = await self.locate(x, y)
-        if changes != getattr(self.ring, "changes", None) or self._stopping():
+        if self._moved_near(seq, x, y) or self._stopping():
             return []
         return els
 
-    async def _still(self, quiet_s: float = 0.35, cap_s: float = 1.5) -> bool:
-        """Wait, bounded, until no changed frame has come for `quiet_s`: a
-        line ran just before, and what it changed may still be drawing."""
+    def _moved_near(self, seq: int, x: int, y: int) -> bool:
+        """Did a frame after `seq` change the screen around a point? Only
+        there: a caret blinking in another field, a clock or a video must not
+        keep a control from being named. A changed frame that does not say
+        where it changed (its metadata has not arrived, or the client sends
+        none) counts as there."""
+        for f in self.ring.latest(1 << 16):
+            if f.seq <= seq or not f.changed:
+                continue
+            r = f.meta.get("changed_rect")
+            if not (isinstance(r, list) and len(r) == 4 and all(type(v) is int for v in r)):
+                return True
+            near = r[0] - NAMED_NEAR_PX <= x < r[0] + r[2] + NAMED_NEAR_PX
+            if r[2] > 0 and r[3] > 0 and near and r[1] - NAMED_NEAR_PX <= y < r[1] + r[3] + NAMED_NEAR_PX:
+                return True
+        return False
+
+    async def _still(self, x: int, y: int, quiet_s: float = 0.35, cap_s: float = 1.5) -> bool:
+        """Wait, bounded, until no frame has changed the screen around the
+        point for `quiet_s`: a line ran just before, and what it changed may
+        still be drawing."""
         end = time.monotonic() + cap_s
-        last, since = getattr(self.ring, "changes", None), time.monotonic()
+        seq, since = getattr(self.ring, "seq", 0), time.monotonic()
         while time.monotonic() < end and not self._stopping():
             await asyncio.sleep(0.05)
-            now = getattr(self.ring, "changes", None)
-            if now != last:
-                last, since = now, time.monotonic()
+            if self._moved_near(seq, x, y):
+                seq, since = getattr(self.ring, "seq", 0), time.monotonic()
             elif time.monotonic() - since >= quiet_s:
                 return True
         return False

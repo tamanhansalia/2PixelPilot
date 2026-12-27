@@ -201,3 +201,21 @@ def test_return_in_a_search_box_this_task_typed_into(monkeypatch, label, asked):
     assert state == "done" and [line for line, _ in posted][:3] == ["click 22 10", 'type "NSE"', "press return"]
     assert len(asks) == asked
     assert queries  # the field under the click was looked up, not guessed
+
+
+def test_only_a_change_around_the_point_counts_while_the_client_looks():
+    from types import SimpleNamespace as NS
+
+    from pixelpilot.brain.loop import Brain
+
+    def moved(frames, seq=5, x=300, y=200):
+        ring = NS(latest=lambda n: frames)
+        return Brain._moved_near(NS(ring=ring), seq, x, y)
+
+    caret = NS(seq=6, changed=True, meta={"changed_rect": [900, 130, 4, 20]})  # blinking in another field
+    toolbar = NS(seq=7, changed=True, meta={"changed_rect": [320, 170, 400, 44]})
+    assert not moved([caret])
+    assert moved([caret, toolbar])  # what the click lands on may have changed
+    assert not moved([NS(seq=5, changed=True, meta={"changed_rect": [0, 0, 1280, 800]})])  # not after the look
+    assert not moved([NS(seq=6, changed=False, meta={})])  # a heartbeat
+    assert moved([NS(seq=6, changed=True, meta={})])  # where it changed is unknown
