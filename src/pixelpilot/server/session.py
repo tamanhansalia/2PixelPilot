@@ -53,7 +53,7 @@ from ..tasks import TaskStore, queue
 from ..tasks.routines import Recording
 from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
-from ..elements import ElementStore
+from ..elements import SECURE_ROLES, TEXT_KEYS, ElementStore, _clean_text
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, refusal_reason, scripted
 from . import routines
@@ -70,6 +70,17 @@ WARM_VENDORS = {"chatgpt", "codex"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
+# Naming what a click lands on without an element table (Session.element_at).
+# The wait is short: the line asks as before when the client is slower.
+AT_TIMEOUT_S = 1.0
+# Controls only, as the Mac client names them: what a press or typing acts on.
+AT_ROLES = {
+    "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
+    "AXDisclosureTriangle", "AXMenuBarItem", "AXTab", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox",
+    "AXSecureTextField",
+}  # fmt: skip
+AT_TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"}
+AT_LABEL_ROLES = {"AXStaticText", "AXImage"}
 
 
 class LiveStartError(ValueError):
@@ -2148,11 +2159,71 @@ class Session:
                 detail = {"error": why} if why else {}
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
-    async def ax_query(self):
+    async def elements_at(self, x, y):
+        """The control under a frame point right now, as the client's
+        accessibility read lists it, for a session without element tables
+        (Drive on the full screen): [control], or [control, the text or image
+        on it] when the client lists that by itself (a button's label). []
+        when it cannot be named.
+
+        For the safety gate only (Brain._named): it lets a click on a checkbox
+        pass and a click on button "Delete" ask, instead of asking at every
+        click of a task whose words are risky. So it fails closed. [] when
+        the client cannot answer or did not within AT_TIMEOUT_S, the answer
+        is for another frame size, nothing listed is under the point, or what
+        is there is not a control: a row, a cell, or text or an image outside
+        any control, can hold a control the list did not reach, or one that
+        shows only under the pointer."""
+        if self.target_app or self.local or "ax.query" not in self.capabilities:
+            return []
+        try:
+            els = await self.ax_query(AT_TIMEOUT_S)
+        except Exception:
+            return []
+        newest = self.ring.newest()
+        if not els or newest is None or self.ax_frame != [newest.width, newest.height]:
+            return []
+        hits = []
+        for i, e in enumerate(els):
+            box = [e.get(k) for k in ("x", "y", "w", "h")]
+            if not all(type(v) is int for v in box) or box[2] <= 0 or box[3] <= 0:
+                continue
+            if box[0] <= x < box[0] + box[2] and box[1] <= y < box[1] + box[3]:
+                hits.append((box[2] * box[3], i, e, box))
+        hits.sort(key=lambda h: h[:2])
+
+        def clean(e, box):
+            role = _clean_text(e.get("role")) or ""
+            el = {"role": role[:64], "x": box[0], "y": box[1], "w": box[2], "h": box[3]}
+            # As parse_table: a password field by role and frame only.
+            for k in () if role in SECURE_ROLES else TEXT_KEYS:
+                v = _clean_text(e.get(k))
+                if v:
+                    el[k] = v
+            return el
+
+        if not hits:
+            return []
+        _, _, e, box = hits[0]
+        if e.get("role") in AT_ROLES:
+            return [clean(e, box)]
+        if e.get("role") not in AT_LABEL_ROLES:
+            return []
+        # Text or an image: the smallest control that holds all of it is the
+        # control it labels. Its own words are checked too (targets), unless
+        # the control is a text field, where they are what the user wrote.
+        for _, _, c, cbox in hits[1:]:
+            inside = cbox[0] <= box[0] and cbox[1] <= box[1] and box[0] + box[2] <= cbox[0] + cbox[2]
+            if c.get("role") in AT_ROLES and inside and box[1] + box[3] <= cbox[1] + cbox[3]:
+                control = clean(c, cbox)
+                return [control] if c.get("role") in AT_TEXT_ROLES else [control, clean(e, box)]
+        return []
+
+    async def ax_query(self, timeout=2.0):
         """Actionable elements of the session's target app (only that app when
         one is set; the frontmost app only without a target), in frame px."""
         key = "ax_" + uuid.uuid4().hex
-        reply = await self.request(key, "ax.query", 2.0, query_id=key)
+        reply = await self.request(key, "ax.query", timeout, query_id=key)
         if not reply:
             return None
         wins = reply.get("windows")

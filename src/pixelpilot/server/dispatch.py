@@ -30,7 +30,8 @@ from ..commands import (
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
+from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
+from ..safety.gate import element_describe, element_names
 from ..tasks.routines import Recording
 from .progress import action_name
 
@@ -238,6 +239,34 @@ class WireGate(SafetyGate):
     asked_cmd = None  # the last command the user was asked about
     confirmation_failure = None
 
+    def searches_in(self, el):
+        """Return in a one-line field whose own name starts with "Search"
+        ("Search mail", "Search in Drive"), while the request is a search
+        (progress.Progress.search): the field this task clicked and typed its
+        query into. A web app's search box is often a plain text field, so
+        every "search for ..." stopped to ask before Return. Not for a text
+        area, and not for a name that only contains the word: "Message
+        #search" is a chat composer."""
+        work = self.work
+        if not (work and work.search) or el.get("role") not in SINGLE_LINE_ROLES:
+            return False
+        return any(n.strip().lower().startswith("search") for n in element_names(el))
+
+    def only_selects(self, cmd):
+        """In a bulk change, a line that only picks what a later line will
+        change: one click on a checkbox or into a text field the client just
+        named at that point (`named_target`), or Select All by itself. It
+        changes nothing that the line asked about next cannot show: the
+        change itself (button "Delete", a Delete key) still asks, and so does
+        every click nobody could name, a row, a link that widens the
+        selection, or a double click."""
+        el = self.named_target
+        if cmd.verb == "click" and cmd.args.get("count", 1) == 1 and cmd.args.get("button", "left") == "left" and el:
+            return el.get("role") in {"AXCheckBox", "AXRadioButton"} | TEXT_INPUT_ROLES and not self.held_keys()
+        if cmd.verb == "press" and not self.held_keys():
+            return {_unside(k) for k in cmd.args["keys"]} in ({"cmd", "a"}, {"control", "a"})
+        return False
+
     async def ask(self, cmd, verdict):
         s = self.s
         self.asked_cmd = s.cmd_id
@@ -252,6 +281,10 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        named = self.named_target
+        if named and not target:
+            # No table names it, but the client just did (Brain._named).
+            what = f"{what} ({element_describe(named)})"
         # Credentials, a signature, a payment or a second send: say which, it
         # asks even with confirmations off.
         if verdict.force and verdict.reason != target:
@@ -264,6 +297,10 @@ class WireGate(SafetyGate):
                 what = (
                     "Review this click before changing multiple items (Check the highlighted target and selected rows.)"
                 )
+                if named:
+                    what = (
+                        f"Review before changing multiple items: {element_describe(named)} (Check the selected rows.)"
+                    )
             elif work.search and action_name(cmd) == "Return":
                 what = "Press Return for search (Focus unverified. Check the search box. Return could send a message.)"
         started = time.monotonic()
@@ -301,6 +338,7 @@ class WireGate(SafetyGate):
             and self.confirmations
             and v.action == "allow"
             and cmd.verb in ("click", "double", "el_press", "press", "type", "el_type", "drag")
+            and not self.only_selects(cmd)
         ):
             v = replace(v, action="confirm", reason="Review the selected items before changing them.")
         s = self.s
@@ -632,6 +670,9 @@ class SessionBrain(Brain):
         if work.hint:
             self.hints.append(work.hint)
             self.private_hints.append(work.hint)
+
+    async def locate(self, x, y):
+        return await self.executor.s.elements_at(x, y)
 
     recording: Recording | None = None
     _recoveries = 0

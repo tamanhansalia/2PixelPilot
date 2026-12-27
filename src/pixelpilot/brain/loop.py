@@ -183,6 +183,10 @@ TEXT_ROLES = {
     "combobox",
     "password",
 }
+# Controls that only pick what a later line acts on (Brain._named): ticking a
+# box or putting the caret in a text field changes nothing a later, asked
+# line cannot show. Never a password field.
+PICK_ROLES = {"AXCheckBox", "AXRadioButton"} | (TEXT_ROLES - {"AXSecureTextField", "password"})
 # A client refused a line with `secure_field`: the focus is a password field,
 # or the client could not read it (it fails closed).
 SECURE_FOCUS_REASON = "always asks: credentials: the focused field is a password field, or could not be read"
@@ -838,6 +842,14 @@ class Brain:
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
+        # Without element tables (Drive on the full screen): the control the
+        # client found under this line's click (`_named`), the text field such
+        # a click put focus in, and whether a line has acted since the planner
+        # looked (a later line is named only once the screen is still again).
+        self._named_now: tuple[int, list[dict]] | None = None
+        self._named_focus: dict | None = None
+        self._clicked_at: tuple[int, int] | None = None  # the last click, while focus is still where it put it
+        self._acted_since_look = False
         self._settled_change = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
@@ -1438,6 +1450,93 @@ class Brain:
             self._plan_app = None
         return {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
 
+    async def locate(self, x: int, y: int) -> list[dict]:
+        """The control the client finds under a frame point right now, in a
+        session without element tables: its element dict, then the text on it
+        when that is listed by itself. [] here; the app session asks its
+        client (dispatch.SessionBrain)."""
+        return []
+
+    async def _locate(self, x: int, y: int) -> list[dict]:
+        """`locate`, once the screen is still after an earlier line of this
+        turn; [] when it is not, or it changed while the client looked."""
+        if self._acted_since_look and not await self._still():
+            return []
+        changes = getattr(self.ring, "changes", None)
+        els = await self.locate(x, y)
+        if changes != getattr(self.ring, "changes", None) or self._stopping():
+            return []
+        return els
+
+    async def _still(self, quiet_s: float = 0.35, cap_s: float = 1.5) -> bool:
+        """Wait, bounded, until no changed frame has come for `quiet_s`: a
+        line ran just before, and what it changed may still be drawing."""
+        end = time.monotonic() + cap_s
+        last, since = getattr(self.ring, "changes", None), time.monotonic()
+        while time.monotonic() < end and not self._stopping():
+            await asyncio.sleep(0.05)
+            now = getattr(self.ring, "changes", None)
+            if now != last:
+                last, since = now, time.monotonic()
+            elif time.monotonic() - since >= quiet_s:
+                return True
+        return False
+
+    async def _named(self, cmd: Command, frame: Frame, v: Verdict, plan: dict | None) -> Verdict:
+        """A second look at a line that asks only because nothing names what
+        it lands on. Drive on the full screen has no element table, so a
+        click is judged by the task's words: every click of "select all and
+        delete it" asked, the checkbox like the Delete button, and typing a
+        search asked because its field was unknown.
+
+        Runs in command order, just before the line would be sent, so every
+        earlier line has run. For a click it asks the client what is under
+        the point now (`locate`) and assesses the line again with that
+        control as its target: a checkbox passes, button "Delete" asks. For
+        typed text, Space and Return it uses the text field this task's own
+        last click put focus in: the control under that click's point, while
+        no later line may have moved focus. Anything it cannot name keeps the first
+        verdict: no answer in time, no control there, a screen that changed
+        while the client looked or is still changing after an earlier line.
+        It never looks again at a line that must ask (`force`) or was denied."""
+        self._named_now = None
+        self.gate.named_target = None
+        plan = plan or {}
+        if v.action != "confirm" or v.force or self.elements is not None or self.cfg.dry_run:
+            return v
+        if plan.get("targets") or plan.get("blind"):
+            return v
+        a = cmd.args
+        focus_key = (cmd.verb == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (
+            cmd.verb == "hold" and a.get("key") in FOCUS_KEYS
+        )
+        if cmd.verb in ("click", "double") and "x" in a:
+            els = await self._locate(a["x"], a["y"])
+            if not els:
+                return v
+            self._named_now = (id(cmd), els)
+        elif cmd.verb == "type" or focus_key:
+            if self._named_focus is None and self._clicked_at is not None:
+                found = await self._locate(*self._clicked_at)
+                if found and found[0].get("role") in TEXT_ROLES:
+                    self._named_focus = found[0]
+            if self._named_focus is None:
+                return v
+            els = [self._named_focus]
+        else:
+            return v
+        el = els[0]
+        context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+        # A checkbox, a radio button or a text field only picks what a later
+        # line acts on (gate.assess `picks`); a button, link or menu item is
+        # still judged with the task's words, now with its name beside it.
+        held = self.gate.held_keys(plan.get("held", ()))
+        picks = cmd.verb in ("click", "type") and el.get("role") in PICK_ROLES and not held
+        again = await self.gate.assess(cmd, frame, context, allow_fast=False, picks=picks, **{**plan, "targets": els})
+        self.gate.named_target = el
+        self._log("named_target", line=cmd.verb, role=el.get("role"), first=v.reason[:80], now=again.action)
+        return again
+
     def _secure_focus_asks(self, cmd: Command, v: Verdict) -> Verdict:
         """Space or Return into a password field the client found (it
         refused typing there) asks, whatever the confirmations setting."""
@@ -2014,9 +2113,12 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            verdict = await self._finalize(
-                cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
-            )
+            assessed = await self._named(cmd, frame, await assessment, plan)
+            try:
+                asks = self._secure_focus_asks(cmd, assessed)
+                verdict = await self._finalize(cmd, self._resend_verdict(cmd, asks, sends))
+            finally:
+                self.gate.named_target = None
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
             # Name the kind the logs keep for this value (a password, a credential, a payment).
@@ -2145,6 +2247,19 @@ class Brain:
                     self._skip_stopped(cmd, timing, held, typed_state)
                     return
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
+        named, self._named_now = self._named_now, None
+        if cmd.verb in MUTATING:
+            self._acted_since_look = True
+        if moves_focus(cmd):
+            # A click the client named on a text field puts focus there; text
+            # typed into it keeps it. Any other line that may move focus ends it.
+            text = cmd.args.get("text") if cmd.verb == "type" else None
+            if cmd.verb in ("click", "double") and "x" in cmd.args and res.error is None:
+                self._clicked_at = (cmd.args["x"], cmd.args["y"])
+                el = named[1][0] if named is not None and named[0] == id(cmd) else None
+                self._named_focus = el if el is not None and el.get("role") in TEXT_ROLES else None
+            elif not (text and res.error is None and leaves_field_at(text) < 0 and not has_line_break(text)):
+                self._clicked_at = self._named_focus = None
         if moves_focus(cmd):
             self._note_focus_moved()
             if res.error is None and not (cmd.verb in ("type", "el_type") and leaves_field_at(cmd.args["text"]) < 0):
@@ -2476,6 +2591,7 @@ class Brain:
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         self._table_for = frame.seq
+        self._acted_since_look = False
         # A new turn: lines that move focus have run, and client_focus() reads
         # their time against the client's reports instead.
         self._client_stale = False

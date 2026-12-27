@@ -2603,7 +2603,13 @@ class SafetyGate:
         return f"focuses {what}" if cmd.verb == "el_press" else f"one line into {what}"
 
     async def risk(
-        self, cmd: Command, frame: Frame | None, context: str, under: str = "", targets: Sequence[dict] = ()
+        self,
+        cmd: Command,
+        frame: Frame | None,
+        context: str,
+        under: str = "",
+        targets: Sequence[dict] = (),
+        picks: bool = False,
     ) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
         # The element's role and name come from the target app: their own
@@ -2616,7 +2622,11 @@ class SafetyGate:
         t0 = time.perf_counter()
         answers = None
         backend = ""
-        if self.decider is not None:
+        # `picks` (assess): the offline keyword check, when it is the
+        # configured checker (decider "local", the default without a checker
+        # key), is asked once, below, about the action and its target alone.
+        # Asked here it reads the task's words too, and they won every time.
+        if self.decider is not None and not (picks and isinstance(self.decider, LocalDecider)):
             try:
                 # asyncio.timeout, not wait_for: a turn the brain cancels must
                 # stay cancelled on Python 3.11 (tests/test_no_wait_for.py).
@@ -2677,6 +2687,7 @@ class SafetyGate:
         app: str | None = None,
         screen: Sequence[dict] = (),
         blind: str = "",
+        picks: bool = False,
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -2700,7 +2711,16 @@ class SafetyGate:
         expiry date asks when another element names a card). `blind`: why the
         brain could not read what this line lands on although it reads the
         screen (no table for the frame, an older one, no named focus); a line
-        that lands somewhere then asks, whatever the confirmations setting."""
+        that lands somewhere then asks, whatever the confirmations setting.
+
+        `picks`: the line is one click on, or text typed into, a checkbox,
+        radio button or text field that the client named at that point just
+        now (Brain._named: no table names it). Such a line only picks what a
+        later line acts on, so the offline keyword check scores it by its own
+        words and its target's, not by the task's: the Delete button of
+        "select all and delete it" still asks, the checkbox before it does
+        not. Every rule, every always-ask and the target's own names still
+        hold, and Space and Return are never such a line."""
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
@@ -2718,7 +2738,7 @@ class SafetyGate:
             unread = self._leaves_field(cmd, targets, app, screen)
         if unread:
             allow_fast = False
-        v = await self._checked(cmd, v, frame, context, under, targets, held, allow_fast, app)
+        v = await self._checked(cmd, v, frame, context, under, targets, held, allow_fast, app, picks)
         if unread and v.action != "deny":
             if v.action == "allow":
                 return Verdict("confirm", f"always asks: {unread}", v.risk, v.decision_ms, v.backend, force=True)
@@ -2750,13 +2770,13 @@ class SafetyGate:
                 return BREAK_UNREAD
         return ""
 
-    async def _checked(self, cmd, v, frame, context, under, targets, held, allow_fast, app) -> Verdict:
+    async def _checked(self, cmd, v, frame, context, under, targets, held, allow_fast, app, picks=False) -> Verdict:
         """The rules' verdict `v` (None: no rule matched) and the risk check."""
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
-            score, ms, backend = await self.risk(cmd, frame, context, under, targets)
+            score, ms, backend = await self.risk(cmd, frame, context, under, targets, picks and not is_focus_key(cmd))
             floor = self.floor(cmd, under, targets)
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
                 floor = "the focused element is unknown"
@@ -2770,7 +2790,7 @@ class SafetyGate:
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
                 editor = app if plain and self.platform == "macos" else None
                 field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
-                if field is not None:
+                if field is not None and not (plain and self.searches_in(field)):
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
             if (
@@ -2812,6 +2832,18 @@ class SafetyGate:
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         return await self.finalize(cmd, await self.assess(cmd, frame, context))
+
+    # The control the client found under this line's point, or the field the
+    # brain's own click put focus in, when no element table names it (Drive
+    # on the full screen): set by the brain around finalize (Brain._named).
+    named_target: dict | None = None
+
+    def searches_in(self, el: dict) -> bool:
+        """Is Return in this field known to search, although its role is a
+        plain text field? Never here: a field's label alone is not trusted
+        ("Search notes" may be a form field). The app session says yes for a
+        search request (dispatch.WireGate)."""
+        return False
 
     def ordered_verdict(self, cmd: Command, v: Verdict) -> Verdict:
         # Assessments run concurrently; this runs in command order. A line
