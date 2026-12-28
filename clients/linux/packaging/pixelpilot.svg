@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <rect width="256" height="256" rx="56" fill="#1d4ed8"/>
-  <path d="M128 52 L176 140 L140 132 L128 204 L116 132 L80 140 Z" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#24744A"/><stop offset="1" stop-color="#0B3A22"/></linearGradient><linearGradient id="f" gradientUnits="userSpaceOnUse" x1="236" y1="256" x2="536" y2="556"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#B9C5C1"/></linearGradient><linearGradient id="k" gradientUnits="userSpaceOnUse" x1="410" y1="384" x2="710" y2="684"><stop offset="0" stop-color="#062012"/><stop offset="1" stop-color="#04170D"/></linearGradient></defs>
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#g)"/>
+  <path d="M425.02 421.39Q409.00 383.00 447.39 399.02L739.74 521.05Q846.00 565.40 731.09 572.70L626.64 579.33Q606.60 580.60 605.33 600.64L598.70 705.09Q591.40 820.00 547.05 713.74Z" fill="url(#k)"/>
+  <path d="M249.02 291.39Q233.00 253.00 271.39 269.02L563.74 391.05Q670.00 435.40 555.09 442.70L450.64 449.33Q430.60 450.60 429.33 470.64L422.70 575.09Q415.40 690.00 371.05 583.74Z" fill="url(#f)" stroke="#175A37" stroke-width="30" stroke-linejoin="round" paint-order="stroke"/>
 </svg>
