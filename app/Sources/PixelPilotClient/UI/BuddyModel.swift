@@ -15,6 +15,8 @@ public final class BuddyModel: ObservableObject {
         public var breath: Double = 0  // 0...1
         public var trail: [TrailDot] = []
         public var shake: CGFloat = 0
+        /// Where it comes back to, beside the user's pointer, while it is away.
+        public var home: CGPoint?
         public var time: Double = 0
     }
 
@@ -105,6 +107,8 @@ public final class BuddyModel: ObservableObject {
     @Published public var visible = true
     // Hiding the companion must never hide a pending decision.
     var showsPill: Bool { visible || confirm != nil }
+    /// The name tag, or the question in its place: nothing while it rests.
+    var showsTag: Bool { confirm != nil || (state != .idle && !labelText.isEmpty) }
     @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
@@ -134,6 +138,16 @@ public final class BuddyModel: ObservableObject {
     }
 
     public static var now: Double { CACurrentMediaTime() }
+
+    /// One still moment for OverlayScenes; the time stands at 100.3.
+    func sample(tip: CGPoint, pointer: CGPoint, state s: BuddyState, text: String, ask: Bool, bubble b: Bubble?) {
+        (state, labelText, bubble, micLevel) = (s, text, b, 0.6)
+        if ask { confirm = Confirm(id: "sample", summary: "click 512 300 (button \"Share\")", total: 20, start: 94) }
+        (pose.tip, pose.time) = (tip, 100.3)
+        if s == .working || s == .waiting {
+            pose.home = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        }
+    }
 
     // MARK: - Commands from the session
 
@@ -383,6 +397,10 @@ public final class BuddyModel: ObservableObject {
             p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
             p.trail = []
         }
+        // Away on a task: its place beside the pointer stays marked.
+        let away = flight != nil || state == .working || state == .waiting || (holdUntil.map { t < $0 } ?? false)
+        p.home = followPointer && away
+            ? CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height) : nil
         // landing callbacks
         if !landing.isEmpty {
             let due = landing.filter { $0.0 <= t }

@@ -74,18 +74,32 @@ public enum Theme {
     public enum Gradient {
         public static func color(for s: BuddyState) -> Color {
             switch s {
-            case .waiting, .paused: return Palette.hold
-            case .error: return Palette.cutaway
+            case .waiting, .paused, .error: return Tag.look(s).fill
             default: return Palette.cloak
             }
-        }
-        public static func colors(for s: BuddyState) -> [Color] { [color(for: s), color(for: s)] }
-        public static func body(for s: BuddyState) -> LinearGradient {
-            LinearGradient(colors: colors(for: s), startPoint: .topLeading, endPoint: .bottomTrailing)
         }
         /// The practice stage's backdrop: the plain window colour.
         public static let altitude = LinearGradient(colors: [Palette.surface, Palette.surface],
                                                     startPoint: .top, endPoint: .bottom)
+    }
+
+    /// The name tag's colours for each state. Text on every one is 4.5:1 or more (ThemeContrastTests).
+    public enum Tag {
+        public struct Look { public let fill, text, edge: Color; public let fillNS, textNS: NSColor }
+        public static func look(_ s: BuddyState) -> Look {
+            func make(_ fill: UInt32, _ text: UInt32, _ edge: Color) -> Look {
+                let f = NSColor(hex: fill), t = NSColor(hex: text)
+                return Look(fill: Color(nsColor: f), text: Color(nsColor: t), edge: edge, fillNS: f, textNS: t)
+            }
+            // A thin light line, so a dark tag keeps its shape on a dark window.
+            let line = Color.white.opacity(Accessibility.increaseContrast ? 0.9 : 0.22)
+            switch s {
+            case .waiting, .paused: return make(0xB84A00, 0xFFFFFF, line)
+            case .error: return make(0x8E1B26, 0xFFFFFF, line)
+            case .done: return make(0xEDF3EF, 0x14532F, Color(nsColor: NSColor(hex: 0x14532F)))
+            default: return make(0x14532F, 0xFFFFFF, line)
+            }
+        }
     }
 
     public enum Typography {
@@ -131,7 +145,7 @@ public enum Theme {
     public enum Buddy {
         public static let size: CGFloat = 28
         public static let tip = CGPoint(x: 3, y: 3)
-        /// Where the mark's body sits in its 28 x 28 box: state glyphs and rings centre here.
+        /// Where the pointer's body sits in its 28 x 28 box: it turns, breathes and rings around this point.
         public static let center = CGPoint(x: 12, y: 12)
         public static let tipToCenter = CGSize(width: center.x - tip.x, height: center.y - tip.y)
         public static let restOffset = CGSize(width: 24, height: 20)
@@ -148,7 +162,6 @@ public enum Theme {
         public static let trailSamples = 12
         public static let trailStep: Double = 0.022
         public static let maxTilt: Double = 40
-        public static let pillGap: CGFloat = 22
     }
 
     public enum Accessibility {

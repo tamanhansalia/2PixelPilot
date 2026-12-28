@@ -57,12 +57,30 @@ public final class DemoCard: ObservableObject {
     public init() {}
 }
 
-/// Every buddy state side by side, with its pill, like the design strip.
+/// The pointer with its name tag, as the overlay places them.
+struct CompanionSample: View {
+    let state: BuddyState
+    let text: String
+    let time: Double
+    var level: Double = 0
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            BuddyView(state: state, time: time)
+            if state != .idle {
+                LabelPill(state: state, text: text, time: time, level: level, onStop: {}).offset(x: 20, y: 20.5)
+            }
+        }
+        .padding(.trailing, state == .idle ? 0 : 20)
+        .padding(.bottom, state == .idle ? 0 : 20)
+    }
+}
+
+/// Every buddy state side by side, with its tag, like the design strip.
 public struct BuddySheetView: View {
     public init() {}
     let states: [(BuddyState, String, String)] = [
         (.idle, "Idle", "Follows your cursor"),
-        (.listening, "Listening", "Rings follow your voice"),
+        (.listening, "Listening", "Bars follow your voice"),
         (.thinking, "Thinking", "A light shimmer"),
         (.working, "Working", "Flies, leaves a trail"),
         (.paused, "Paused", "Amber and still"),
@@ -78,16 +96,7 @@ public struct BuddySheetView: View {
                     VStack(spacing: 0) {
                         ZStack {
                             Theme.Palette.surfaceSunken
-                            VStack(spacing: 14) {
-                                BuddyView(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t, breath: 0)
-                                    .scaleEffect(1.6)
-                                    .frame(width: 48, height: 48)
-                                if s.0 != .idle {
-                                    LabelPill(state: s.0, text: s.1, time: t, onStop: {})
-                                } else {
-                                    Color.clear.frame(height: 26)
-                                }
-                            }
+                            CompanionSample(state: s.0, text: s.1, time: t, level: 0.45 + 0.35 * sin(t * 5))
                         }
                         .frame(height: 120)
                         VStack(alignment: .leading, spacing: 3) {

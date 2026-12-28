@@ -56,7 +56,7 @@ struct PillFrameKey: PreferenceKey {
     }
 }
 
-/// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
+/// Everything drawn on one screen: ink, trail, ripple, home, buddy, bubble, tag.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
     /// Quartz origin of this screen (global points, top-left).
@@ -72,7 +72,8 @@ struct OverlayRootView: View {
         let tip = local(pose.tip)
         let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
-        let below = center.y + Theme.Buddy.pillGap + 2 + (model.confirm == nil ? 38 : 170) < size.height
+        let tagSize = model.confirm == nil ? LabelPill.size(state: model.state, text: model.labelText) : ConfirmPill.size
+        let place = TagPlace.of(tip: tip, size: tagSize, screen: size)
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
@@ -95,36 +96,40 @@ struct OverlayRootView: View {
                     .position(local(r.point))
                     .allowsHitTesting(false)
             }
+            if let home = pose.home, model.visible {
+                // Its own place, dashed, while it is away; gone when it is back.
+                let away = hypot(home.x - pose.tip.x, home.y - pose.tip.y)
+                HomeMark()
+                    .opacity(min(1, max(0, (away - 40) / 40)))
+                    .position(x: local(home).x - 3 + 14, y: local(home).y - 3 + 14)
+                    .allowsHitTesting(false)
+            }
             if model.visible && onThisScreen {
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
                           burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                    .scaleEffect(pose.scale, anchor: UnitPoint(x: Theme.Buddy.center.x / 28, y: Theme.Buddy.center.y / 28))
+                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: Theme.Buddy.center.x / 28, y: Theme.Buddy.center.y / 28))
                     .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                     .allowsHitTesting(false)
                 if let b = model.bubble {
-                    let flip = center.x + 24 + 306 > size.width
+                    let at = Self.bubblePlace(tip: tip, tag: model.showsTag ? place.rect(tagSize) : nil, asking: model.confirm != nil,
+                                              leading: place.leading, screen: size)
                     let w: CGFloat = 306, h: CGFloat = 190
-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
-                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
-                        .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
-                        .position(x: x, y: center.y)
+                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: at.leading)
+                        .frame(width: w, height: h, alignment: at.corner)
+                        .position(x: at.point.x + (at.leading ? w / 2 : -w / 2), y: at.point.y + (at.top ? h / 2 : -h / 2))
                         .allowsHitTesting(false)
                 }
             }
             if model.showsPill && onThisScreen {
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: pose.time)
+                // The tag or the question, held by its corner next to the pointer.
+                PillContent(model: model, time: pose.time, corner: place.corner)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
-                    // The pill or the question hangs below the companion. The question
-                    // is kept on screen: above it near the bottom edge, pulled in at the sides.
-                    .frame(width: 600, height: Self.pillBox, alignment: below ? .top : .bottom)
-                    .position(x: model.confirm == nil ? center.x : min(max(center.x, 186), max(186, size.width - 186)),
-                              y: below ? center.y + Theme.Buddy.pillGap + 2 + Self.pillBox / 2
-                                  : center.y - Theme.Buddy.pillGap - 2 - Self.pillBox / 2)
+                    .frame(width: 600, height: Self.pillBox, alignment: place.corner)
+                    .position(x: place.point.x + pose.shake + (place.leading ? 300 : -300),
+                              y: place.point.y + (place.top ? Self.pillBox / 2 : -Self.pillBox / 2))
             }
         }
         .coordinateSpace(name: "overlay")
@@ -133,6 +138,31 @@ struct OverlayRootView: View {
             model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
         .accessibilityHidden(model.confirm == nil)
+    }
+
+    /// The bubble goes under the name tag, in line with it, and above the
+    /// pointer where the screen ends or the question has that place.
+    static func bubblePlace(tip: CGPoint, tag: CGRect?, asking: Bool, leading: Bool, screen: CGSize) -> TagPlace {
+        let tagBelow = tag.map { $0.minY > tip.y } ?? false
+        let start = tagBelow && !asking ? (tag?.maxY ?? 0) + 6 : tip.y + 26
+        let above = (asking && tagBelow) || start + 150 > screen.height
+        let y = above ? min(tip.y - 26, tagBelow ? .infinity : (tag?.minY ?? .infinity) - 6) : start
+        // In line with the tag, but always whole on the screen.
+        let x = leading ? min(tag?.minX ?? tip.x + 17, screen.width - 314) : max(tag?.maxX ?? tip.x + 3, 314)
+        return TagPlace(corner: above ? (leading ? .bottomLeading : .bottomTrailing) : (leading ? .topLeading : .topTrailing),
+                        point: CGPoint(x: x, y: y))
+    }
+}
+
+/// The companion's place beside the user's pointer while it is away: a dashed outline.
+struct HomeMark: View {
+    var body: some View {
+        ZStack {
+            PilotShape().stroke(Theme.Palette.steel.opacity(0.6), lineWidth: 2.8)
+            PilotShape().stroke(Theme.Palette.canopy, style: StrokeStyle(lineWidth: 1.3, dash: [3, 2.4]))
+        }
+        .frame(width: 28, height: 28)
+        .accessibilityHidden(true)
     }
 }
 
@@ -208,19 +238,21 @@ struct InkLayer: View {
     }
 }
 
-/// Confirmation pill when a confirm is pending, else the label pill.
+/// The question when a confirm is pending, else the name tag.
 struct PillContent: View {
     @ObservedObject var model: BuddyModel
     let time: Double
+    let corner: Alignment
     var body: some View {
         Group {
             if let c = model.confirm {
                 ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
-                            voice: c.voice, auto: c.auto,
+                            voice: c.voice, auto: c.auto, corner: corner,
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
-            } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, level: model.micLevel, onStop: { model.onStop?() })
+            } else if model.showsTag {
+                LabelPill(state: model.state, text: model.labelText, time: time, level: model.micLevel, corner: corner,
+                          onStop: { model.onStop?() })
             }
         }
         .animation(Theme.Motion.snappy, value: model.state)

@@ -215,9 +215,9 @@ struct PracticeStage: View {
             if phase.running && phase != .asked {
                 Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 26)
-                    .background(Capsule().fill(accent))
+                    .background(TagShape(radius: 13).fill(Theme.Tag.look(.working).fill))
                     .fixedSize()
-                    .offset(x: target.x + 30, y: target.y + 22)
+                    .offset(x: target.x + 19, y: target.y + 19)
             }
         }
         .frame(width: 720, height: OnboardingView.practiceHeight)

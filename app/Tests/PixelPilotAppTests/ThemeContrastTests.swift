@@ -48,3 +48,43 @@ private func contrast(_ text: NSColor, on under: [NSColor], _ look: NSAppearance
         }
     }
 }
+
+/// The companion's name tag: its words on its own colour, in every state.
+@Test func nameTagTextMeetsAAContrast() {
+    for state in BuddyState.allCases {
+        let look = Theme.Tag.look(state)
+        let c = contrast(look.textNS, on: [look.fillNS], .aqua)
+        #expect(c >= 4.5, "\(state): \(c)")
+    }
+}
+
+/// The trail, the click ring and the small logo have nothing behind them, so
+/// their one green shows on a white and on a dark window (3:1 for graphics).
+@Test func theCompanionsGreenShowsOnLightAndDark() {
+    let white = contrast(Theme.Palette.canopyNS, on: [.white], .aqua)
+    let dark = contrast(Theme.Palette.canopyNS, on: [NSColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1)], .darkAqua)
+    #expect(white >= 3 && dark >= 3, "\(white) on white, \(dark) on dark")
+}
+
+/// The menu bar icon's pointer is dark on a light menu bar and light on a dark
+/// one, also with the orange dot, when macOS does not tint it.
+@Test func menuBarIconShowsOnALightAndADarkMenuBar() throws {
+    #expect(StatusIcon.image(running: false).isTemplate)
+    for (look, light) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
+        let image = StatusIcon.image(running: true)
+        #expect(!image.isTemplate)
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36, bitsPerSample: 8, samplesPerPixel: 4,
+                                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = image.size
+        NSAppearance(named: look)!.performAsCurrentDrawingAppearance {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            image.draw(in: NSRect(origin: .zero, size: image.size))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let pointer = try #require(rep.colorAt(x: 9, y: 9)), dot = try #require(rep.colorAt(x: 27, y: 27))
+        #expect(pointer.alphaComponent > 0.7)
+        #expect((pointer.brightnessComponent > 0.5) == light, "\(look.rawValue)")
+        #expect(dot.redComponent > 0.9 && dot.blueComponent < 0.4)
+    }
+}
