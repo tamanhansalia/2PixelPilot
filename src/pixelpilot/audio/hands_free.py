@@ -30,7 +30,9 @@ _ADDRESS = re.compile(
 # What an open microphone picks up between requests. A phrase made only of these words is no request.
 _FILLER = set(
     "a ah alright and bye eh god hm hmm huh i mean mhm mm my never mind no nope oh ok okay right see so "
-    "thank thanks the uh uhm um very much lot for watching well wow yeah yep yes you know all".split()
+    "thank thanks the uh uhm um very much lot for watching well wow yeah yep yes you know all "
+    # The tail of a request already made ("Review this page." ... "And then let me know."): it asks nothing.
+    "let me then just".split()
 )
 # Answers to the question on screen while the app waits for a yes or a no.
 # A spoken answer to a question on screen: a short phrase made only of these

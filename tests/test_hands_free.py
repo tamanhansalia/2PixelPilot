@@ -177,6 +177,11 @@ def test_the_apps_own_yes_never_approves(drive):
     # Noise, the name alone and filler start nothing.
     ("[noise] Pilot!", ""), ("(coughing)", ""), ("Yeah.", ""), ("Okay", ""), ("Thank you.", ""),
     ("Mm-hmm.", ""), ("Thanks for watching!", ""), ("Oh, okay. All right.", ""), ("No", ""),
+    # The tail of a request already made asks nothing by itself ("Review this page." ... "And let me know.").
+    ("And let me know.", ""), ("Okay, then let me know.", ""), ("Let me see.", ""), ("Just let me know.", ""),
+    # With something of its own in it, it is a request.
+    ("Let me know when the build is done.", "Let me know when the build is done."),
+    ("Then open Gmail.", "Then open Gmail."), ("Tell me.", "Tell me."), ("Show me.", "Show me."),
 ])
 def test_requests_need_no_wake_word(text, expected):
     assert hands_free.command(text) == expected
