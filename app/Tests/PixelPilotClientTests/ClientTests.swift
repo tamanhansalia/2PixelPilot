@@ -708,7 +708,13 @@ import Testing
         ex.pillWait = 2  // the pill lets go sooner; a busy test Mac must not decide this
         OwnWindows.setTakingClicks([CGRect(x: 840, y: 840, width: 100, height: 38)], source: OwnWindows.bar)
         defer { OwnWindows.setTakingClicks([], source: OwnWindows.bar) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { OwnWindows.setTakingClicks([], source: OwnWindows.bar) }
+        // As the pill does: it lets go a few frames after it is asked. On a thread of
+        // its own, since the shared queues start late while the whole suite runs.
+        Thread.detachNewThread {
+            while !OwnWindows.pillYields { usleep(1_000) }
+            usleep(50_000)
+            OwnWindows.setTakingClicks([], source: OwnWindows.bar)
+        }
         let out = ex.execute(.click(x: 850, y: 850, button: .left, count: 1), mapping: m)
         #expect(out.ok && !poster.covered.isEmpty && !poster.covered.contains(true))
         #expect(OwnWindows.pillYields)
