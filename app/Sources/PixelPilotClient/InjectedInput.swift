@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import PixelPilotCore
 
@@ -41,5 +41,11 @@ public final class InjectedInput: @unchecked Sendable {
     /// An event 2PixelPilot posted (kCGEventSourceUserData is its tag).
     public static func isOurs(_ event: CGEvent?) -> Bool {
         event?.getIntegerValueField(.eventSourceUserData) == PixelPilot.eventTag
+    }
+
+    /// A click or key 2PixelPilot posted, as one of its own windows gets it.
+    /// Such a window drops it: the agent never works its own controls.
+    public static func isOurInput(_ event: NSEvent) -> Bool {
+        OverlayPanel.dropsInjected(event.type, event.cgEvent)
     }
 }

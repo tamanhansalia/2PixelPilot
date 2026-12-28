@@ -681,7 +681,7 @@ import Testing
         for yields in [true, false] {
             let poster = RecordingPoster()
             let ex = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
-            ex.pillWait = 0.05
+            ex.pillWait = yields ? 5 : 0.05  // a busy test Mac must not run out of time for the pill that yields
             var asked = 0
             let app = StackedWindow(x: 100, y: 100, w: 200, h: 100, isTarget: true)
             let pill = StackedWindow(x: 140, y: 140, w: 100, h: 26, isTarget: false, owner: "2PixelPilot")
@@ -693,6 +693,25 @@ import Testing
             #expect(out.ok == yields && poster.log.isEmpty == !yields)
             #expect(OwnWindows.pillYields)
         }
+    }
+
+    /// The command pill stays up while a task runs. A click under it waits
+    /// until the pill lets it through, on a shared app and on the whole display.
+    @Test func aClickUnderTheCommandPillWaitsForIt() {
+        final class Watching: EventPoster {
+            var covered: [Bool] = []
+            func post(_ e: OSEvent, to target: PostTarget) throws { covered.append(OwnWindows.barTakes(CGPoint(x: 850, y: 850))) }
+        }
+        let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
+        let poster = Watching()
+        let ex = Executor(mode: .drive, targetApp: nil, poster: poster)
+        ex.pillWait = 2  // the pill lets go sooner; a busy test Mac must not decide this
+        OwnWindows.setTakingClicks([CGRect(x: 840, y: 840, width: 100, height: 38)], source: OwnWindows.bar)
+        defer { OwnWindows.setTakingClicks([], source: OwnWindows.bar) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { OwnWindows.setTakingClicks([], source: OwnWindows.bar) }
+        let out = ex.execute(.click(x: 850, y: 850, button: .left, count: 1), mapping: m)
+        #expect(out.ok && !poster.covered.isEmpty && !poster.covered.contains(true))
+        #expect(OwnWindows.pillYields)
     }
 
     /// macOS 27 lists the mouse pointer as a window: it never blocks a click,

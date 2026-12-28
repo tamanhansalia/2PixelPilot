@@ -232,6 +232,9 @@ public final class OverlayController {
     public let model: BuddyModel
     /// The drawing layer: shapes, ink and the answer card (DrawOverlay.swift).
     public let drawing = DrawOverlayController()
+    /// Every frame (60 Hz), with the pointer in Quartz global points: the
+    /// command pill follows the same rule for clicks as the pills drawn here.
+    public var onStep: ((CGPoint) -> Void)?
     var panels: [OverlayPanel] = []
     var timer: Timer?
     var observer: NSObjectProtocol?
@@ -309,5 +312,6 @@ public final class OverlayController {
         for p in panels where p.ignoresMouseEvents == overPill {
             p.ignoresMouseEvents = !overPill
         }
+        onStep?(pointer)
     }
 }

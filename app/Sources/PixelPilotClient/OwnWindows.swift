@@ -36,7 +36,7 @@ public enum OwnWindows {
     public static func yieldPill(for seconds: Double = 0.4) {
         lock.lock()
         defer { lock.unlock() }
-        yieldUntil = ProcessInfo.processInfo.systemUptime + seconds
+        yieldUntil = max(yieldUntil, ProcessInfo.processInfo.systemUptime + seconds)  // never cut a longer one short
     }
 
     public static var pillYields: Bool {
@@ -49,6 +49,17 @@ public enum OwnWindows {
         lock.lock()
         defer { lock.unlock() }
         return (clickThrough, takingClicks.keys.sorted().flatMap { takingClicks[$0] ?? [] })
+    }
+
+    /// The command pill's `source` in `setTakingClicks`: it stays on screen
+    /// while a task runs.
+    public static let bar = "bar"
+
+    /// Whether a click at `p` (Quartz global points) would still land on the command pill.
+    static func barTakes(_ p: CGPoint) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return takingClicks[bar]?.contains { $0.contains(p) } ?? false
     }
 
     /// The drawing layer's windows and whether frames may show them

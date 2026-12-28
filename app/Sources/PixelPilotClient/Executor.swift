@@ -167,6 +167,24 @@ public final class Executor {
         return ("off_target_window: blocked by another app's window", name.map { "Blocked by \($0)" } ?? "Blocked by another window")
     }
 
+    /// The command pill stays up while a task runs. Before any pointer input,
+    /// on a shared app or the whole display, it is told to let clicks through
+    /// and gets a frame or two to do so when it lies over the point.
+    private func clearCommandPill(for planned: [OSEvent]) {
+        let pointer: Set<OSEvent.Kind> = [.mouseMove, .mouseDown, .mouseUp, .mouseDrag, .scroll]
+        let points = planned.filter { pointer.contains($0.kind) }.map { e -> CGPoint in
+            if let x = e.x, let y = e.y { return CGPoint(x: x, y: y) }
+            let here = pointerLocation()
+            return CGPoint(x: here.x, y: here.y)
+        }
+        guard !points.isEmpty else { return }
+        // A long drag or a click with waits in it: until it is over.
+        let waits = planned.reduce(0) { $0 + ($1.kind == .sleep ? Double($1.ms) / 1000 : 0) }
+        OwnWindows.yieldPill(for: 0.4 + min(waits, 10))
+        let deadline = Date().addingTimeInterval(pillWait)
+        while points.contains(where: OwnWindows.barTakes), Date() < deadline { usleep(5_000) }
+    }
+
     /// The real pointer (Quartz points), where a press without a point lands.
     public var pointerLocation: () -> (x: Double, y: Double) = {
         let p = CGEvent(source: nil)?.location ?? .zero
@@ -358,6 +376,7 @@ public final class Executor {
             return ExecOutcome(ok: true, via: cmd.isMutating || cursor != nil ? "dry-run" : "noop", postedAt: clock.now(),
                                planned: planned, cursor: cursor)
         case .drive:
+            clearCommandPill(for: planned)
             // A release without a point (`release_mouse`) always goes through.
             if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
                 // HID events land on the frontmost window under the point:
