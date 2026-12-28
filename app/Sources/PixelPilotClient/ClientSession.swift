@@ -1595,9 +1595,21 @@ public final class ClientSession {
             return
         }
         // The action runs now; the Drop flies to the target alongside it.
-        if let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
-            let g = m.toGlobal(Double(pt.x), Double(pt.y))
-            o.model.fly(to: CGPoint(x: g.x, y: g.y))
+        if let m = mapping, let o = overlay, config.flyToTargets {
+            func at(_ x: Int, _ y: Int) -> CGPoint {
+                let g = m.toGlobal(Double(x), Double(y))
+                return CGPoint(x: g.x, y: g.y)
+            }
+            switch command {
+            case .drag(let x1, let y1, let x2, let y2):
+                // The pointer ends where the drag lets go: the Drop goes there with it.
+                o.model.drag(from: at(x1, y1), to: at(x2, y2))
+            case .move(let x, let y) where backend.held.button != nil:
+                // A `move` with the button down is a drag too.
+                o.model.drag(to: at(x, y))
+            default:
+                if let pt = command.point { o.model.fly(to: at(pt.x, pt.y)) }
+            }
         }
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
