@@ -1559,6 +1559,18 @@ class Brain:
             self._plan_app = None
         return {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
 
+    @property
+    def caret(self) -> tuple | None:
+        """Where this brain's own click put the caret, while no later line may
+        have moved it; None when it cannot tell. Set it on the brain that
+        runs the next line of the same batch."""
+        return (self._clicked_at, self._named_focus) if self._clicked_at is not None else None
+
+    @caret.setter
+    def caret(self, at: tuple | None) -> None:
+        self._clicked_at, self._named_focus = at or (None, None)
+        self._acted_since_look = at is not None
+
     async def locate(self, x: int, y: int) -> list[dict]:
         """The control the client finds under a frame point right now, in a
         session without element tables: its element dict, then the text on it
@@ -2281,6 +2293,8 @@ class Brain:
             self.feedback.append(
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
+            timing.extra["correctable"] = True  # a slip in the plan, nothing unsafe
+            self._pointer_at = None  # a `move` planned after it never ran either
         else:
             assessed = await self._named(cmd, frame, await assessment, plan)
             try:

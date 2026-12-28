@@ -133,6 +133,17 @@ class RecentWork:
         self.rows.append((s.clock.now(), work.search, row))
 
 
+class Heard:
+    """What the user just told the Live model, as the safety gate reads a
+    task (WireGate.searches_in): did they ask to look something up? Nothing
+    when any of those words sends, pays, signs in or deletes."""
+
+    def __init__(self, s, said):
+        risky = _DELETE.search(said) or NEEDS_YES.search(said)
+        self.search = bool(_SEARCH.search(said)) and not risky
+        self.looks = self.search or Progress._looks_up(s, said, ())
+
+
 class Progress:
     """For one planner job. Hints are private. Enforcement only adds checks."""
 

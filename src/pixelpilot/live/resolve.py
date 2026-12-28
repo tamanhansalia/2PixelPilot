@@ -103,6 +103,35 @@ INTERACTIVE = (
 )
 
 
+# What a list is made of, said in place of a name: "the second result", "the
+# first email". No element is called that, so these words pick nothing.
+LISTED = {
+    "result",
+    "video",
+    "song",
+    "track",
+    "email",
+    "mail",
+    "message",
+    "conversation",
+    "file",
+    "task",
+    "entry",
+    "option",
+    "post",
+    "article",
+    "row",
+    "line",
+}
+# A target's word that is only the start of an element's word, or the other way
+# round, is a weak sign: "star" is in "Starred", which is another thing.
+PARTIAL = 0.6
+# A word found in the row a control sits in ("the checkbox for Buy milk").
+IN_ROW = 0.9
+# A match below this is a guess: the grounder looks at the screen first.
+SURE = 0.75
+
+
 def words(text: str) -> list[str]:
     out = []
     for w in re.findall(r"[a-z0-9]+", text.lower()):
@@ -135,27 +164,84 @@ def describe(c: dict) -> str:
 
 def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) -> float:
     cw = set(words(candidate_text(c)))
-    if not target_words:
-        s = 0.6 if roles else 0.0
-    else:
-        hit = sum(
-            1 for w in target_words if w in cw or any(x.startswith(w) or w.startswith(x) for x in cw if len(x) > 2)
-        )
-        s = hit / len(target_words)
     role = c.get("role", "")
+    if not target_words:
+        s, guess = 0.6 if roles else 0.0, False
+    else:
+        row = set(words(c.get("row") or ""))
+        own = [
+            1.0 if w in cw else PARTIAL if any(x.startswith(w) or w.startswith(x) for x in cw if len(x) > 2) else 0.0
+            for w in target_words
+        ]
+        if row and (any(own) or (roles and role in roles)):
+            own = [max(o, IN_ROW if w in row else 0.0) for o, w in zip(own, target_words)]
+        s = sum(own) / len(target_words)
+        guess = max(own) <= PARTIAL
     if roles:
         s = s + 0.3 if role in roles else s * 0.5
     if role == "AXStaticText":
         s *= 0.8
+    elif c.get("by_text"):
+        s *= 0.78  # a row called by all the text in it: below the text itself when that is the whole name
     elif role not in INTERACTIVE:
         s *= 0.6
     if c.get("w", 1) <= 0 or c.get("h", 1) <= 0:
         s = 0.0
-    return min(s, 1.0)
+    # No word of it matched whole: never certain, whatever its role adds.
+    return min(s, 0.7 if guess else 1.0)
 
 
-def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tuple[dict, float] | None:
-    """Best AX candidate for a description, with ordinals ("second result")."""
+def with_rows(candidates: list[dict]) -> list[dict]:
+    """The candidates, each knowing its list row: a row without a name of its
+    own is called by the text in it, and a control in it carries that text as
+    `row`. A mail list names neither its rows nor whose star a star is."""
+    rows = [c for c in candidates if c.get("role") == "AXRow" and c.get("w", 0) > 0 and c.get("h", 0) > 0]
+    if not rows:
+        return candidates
+    rows.sort(key=lambda r: r["w"] * r["h"])  # the innermost row first
+    inside: dict[int, list[str]] = {id(r): [] for r in rows}
+    of: dict[int, dict] = {}
+    for c in candidates:
+        if c.get("role") == "AXRow":
+            continue
+        x, y = c.get("x", 0) + c.get("w", 0) / 2, c.get("y", 0) + c.get("h", 0) / 2
+        row = next((r for r in rows if r["x"] <= x < r["x"] + r["w"] and r["y"] <= y < r["y"] + r["h"]), None)
+        if row is None:
+            continue
+        of[id(c)] = row
+        if c.get("role") in ("AXStaticText", "AXLink"):
+            inside[id(row)].append(str(c.get("value") or c.get("title") or c.get("label") or ""))
+    text = {k: " ".join(t for t in v if t)[:400] for k, v in inside.items()}
+    out = []
+    for c in candidates:
+        if id(c) in inside and not (c.get("title") or c.get("label")) and text[id(c)]:
+            c = {**c, "label": text[id(c)], "by_text": True}
+        elif id(c) in of and c.get("role") != "AXStaticText":
+            c = {**c, "row": text[id(of[id(c)])]}
+        out.append(c)
+    return out
+
+
+def listed(candidates: list[dict]) -> list[dict]:
+    """The screen's main list in reading order: its rows, else the links or
+    buttons of one size that together cover the most (result cards)."""
+    rows = [c for c in candidates if c.get("role") == "AXRow" and c.get("w", 0) > 0 and c.get("h", 0) > 0]
+    if len(rows) < 2:
+        same: dict[tuple, list[dict]] = {}
+        for c in candidates:
+            if c.get("role") in ("AXLink", "AXButton", "AXCell") and c.get("w", 0) > 1 and c.get("h", 0) > 1:
+                same.setdefault((c["role"], round(c["w"] / 4)), []).append(c)
+        groups = [g for g in same.values() if len(g) > 1]
+        rows = max(groups, key=lambda g: sum(c["w"] * c["h"] for c in g), default=[])
+    return sorted(rows, key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0)))
+
+
+def match_ax(
+    target: str, candidates: list[dict], threshold: float = 0.5, *, field: bool = False
+) -> tuple[dict, float] | None:
+    """Best AX candidate for a description, with ordinals ("second result").
+    `field`: text is typed there next, so of equal matches the text field is
+    meant ("Search" is the box, not the button beside it)."""
     toks = words(target)
     ordinal = next((ORDINALS[t] for t in toks if t in ORDINALS), None)
     roles: set[str] | None = None
@@ -163,6 +249,14 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         if t in ROLE_WORDS:
             roles = (roles or set()) | ROLE_WORDS[t]
     content = [t for t in toks if t not in STOP and t not in ORDINALS and t not in ROLE_WORDS]
+    candidates = with_rows(candidates)
+    if ordinal is not None and content and roles is None and all(t in LISTED for t in content):
+        # "The second result" names no element: count in the list itself.
+        # Rows are certain; cards of one size are a guess (below SURE).
+        rows = listed(candidates)
+        i = len(rows) - 1 if ordinal == -1 else ordinal - 1
+        if 0 <= i < len(rows):
+            return rows[i], 0.9 if rows[i].get("role") == "AXRow" else threshold
     scored = [(score_candidate(content, roles, c), c) for c in candidates]
     scored = [(s, c) for s, c in scored if s > 0]
     if not scored:
@@ -172,8 +266,19 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         return None
     if ordinal is None:
         # Equal matches: what sits in an open menu, popover, sheet or dialog
-        # wins (it is on top; the one behind may be covered), then the higher.
-        s, c = max(scored, key=lambda sc: (sc[0], bool(sc[1].get("layer")), -sc[1].get("y", 0)))
+        # wins (it is on top; the one behind may be covered), then the one
+        # named by these words alone ("Reply", not "Reply to Maya Chen"),
+        # then the higher.
+        def rest(c: dict) -> int:
+            named = {k: v for k, v in c.items() if k != "value"} if c.get("role") in TEXT_ROLES else c
+            return len(set(words(candidate_text(named))) - set(toks))
+
+        def order(sc: tuple[float, dict]) -> tuple:
+            s, c = sc
+            typed = field and c.get("role") in TEXT_ROLES
+            return s, typed, bool(c.get("layer")), -rest(c), -c.get("y", 0)
+
+        s, c = max(scored, key=order)
         return c, s
     # Ordinals: among good matches, keep the most common role (rows of
     # results rather than the heading that also says "results"), then count
@@ -250,6 +355,7 @@ class ProviderGrounder:
 
 AxQuery = Callable[[], Awaitable[list[dict] | None]]
 AX_POLL_S = 0.25
+GROUND_S = 8.0  # the longest a grounder may look for one target
 
 
 class Resolver:
@@ -347,44 +453,60 @@ class Resolver:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def find(self, target: str, *, wait_s: float = 1.5) -> Found | None:
+    async def _ground(self, target: str) -> tuple[int, int] | None:
+        """The grounder's point on the newest frame; None when it has none."""
+        frame = self.frame()
+        if self.grounder is None or frame is None:
+            return None
+        try:
+            async with asyncio.timeout(GROUND_S):
+                return await self.grounder.locate(target, frame)
+        except Exception:
+            return None
+
+    async def find(self, target: str, *, wait_s: float = 1.5, field: bool = False) -> Found | None:
         """AX first (retrying briefly: the element may be about to appear),
-        then the grounder."""
+        then the grounder. A name that only partly fits ("Starred" for "star")
+        is a guess: the grounder looks at the screen before it is used, and it
+        starts looking while AX is asked again, so its time is not added."""
         t0 = time.perf_counter()
         deadline = t0 + wait_s
         cands: list[dict] | None = None
-        while self.ax_query is not None:
-            # A table can arrive while the client is answering ax.query.
-            previous = self.elements.latest if self.elements is not None else None
-            seq = self.ring.seq if self.ring is not None else 0  # a frame during the query wakes the retry
-            cands = await self.ax_query()
-            if cands is None:  # client cannot answer AX queries
-                break
-            m = match_ax(target, cands)
-            if m:
-                c, s = m
-                self.stats["ax"] += 1
-                return self._found(c, "ax", t0, s)
-            remaining = deadline - time.perf_counter()
-            if remaining <= 0:
-                break
-            await self._wait_for_retry(target, previous, min(AX_POLL_S, remaining), seq)
+        guess: tuple[dict, float] | None = None
+        looking: asyncio.Task | None = None
+        try:
+            while self.ax_query is not None:
+                # A table can arrive while the client is answering ax.query.
+                previous = self.elements.latest if self.elements is not None else None
+                seq = self.ring.seq if self.ring is not None else 0  # a frame during the query wakes the retry
+                cands = await self.ax_query()
+                if cands is None:  # client cannot answer AX queries
+                    break
+                guess = match_ax(target, cands, field=field)
+                if guess and (guess[1] >= SURE or self.grounder is None):
+                    self.stats["ax"] += 1
+                    return self._found(guess[0], "ax", t0, guess[1])
+                if looking is None and self.grounder is not None:
+                    looking = asyncio.create_task(self._ground(target))
+                remaining = deadline - time.perf_counter()
+                if guess or remaining <= 0 or (looking is not None and looking.done()):
+                    break
+                await self._wait_for_retry(target, previous, min(AX_POLL_S, remaining), seq)
+            pt = await (looking if looking is not None else self._ground(target))
+        finally:
+            if looking is not None and not looking.done():
+                looking.cancel()
+        if pt:
+            self.stats["grounder"] += 1
+            ms = (time.perf_counter() - t0) * 1000
+            return Found(pt[0], pt[1], target, f"grounder:{self.grounder.name}", ms, 0.7)
+        if guess:
+            self.stats["ax"] += 1
+            return self._found(guess[0], "ax", t0, guess[1])
         if cands and self.chooser is not None:
             c = await self._choose(target, cands)
             if c is not None:
                 self.stats["ax_choice"] += 1
                 return self._found(c, "ax+choice", t0, 0.8)
-        frame = self.frame()
-        if self.grounder is not None and frame is not None:
-            try:
-                async with asyncio.timeout(15):
-                    pt = await self.grounder.locate(target, frame)
-            except Exception:
-                pt = None
-            if pt:
-                self.stats["grounder"] += 1
-                return Found(
-                    pt[0], pt[1], target, f"grounder:{self.grounder.name}", (time.perf_counter() - t0) * 1000, 0.7
-                )
         self.stats["miss"] += 1
         return None

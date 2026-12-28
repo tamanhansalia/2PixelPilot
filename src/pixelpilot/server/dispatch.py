@@ -33,7 +33,7 @@ from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
 from ..safety.gate import element_describe, element_names
 from ..tasks.routines import Recording
-from .progress import _DELETE, NEEDS_YES, SECRET_FIELD, action_name
+from .progress import _DELETE, NEEDS_YES, SECRET_FIELD, Heard, action_name
 
 
 def log(line: str) -> None:
@@ -251,6 +251,7 @@ class WireGate(SafetyGate):
 
     asked_cmd = None  # the last command the user was asked about
     confirmation_failure = None
+    heard = None  # progress.Heard: what the user told Live, behind the lines it wrote
 
     def searches_in(self, el):
         """Return in a one-line field whose own name starts with "Search"
@@ -262,7 +263,7 @@ class WireGate(SafetyGate):
         "Message #search" is a chat composer. A request that does not say it
         searches ("play X", a name that answers the app's question) also
         needs a name with no word for sending in it ("Search or post")."""
-        work = self.work
+        work = self.work or self.heard
         if not (work and work.looks) or el.get("role") not in SINGLE_LINE_ROLES:
             return False
         names = element_names(el)
@@ -751,8 +752,11 @@ class SessionBrain(Brain):
             self.hints.append(work.hint)
             self.private_hints.append(work.hint)
 
+    after_words = False  # these lines come from Live, right after the user spoke
+
     async def locate(self, x, y):
-        return await self.executor.s.elements_at(x, y)
+        s = self.executor.s
+        return await (s.elements_at(x, y, rows=True) if self.after_words else s.elements_at(x, y))
 
     recording: Recording | None = None
     _recoveries = 0
@@ -1012,6 +1016,10 @@ class SessionBrain(Brain):
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
+            elif timing.extra.get("correctable") and self._recoveries < MAX_RECOVERIES:
+                # The brain itself refused how the line was written, before
+                # anything ran, and told the planner how to write it.
+                self._recoveries += 1
             else:
                 confirmation = self.gate.confirmation_failure if self.gate.asked_cmd == s.cmd_id else None
                 reason = confirmation or refusal_reason(error, timing.extra.get("verdict") == "deny")
@@ -1123,7 +1131,10 @@ class SessionBrain(Brain):
         offline check scores it (gate.assess); Instant passes False, the
         user's own spoken command at their pointer. `said`: what the user
         just told the Live model that wrote them. The gate reads it as it
-        reads a task's words, and `untasked` stays: it can only ask more."""
+        reads a task's words, and `untasked` stays: a click nothing names
+        still asks. Named, two things go on as in a task: Return in the search
+        box these lines typed into when the user asked for a search, and a
+        click on a list row, judged by the text on it."""
         frame = self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
@@ -1146,6 +1157,7 @@ class SessionBrain(Brain):
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
         self.task = f"Direct commands. The user said: {said}" if said else "Direct commands"
+        self.after_words, self.gate.heard = bool(said), Heard(self.executor.s, said) if said else None
         self._step_start_t = self.clock.now()  # a `wait` in this batch counts from its own lines
         # The gate names what a pixel click lands on from this table (a
         # password field, a Pay button), as in a model turn.

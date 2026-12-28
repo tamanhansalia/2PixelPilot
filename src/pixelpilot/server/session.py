@@ -418,6 +418,7 @@ class Session:
         self.live = None
         # Live start attempts so far: a late stop of an older Live reports its
         # end only when no newer attempt came since (live_stop, public #1374).
+        self.live_caret = None  # Brain.caret between the lines of one Live batch (live_turn)
         self.live_starts = 0
         # Set from session.create: the app the client aims input at, if any.
         self.target_app = None
@@ -2290,7 +2291,7 @@ class Session:
                 detail = {"error": why} if why else {}
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
-    async def elements_at(self, x, y):
+    async def elements_at(self, x, y, rows=False):
         """What a click at a frame point lands on right now, for a session
         without element tables (Drive on the full screen): [control], or
         [control, the text or image on it] (a button's label). [] when it
@@ -2299,6 +2300,9 @@ class Session:
         The client answers one point (`ax.query` with `at`, capability
         `ax.at`): the element its app's hit test finds there, then what that
         sits in, innermost first, up to its first control.
+
+        `rows` (Live): a list row or a table cell is named too, by the text
+        the point is on, when that text has words in it.
 
         For the safety gate only (Brain._named): it lets a click on a checkbox
         pass and a click on button "Delete" ask, instead of asking at every
@@ -2350,7 +2354,7 @@ class Session:
         # The first control around it is what the click acts on...
         at = next((i for i, (c, _) in enumerate(chain) if c.get("role") in AT_ROLES), None)
         if at is None:
-            return []
+            return [row] if rows and (row := self.row_at(chain)) else []
         c, cbox = chain[at]
         if c.get("role") in AT_TEXT_ROLES:
             # ...a text field: a click anywhere in it lands in its text (a
@@ -2363,6 +2367,24 @@ class Session:
         if any(m.get("role") not in AT_LABEL_ROLES for m, _ in chain[:at]):
             return []
         return [clean(c, cbox), clean(e, box)]
+
+    @staticmethod
+    def row_at(chain) -> dict | None:
+        """The list row or cell in what `elements_at` found, called by the
+        words under the point and its own name. None when there is no row, or
+        no words: a bare icon in a row can be anything."""
+        inside = next((i for i, (e, _) in enumerate(chain) if e.get("role") in ("AXRow", "AXCell")), None)
+        if inside is None:
+            return None
+        texts = [_clean_text(e.get(k)) for e, _ in chain[: inside + 1] for k in ("title", "label", "value")]
+        if not any(c.isalpha() for c in _clean_text(chain[0][0].get("value") or chain[0][0].get("title")) or ""):
+            return None
+        e, box = chain[inside]
+        el = {"role": e["role"], "x": box[0], "y": box[1], "w": box[2], "h": box[3]}
+        el["title"] = " ".join(dict.fromkeys(t for t in texts if t))[:300]
+        if dialog := next((d for c, _ in chain if (d := _clean_text(c.get("dialog")))), None):
+            el["dialog"] = dialog
+        return el
 
     async def ax_at(self, x, y):
         """The client's answer for one frame point (`ax.query` with `at`), or
@@ -2417,10 +2439,12 @@ class Session:
             yield False
             return
         self.acting, self.acting_owner = True, owner
+        self.live_caret = None
         try:
             yield True
         finally:
             self.acting, self.acting_owner = False, None
+            self.live_caret = None
 
     async def live_act(self, lines):
         """Live tool `act`: the same path as MCP act (safety gate, modes).
@@ -2443,9 +2467,15 @@ class Session:
             request = getattr(self.live, "request", None)
             said = await request() if request else ""
             await self.fresh()
+            brain = self.brain()
+            # A batch comes here line by line, each with a brain of its own:
+            # where an earlier line of it put the caret goes along, so Return
+            # after typing in a search box is known to be in that box.
+            brain.caret = self.live_caret
             try:
-                return await self.brain().raw(lines, said=said)
+                return await brain.raw(lines, said=said)
             finally:
+                self.live_caret = brain.caret
                 await self.label("Listening")
 
     async def insert_answer(self, text):

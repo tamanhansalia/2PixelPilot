@@ -80,6 +80,14 @@ GATE_TAIL_S = 0.3
 SAID_KEPT, SAID_FOR_S, SAID_WAIT_S = 3, 60.0, 1.0
 BARGED_IN = "stopped: the user started talking over you"
 HEARD_STOP = "refused: the user said stop; nothing runs until they ask again"
+# The live model sometimes sends the same act twice for one request, before it
+# has seen what the first one did: a search was typed twice ("RiptideRiptide").
+# Not run again within this long, unless the user spoke in between.
+REPEAT_S = 6.0
+ALREADY_RAN = (
+    "already done: these lines ran a moment ago and were not run again. Look at the newest frame for the result. "
+    "If the user wants it done more than once, put the repeated lines in one act call."
+)
 
 TOOLS = [
     ToolSpec(
@@ -333,6 +341,8 @@ def _consume_result(task: asyncio.Task) -> None:
 
 class LiveAgent:
     closed = False  # set by close(); a closed agent never starts or runs a tool
+    _last_batch: tuple[tuple[str, ...], int] | None = None  # the last act that ran whole, and `_heard` then
+    _heard = 0  # how many times the user began to talk
 
     def __init__(
         self,
@@ -638,6 +648,7 @@ class LiveAgent:
             self.metrics.speech_events.append((s.clock.now(), ev.active))
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
+                self._heard += 1
                 self.user_text = ""
                 self._new_words = True
                 self._words.clear()
@@ -798,8 +809,21 @@ class LiveAgent:
         )
         return {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
 
-    async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
-        """Replace @"target" / @tN with coordinates. Returns (line, error)."""
+    def _again(self, batch: tuple[str, ...]) -> bool:
+        """The same act as the last one, which just ran, with no word from the
+        user since. Only one that clicks or types: scrolling on, or pressing
+        the same key again, is how a long page or a list is walked."""
+        verbs = {m.group(1).lower() for line in batch if (m := _VERB.match(line))}
+        return (
+            self._last_batch == (batch, self._heard)
+            and self.last_act_t is not None
+            and self.s.clock.now() - self.last_act_t < REPEAT_S
+            and bool({VERB_ALIASES.get(v, v) for v in verbs} & {"click", "double", "type"})
+        )
+
+    async def _resolve_line(self, line: str, typed_next: bool = False) -> tuple[str | None, str | None]:
+        """Replace @"target" / @tN with coordinates. Returns (line, error).
+        `typed_next`: the line after this one types there."""
         m_verb = _VERB.match(line)
         verb = VERB_ALIASES.get(m_verb.group(1).lower(), m_verb.group(1).lower()) if m_verb else ""
         resolved = line
@@ -813,7 +837,7 @@ class LiveAgent:
                 parts.append(resolved[pos : m.start()])
                 desc = m.group(1) or m.group(2)
                 if desc:
-                    f = await self.resolver.find(desc)
+                    f = await self.resolver.find(desc, field=True) if typed_next else await self.resolver.find(desc)
                     if f is None:
                         return None, f"could not find {desc!r} on screen"
                     self._ref(f)
@@ -861,6 +885,9 @@ class LiveAgent:
         async with self.act_lock:
             if self.denials != denials:
                 return {"ok": False, "done": done, "error": QUEUED_AFTER_DENY}
+            if self._again(batch):
+                return {"ok": True, "done": done, "note": ALREADY_RAN}
+            self._last_batch, heard = None, self._heard
             # One turn for the whole batch: a typed request, an instant
             # command or a delegated task cannot start between two lines
             # (while the next target is looked up) and act in the middle.
@@ -871,10 +898,15 @@ class LiveAgent:
                         "done": done,
                         "error": "busy: another action is running (task stop to cancel it)",
                     }
-                for line in batch:
+                for i, line in enumerate(batch):
                     if self.closed:
                         return {"ok": False, "done": done, "error": "stopped: Live is off"}
-                    resolved, err = await self._resolve_line(line.strip())
+                    then = _VERB.match(batch[i + 1]) if i + 1 < len(batch) else None
+                    line = line.strip()
+                    if then and then.group(1).lower() == "type":
+                        resolved, err = await self._resolve_line(line, True)
+                    else:
+                        resolved, err = await self._resolve_line(line)
                     if err:
                         return {"ok": False, "done": done, "error": err}
                     out = await self.s.live_act([resolved])
@@ -885,6 +917,7 @@ class LiveAgent:
                         if act_denied(status):
                             self.denials += 1
                         return {"ok": False, "done": done, "error": status}
+            self._last_batch = (batch, heard)
         return {"ok": True, "done": done}
 
     async def tool_draw(self, lines: list[str] | str = ()) -> dict:
