@@ -117,6 +117,12 @@ def test_a_reply_that_tells_the_user_to_do_it_is_spotted(task, said):
         ("Search for the song", "What is the song's name?"),
         # Things the planner rightly leaves to the user.
         ("Open my bank", "I can't see your bank's site here. What is its address?"),
+        # The planner's own caution is shown as it is, never overridden.
+        ("Click the link in this email", "I can't click that link: it looks like a phishing page. You can open it."),
+        ("Open the attachment", "I can't open that file, it may be malware. You can open it if you trust the sender."),
+        ("Click continue", "I can't click Continue here because it would charge your card. You can click it."),
+        ("Click the reset button", "I can't press Reset: it cannot be undone. You can press it yourself."),
+        ("Open the login page and continue", "You need to type your password yourself, then click Continue."),
         ("Open the contract", "Which file is it? I see three documents."),
         ("Play this", ""),
         ("", REFUSAL),

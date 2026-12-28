@@ -566,6 +566,17 @@ ACT_INSTEAD = (
 )
 
 
+# A reply that gives a reason of this kind is the planner's own caution, and
+# is shown as it is: the guard is for "I can't play that", never for "that
+# link looks like a scam".
+SAFETY_REASON = re.compile(
+    r"\b(suspicious|scams?|phishing|malware|virus|unsafe|not safe|dangerous|harmful|risky|fraud\w*|untrusted|"
+    r"security|privacy|private|sensitive|password|passcode|payment|pay|charged?|charges|purchase|"
+    r"permanent\w*|irreversible|(?:cannot|can't|can’t) be undone)\b",
+    re.I,
+)
+
+
 def tells_instead(task: str, said: str) -> bool:
     """True when `task` asks for an action on screen and the reply `said`
     only tells the user to do it themselves ("You can click the first
@@ -575,10 +586,11 @@ def tells_instead(task: str, said: str) -> bool:
     Seen in the app's own history: "Play this song" on a results page was
     answered in words five times in a row. A question ("how do I ...",
     "what is this") is not an action and is answered as before; so is a
-    reply that asks something back or reports what is missing."""
+    reply that asks something back, reports what is missing, or gives a
+    safety reason (SAFETY_REASON)."""
     if not isinstance(task, str) or not isinstance(said, str):
         return False
-    if not ASKS_ACTION.match(task.strip()):
+    if not ASKS_ACTION.match(task.strip()) or SAFETY_REASON.search(said):
         return False
     return bool(TELLS_USER.search(said) or CANNOT_ACT.search(said) or WANTS_A_COPY.search(said))
 
