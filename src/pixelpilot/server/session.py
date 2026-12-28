@@ -1151,7 +1151,12 @@ class Session:
                         self.resolve(current, r)
             case "confirm.reply":
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
-                    self.resolve(d["confirm_id"], None if d.get("timed_out") is True else d["approved"] is True)
+                    answer = None if d.get("timed_out") is True else d["approved"] is True
+                    if answer is True and d.get("auto") is True:
+                        # Nobody answered and the client went ahead by the
+                        # default this question offered (WireGate.ask checks that it did).
+                        answer = "auto"
+                    self.resolve(d["confirm_id"], answer)
             case "computer.input.nack":
                 await self.stop()
                 if d.get("scope") == "escape":

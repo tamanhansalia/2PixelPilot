@@ -60,6 +60,9 @@ public final class BuddyModel: ObservableObject {
         public var hoverStart: Double?
         /// Hands-free is on: the card says a spoken yes or no answers too.
         public var voice = false
+        /// The brain offered it (`auto_s`): when the time runs out the step
+        /// goes ahead, instead of being skipped.
+        public var auto = false
         public func remaining(at time: Double) -> Double {
             let paused = pausedFor + (hoverStart.map { time - $0 } ?? 0)
             return max(0, total - (time - start - paused))
@@ -113,6 +116,8 @@ public final class BuddyModel: ObservableObject {
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
     public var onConfirmExpired: ((String) -> Void)?
+    /// Nobody answered a confirmation that goes ahead by itself (`Confirm.auto`).
+    public var onConfirmAuto: ((String) -> Void)?
 
     var flight: Flight?
     var landing: [(Double, () -> Void)] = []
@@ -194,10 +199,17 @@ public final class BuddyModel: ObservableObject {
         return injected
     }
 
-    public func requestConfirm(id: String, summary: String, countdown: Double, voice: Bool = false) {
-        confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock(), voice: voice)
+    public func requestConfirm(id: String, summary: String, countdown: Double, voice: Bool = false, auto: Bool = false) {
+        confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock(), voice: voice, auto: auto)
         set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("2PixelPilot asks to \(summary.lowercased()). Choose Allow within \(Int(countdown)) seconds or the step is canceled.", high: true)
+        Announcer.shared.announce(Self.confirmAnnouncement(summary: summary, seconds: Int(countdown), auto: auto), high: true)
+    }
+
+    /// What VoiceOver hears: what is asked, and what happens with no answer.
+    static func confirmAnnouncement(summary: String, seconds: Int, auto: Bool) -> String {
+        auto
+            ? "2PixelPilot will \(summary.lowercased()) in \(seconds) seconds. Choose Don’t allow to stop it."
+            : "2PixelPilot asks to \(summary.lowercased()). Choose Allow within \(seconds) seconds or the step is canceled."
     }
 
     /// A "no" always counts. A "yes" counts only from the user: never in the
@@ -391,7 +403,23 @@ public final class BuddyModel: ObservableObject {
         }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
-        if let c = confirm, c.remaining(at: t) <= 0 {
+        if let c = confirm, c.remaining(at: t) <= 0, c.auto {
+            // The user chose that such a step goes ahead when nobody answers.
+            // Not an approval by input, so the rules for those do not apply:
+            // it is said as what it is (`ConfirmReply.auto`), and the brain
+            // counts it only for a question that offered it.
+            confirm = nil
+            onLog?("confirmation \(c.id) went ahead after \(Int(c.total)) s without an answer")
+            if let onConfirmAuto {
+                onConfirmAuto(c.id)
+                set(state: .working)
+            } else {
+                // Nothing to say it to: the step is skipped, as without the offer.
+                cancelPreview()
+                onConfirm?(c.id, false)
+                set(state: .idle)
+            }
+        } else if let c = confirm, c.remaining(at: t) <= 0 {
             if let onConfirmExpired {
                 confirm = nil
                 cancelPreview()

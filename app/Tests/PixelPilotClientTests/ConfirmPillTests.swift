@@ -195,3 +195,89 @@ import PixelPilotCore
     #expect(!ConfirmReply(confirmID: "q", approved: true, timedOut: true).approved)
     #expect(ConfirmReply(confirmID: "q", approved: false).timed_out == nil)
 }
+
+/// `auto_s`: the user chose that a step which can be taken back goes ahead
+/// when nobody answers. The brain offers it per question; the card counts
+/// down to "continues", a no still stops it, and the reply says what it was.
+@Test func aQuestionThatGoesAheadSaysSoAndNeverPosesAsTheUsersYes() throws {
+    let m = BuddyModel()
+    m.clock = { 10 }
+    var replies = [ConfirmReply]()
+    var log = [String]()
+    m.onConfirm = { id, ok in replies.append(ConfirmReply(confirmID: id, approved: ok)) }
+    m.onConfirmExpired = { id in replies.append(ConfirmReply(confirmID: id, approved: false, timedOut: true)) }
+    m.onConfirmAuto = { id in replies.append(ConfirmReply(confirmID: id, approved: true, auto: true)) }
+    m.onLog = { log.append($0) }
+    // Posted input and a stale event of our own do not hold it up: it is not an approval by input.
+    m.injectedReason = { "2PixelPilot was posting input" }
+    m.requestConfirm(id: "q", summary: "Click button \"Delete\"", countdown: 5, auto: true)
+    #expect(m.confirm?.auto == true)
+    m.advance(pointer: .zero, now: 14.9)
+    #expect(m.confirm != nil && replies.isEmpty)  // not before its time
+    m.advance(pointer: .zero, now: 15.1)
+    m.advance(pointer: .zero, now: 16)
+    #expect(m.confirm == nil)
+    #expect(replies.map(\.approved) == [true] && replies[0].auto == true && replies[0].timed_out == nil)
+    #expect(log == ["confirmation q went ahead after 5 s without an answer"])
+
+    // A no in time stops it, as on any card.
+    replies = []
+    m.requestConfirm(id: "q2", summary: "Click button \"Delete\"", countdown: 5, auto: true)
+    m.answerConfirm(false)
+    m.advance(pointer: .zero, now: 30)
+    #expect(replies.map(\.approved) == [false] && replies[0].auto == nil)
+
+    // Hovering holds it, as it holds the usual countdown.
+    let start = BuddyModel.now
+    m.clock = { start }
+    m.requestConfirm(id: "q3", summary: "Click button \"Delete\"", countdown: 5, auto: true)
+    m.hoverConfirm(true)
+    #expect((m.confirm?.remaining(at: BuddyModel.now + 60) ?? 0) > 4)
+    m.answerConfirm(false)
+
+    // Without the offer nothing changes: the time running out is a no.
+    let plain = BuddyModel()
+    plain.clock = { 10 }
+    var expired = [String]()
+    var approved = [String]()
+    plain.onConfirmExpired = { expired.append($0) }
+    plain.onConfirmAuto = { approved.append($0) }
+    plain.requestConfirm(id: "p", summary: "Press Send", countdown: 5)
+    plain.advance(pointer: .zero, now: 16)
+    #expect(expired == ["p"] && approved.isEmpty)
+
+    // With nobody to tell (no session wired), it is skipped and never run.
+    let alone = BuddyModel()
+    alone.clock = { 10 }
+    var answers = [Bool]()
+    alone.onConfirm = { _, ok in answers.append(ok) }
+    alone.requestConfirm(id: "a", summary: "Click", countdown: 5, auto: true)
+    alone.advance(pointer: .zero, now: 16)
+    #expect(answers == [false])
+}
+
+@Test func theOfferIsReadFromTheRequestAndSaidOnTheCard() throws {
+    let offered = try JSONDecoder().decode(
+        ConfirmRequest.self, from: Data(#"{"confirm_id":"c","summary":"Review","countdown_s":60,"auto_s":5}"#.utf8))
+    #expect(offered.auto_s == 5)
+    let plain = try JSONDecoder().decode(ConfirmRequest.self, from: Data(#"{"confirm_id":"c","summary":"Review","countdown_s":60}"#.utf8))
+    #expect(plain.auto_s == nil)
+    #expect(ClientSession.autoSeconds(5) == 5 && ClientSession.autoSeconds(0.2) == 1 && ClientSession.autoSeconds(500) == 60)
+    for none in [nil, 0, -3, Double.nan, Double.infinity] as [Double?] { #expect(ClientSession.autoSeconds(none) == nil) }
+    // The reply says it was the default, only on a yes.
+    let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ConfirmReply(confirmID: "c", approved: true, auto: true))) as? [String: Any]
+    #expect(sent?["auto"] as? Bool == true && sent?["approved"] as? Bool == true)
+    #expect(ConfirmReply(confirmID: "c", approved: false, auto: true).auto == nil)
+    #expect(ConfirmReply(confirmID: "c", approved: true).auto == nil)
+    let own = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ConfirmReply(confirmID: "c", approved: true))) as? [String: Any]
+    #expect(own?["auto"] == nil)
+    // The card: what happens when nobody answers, and how to stop it.
+    let going = ConfirmPill.words(auto: true, voice: false, hovering: false, secs: 5)
+    #expect(going.title == "Going ahead with this step" && going.time == "Continues in 5 s" && going.hint == "Esc stops it" && going.allow == "Allow now")
+    #expect(ConfirmPill.words(auto: true, voice: true, hovering: true, secs: 5).time == "Paused")
+    #expect(ConfirmPill.words(auto: true, voice: true, hovering: false, secs: 5).hint == "Say “no” to stop it")
+    let asking = ConfirmPill.words(auto: false, voice: false, hovering: false, secs: 20)
+    #expect(asking.title == "Allow this step?" && asking.time == "Skips in 20 s" && asking.hint == "Esc cancels" && asking.allow == "Allow")
+    #expect(BuddyModel.confirmAnnouncement(summary: "Click Delete", seconds: 5, auto: true).contains("in 5 seconds. Choose Don’t allow to stop it."))
+    #expect(BuddyModel.confirmAnnouncement(summary: "Click Delete", seconds: 20, auto: false).contains("or the step is canceled"))
+}

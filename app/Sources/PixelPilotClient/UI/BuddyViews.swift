@@ -259,10 +259,12 @@ public struct ConfirmPill: View {
     public var hovering = false
     /// Hands-free is on: a spoken yes or no answers too.
     public var voice = false
+    /// When the time runs out the step goes ahead (the user's setting), instead of being skipped.
+    public var auto = false
     public var onApprove: (BuddyModel.ConfirmSource) -> Void
     public var onCancel: () -> Void
 
-    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false, voice: Bool = false,
+    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false, voice: Bool = false, auto: Bool = false,
                 onApprove: @escaping (BuddyModel.ConfirmSource) -> Void, onCancel: @escaping () -> Void)
     {
         self.summary = summary
@@ -270,8 +272,18 @@ public struct ConfirmPill: View {
         self.total = total
         self.hovering = hovering
         self.voice = voice
+        self.auto = auto
         self.onApprove = onApprove
         self.onCancel = onCancel
+    }
+
+    /// The card's words, by what happens when nobody answers.
+    static func words(auto: Bool, voice: Bool, hovering: Bool, secs: Int) -> (title: String, time: String, hint: String, allow: String) {
+        if auto {
+            return ("Going ahead with this step", hovering ? "Paused" : "Continues in \(secs) s",
+                    voice ? "Say “no” to stop it" : "Esc stops it", "Allow now")
+        }
+        return ("Allow this step?", hovering ? "Paused" : "Skips in \(secs) s", voice ? "Say “yes” or “no”" : "Esc cancels", "Allow")
     }
 
     /// "press return (the focused element is unknown)" -> the step, and why it asks.
@@ -303,6 +315,7 @@ public struct ConfirmPill: View {
     public var body: some View {
         let secs = Int(remaining.rounded(.up))
         let parts = Self.parts(summary)
+        let words = Self.words(auto: auto, voice: voice, hovering: hovering, secs: secs)
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 ZStack {
@@ -311,9 +324,9 @@ public struct ConfirmPill: View {
                         .foregroundStyle(Theme.Palette.holdText)
                 }
                 .frame(width: 22, height: 22)
-                Text("Allow this step?").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.Palette.ink)
+                Text(words.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.Palette.ink)
                 Spacer(minLength: 8)
-                Text(hovering ? "Paused" : "Skips in \(secs) s")
+                Text(words.time)
                     .font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -333,7 +346,7 @@ public struct ConfirmPill: View {
             }
             .frame(height: 3)
             HStack(spacing: 8) {
-                Text(voice ? "Say “yes” or “no”" : "Esc cancels")
+                Text(words.hint)
                     .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.Palette.ink2)
                 Spacer(minLength: 8)
                 Button("Don’t allow", action: onCancel)
@@ -341,7 +354,7 @@ public struct ConfirmPill: View {
                     .keyboardShortcut(.cancelAction)
                 // No Return shortcut: a Return still on its way from the agent's
                 // own typed line must never approve. Esc still cancels.
-                Button("Allow") { onApprove(Self.buttonSource()) }
+                Button(words.allow) { onApprove(Self.buttonSource()) }
                     .buttonStyle(PillTextButton(color: .white, filled: true, tint: Theme.Palette.action))
             }
         }
@@ -350,7 +363,7 @@ public struct ConfirmPill: View {
         .floatingSurface(RoundedRectangle(cornerRadius: 16, style: .continuous), material: .regularMaterial)
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("2PixelPilot asks to \(summary.lowercased()). Choose Allow within \(secs) seconds or the step is canceled.")
+        .accessibilityLabel(BuddyModel.confirmAnnouncement(summary: summary, seconds: secs, auto: auto))
         .accessibilityAction(named: "Cancel", onCancel)
         .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
     }

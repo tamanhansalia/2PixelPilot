@@ -70,7 +70,13 @@ async def run_case(case, chrome: Chrome, port: int, token: str, args, runs_dir: 
         await chrome.js(case.setup)
         await asyncio.sleep(0.1)
     client = SimClient(
-        chrome, port, token, approve=not args.deny, approve_after_s=args.approve_after, ax=not args.no_ax
+        chrome,
+        port,
+        token,
+        approve=not args.deny,
+        approve_after_s=args.approve_after,
+        absent=args.absent,
+        ax=not args.no_ax,
     )
     out: dict = {"case": case.name, "asks": []}
     t_start = time.monotonic()
@@ -90,6 +96,8 @@ async def run_case(case, chrome: Chrome, port: int, token: str, args, runs_dir: 
                     "first_input_s": acts[0]["t"] if acts else None,
                     "lines": [e["line"] for e in cmds],
                     "confirms": [e["summary"] for e in ev if e["kind"] == "confirm"],
+                    # With --absent: which questions went ahead by themselves, and which waited (and timed out).
+                    "went_ahead": [e["summary"] for e in ev if e["kind"] == "confirm" and e.get("auto_s")],
                     "said": [e["text"] for e in ev if e["kind"] == "say"],
                     "errors": [f"{e.get('code')}: {e.get('message')}" for e in ev if e["kind"] == "error"],
                     "notes": final.get("notes"),
@@ -113,6 +121,8 @@ async def run_case(case, chrome: Chrome, port: int, token: str, args, runs_dir: 
         confirms=sum(len(a["confirms"]) for a in out["asks"]),
         ax_queries=client.ax_queries,
         page_log=state.get("log", []),
+        sent=state.get("sent"),
+        went_ahead=sum(len(a["went_ahead"]) for a in out["asks"]),
         wall_s=round(time.monotonic() - t_start, 2),
     )
     if args.keep_contexts:
@@ -143,6 +153,8 @@ async def main_async(args) -> dict:
         "data_dir": str(scratch / "data"),
         "stt": "fake:",
     }
+    if args.confirm_auto:
+        overrides["confirm_auto_s"] = args.confirm_auto
     if args.provider.startswith("chatgpt:"):
         overrides["codex_speed"] = args.codex_speed
         if args.codex_effort is not None:
@@ -187,6 +199,7 @@ async def main_async(args) -> dict:
                     print(
                         f"{case.name} {i}: {'PASS' if r['passed'] else 'FAIL'} {r.get('seconds')} s, first input "
                         f"{r.get('first_input_s')} s, turns {r.get('turns')}, confirms {r.get('confirms')}"
+                        f"{' (' + str(r.get('went_ahead')) + ' went ahead unanswered)' if args.absent else ''}"
                         f"{' ERROR ' + r['error'] if r.get('error') else ''}\n    {lines[:600]}",
                         flush=True,
                     )
@@ -247,6 +260,12 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=150.0, help="seconds one request may take")
     ap.add_argument("--approve-after", type=float, default=0.0, help="seconds before a confirmation is answered")
     ap.add_argument("--deny", action="store_true", help="answer every confirmation no")
+    ap.add_argument(
+        "--absent",
+        action="store_true",
+        help="nobody answers a confirmation: one that offers auto_s goes ahead after it, any other times out",
+    )
+    ap.add_argument("--confirm-auto", type=float, default=0.0, help="the brain's confirm_auto_s (0 = off)")
     ap.add_argument(
         "--typing",
         type=float,

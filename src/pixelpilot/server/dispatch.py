@@ -15,7 +15,7 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.events import sync_held
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import NO_ACKNOWLEDGEMENT, STOPPED_BEFORE_SEND, Brain
+from ..brain.loop import NO_ACKNOWLEDGEMENT, PICK_ROLES, STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
 from ..commands import (
     COORD_VERBS,
@@ -33,7 +33,7 @@ from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
 from ..safety.gate import element_describe, element_names
 from ..tasks.routines import Recording
-from .progress import action_name
+from .progress import _DELETE, NEEDS_YES, SECRET_FIELD, action_name
 
 
 def log(line: str) -> None:
@@ -187,6 +187,19 @@ def refusal_reason(error, denied=False):
     }.get(category, "Blocked by the safety check." if denied else "The app could not perform the command.")
 
 
+# A question that may answer itself yes after `confirm_auto_s` (WireGate.goes_ahead):
+# the modes, the commands, and the only keys (the delete keys, and the Finder's
+# move to the trash; never with Shift or Option, which delete for good). Text
+# is the one more thing: see goes_ahead.
+AUTO_MODES = ("drive", "background")
+AUTO_VERBS = ("click", "double", "el_press")
+AUTO_KEYS = ({"delete"}, {"backspace"}, {"forwarddelete"}, {"cmd", "backspace"}, {"cmd", "delete"})
+AUTO_HELD = {"shift", "cmd"}  # held, these make a click a selection
+AUTO_FIELDS = PICK_ROLES - {"AXCheckBox", "AXRadioButton"}  # text fields; a checkbox may say "I agree"
+# What Session.resolve gets for a reply the client gave by that default.
+AUTO_YES = "auto"
+
+
 class WireGate(SafetyGate):
     work = None
 
@@ -267,6 +280,55 @@ class WireGate(SafetyGate):
             return {_unside(k) for k in cmd.args["keys"]} in ({"cmd", "a"}, {"control", "a"})
         return False
 
+    def goes_ahead(self, cmd, verdict, what: str, named_it: bool) -> float:
+        """After how many seconds without an answer this question answers
+        itself yes (`confirm_auto_s`), 0 when it waits for the user.
+
+        The user turned this on to stop saying yes to every step of their
+        own request. So only for a task they typed or spoke themselves in
+        Drive or Background, on the app's own session, and only a step that
+        can be taken back: a click, a delete key, or a draft typed into a
+        text field the app named. Never one the gate asks about whatever
+        the settings (credentials, a signature, a payment, a second send, a
+        target it could not read); never when the step's own words (the
+        name of what it lands on, its dialog) or, with nothing naming that,
+        the task, say it sends, posts, pays, signs, logs in or removes for
+        good. Shift or Cmd held makes a click a selection, and that goes
+        ahead too, but not on a delete control (a modifier can make that
+        permanent); any other held key waits."""
+        s = self.s
+        # A session with no settings of its own offers nothing.
+        seconds = float(getattr(getattr(s, "cfg", None), "confirm_auto_s", 0.0) or 0.0)
+        work = getattr(self, "work", None)
+        if seconds <= 0 or verdict.force or work is None:
+            return 0.0
+        if not getattr(s, "owner", False) or getattr(s, "local", True) or getattr(s, "mode", "") not in AUTO_MODES:
+            return 0.0
+        held = set(self.held)
+        if held - AUTO_HELD or (held and (cmd.verb not in ("click", "double") or _DELETE.search(what))):
+            return 0.0
+        named = getattr(self, "named_target", None)
+        named = named if isinstance(named, dict) else {}
+        # A text field the client named (never a password field: that is not
+        # a pick role). A click there puts the cursor in it and text typed
+        # there is a draft, whatever the field is called ("Reply to Maya").
+        field = named.get("role") in AUTO_FIELDS and not SECRET_FIELD.search(" ".join(element_names(named)))
+        if cmd.verb == "type":
+            text = cmd.args.get("text")
+            ok = field and not held and isinstance(text, str) and not any(c in text for c in "\n\r\t")
+            return seconds if ok else 0.0
+        if cmd.verb == "press":
+            keys = {normalize_key(k) for k in cmd.args.get("keys") or []}
+            if keys not in AUTO_KEYS:
+                return 0.0
+        elif cmd.verb not in AUTO_VERBS:
+            return 0.0
+        if field and cmd.verb in ("click", "double"):
+            return seconds
+        if NEEDS_YES.search(what) or (not named_it and work.needs_yes):
+            return 0.0
+        return seconds
+
     async def ask(self, cmd, verdict):
         s = self.s
         self.asked_cmd = s.cmd_id
@@ -303,6 +365,7 @@ class WireGate(SafetyGate):
                     )
             elif work.search and action_name(cmd) == "Return":
                 what = "Press Return for search (Focus unverified. Check the search box. Return could send a message.)"
+        auto = WireGate.goes_ahead(self, cmd, verdict, what, bool(target or named))
         started = time.monotonic()
         s.asking = (key, not verdict.force)
         try:
@@ -315,10 +378,19 @@ class WireGate(SafetyGate):
                 summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
                 countdown_s=60,
                 voice_allowed=not verdict.force,
+                # With no answer in this many seconds the client says yes for
+                # the user (ConfirmReply `auto`). Only offered here.
+                **({"auto_s": auto} if auto else {}),
             )
         finally:
             s.asking = None
+        by_default = approved == AUTO_YES
+        if by_default:
+            # A client may only say this to a question that offered it.
+            approved = True if auto else None
         answer = "approved" if approved is True else "declined" if approved is False else "not answered"
+        if by_default and approved is True:
+            answer = f"went ahead after {auto:g} s without an answer"
         if approved is not True:
             self.confirmation_failure = "Confirmation declined." if approved is False else "Confirmation timed out."
             if work:

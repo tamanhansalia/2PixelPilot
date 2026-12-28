@@ -95,6 +95,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "risk_timeout_s",
         "risk_fast_path",
         "confirmations",
+        "confirm_auto_s",
         "drive_allowed",
         "pointer",
         "dexter_url",
@@ -230,6 +231,13 @@ class Config:
     # that started this brain can turn it off per session (session.create
     # `confirmations: false`); other clients can only turn it on.
     confirmations: bool = True
+    # Seconds after which a question nobody answered goes ahead by itself, for
+    # steps that can be taken back in the user's own task: a click, a
+    # selection, moving something to the trash. 0 (the default) = no answer
+    # is a no, as always. It never applies to a step that sends, posts, pays,
+    # signs, enters a password or deletes for good, nor to one the safety
+    # check could not read: those wait for a yes (WireGate.goes_ahead).
+    confirm_auto_s: float = 0.0
     # Providers and deciders an MCP caller (pixelpilot_run_task) or the client's
     # live.start may choose besides `provider`, `decider` and `live_provider`
     # (safety/egress.py). Local ones are always allowed. An entry without a
@@ -635,6 +643,10 @@ def load_config(
         raise ConfigError("data_dir cannot be blank (check PIXELPILOT_DATA_DIR or the config file)")
     if not cfg.runs_dir.strip():
         raise ConfigError("runs_dir cannot be blank (check --runs-dir, PIXELPILOT_RUNS_DIR or the config file)")
+    if not 0 <= cfg.confirm_auto_s <= 60:
+        raise ConfigError(
+            "confirm_auto_s must be between 0 and 60 seconds (check PIXELPILOT_CONFIRM_AUTO_S or the config file)"
+        )
     # A zero-length deque silently drops every frame. A turn needs at least one.
     if not 1 <= cfg.ring_size <= sys.maxsize:
         raise ConfigError(

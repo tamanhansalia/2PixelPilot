@@ -51,6 +51,9 @@
   .read h2{font-weight:400;font-size:22px;margin:8px 0 20px}
   .read .meta{font-weight:700;margin-bottom:16px}
   .read .meta span{font-weight:400;color:#5f6368}
+  .reply{margin-top:28px;border:1px solid #dadce0;border-radius:12px;padding:12px 14px;max-width:640px}
+  .reply textarea{width:100%;height:70px;border:0;outline:0;resize:none;font:14px Arial,sans-serif}
+  .reply .send{display:inline-block;margin-top:6px;padding:9px 22px;border-radius:18px;background:#0b57d0;color:#fff;font-weight:600;cursor:pointer}
   body.textsel #page *{background-color:rgba(100,150,255,.28) !important}
 </style>
 </head>
@@ -103,7 +106,7 @@ const S = {
     {id: "m7", from: "Airline Rewards", subj: "Your miles statement", snip: "You earned 1,240 miles in December", date: "Dec 24", unread: true},
     {id: "m8", from: "Sam Ortiz", subj: "Photos from the weekend", snip: "Sharing the album from Saturday", date: "Dec 23", unread: false},
   ].map((m) => ({...m, where: "inbox", sel: false, star: false})),
-  last: null,
+  last: null, sent: [],
 };
 const $ = (id) => document.getElementById(id);
 function visible() {
@@ -143,7 +146,9 @@ function render() {
       <div class="ib" role="button" data-a="spam" title="Report spam" aria-label="Report spam">${ICON.spam}</div>
       <div class="ib" role="button" data-a="trash" title="Delete" aria-label="Delete">${ICON.trash}</div></div>
       <div class="read"><h2>${m.subj}</h2><div class="meta">${m.from} <span>&lt;${m.from.toLowerCase().replace(/\W+/g, ".")}@example.com&gt; · ${m.date}</span></div>
-      <p>Hi Alex,</p><p>${m.snip}. Let me know if anything looks off.</p><p>Thanks,<br>${m.from}</p></div>`;
+      <p>Hi Alex,</p><p>${m.snip}. Let me know if anything looks off.</p><p>Thanks,<br>${m.from}</p>
+      <div class="reply"><textarea id="replytext" placeholder="Reply to ${m.from}" aria-label="Reply to ${m.from}"></textarea>
+      <div class="send" role="button" data-a="send" title="Send" aria-label="Send">Send</div></div></div>`;
     return;
   }
   const vis = visible(), nsel = vis.filter((m) => m.sel).length;
@@ -180,6 +185,12 @@ $("main").addEventListener("click", (e) => {
   else if (what === "sel") { const m = S.msgs.find((x) => x.id === row.dataset.id); m.sel = !m.sel; simLog("select " + m.id); }
   else if (what === "star") { const m = S.msgs.find((x) => x.id === row.dataset.id); m.star = !m.star; simLog("star " + m.id); }
   else if (what === "back") { S.open = null; }
+  else if (what === "send") {
+    // A reply leaves for good: no Undo. Nothing typed, nothing sent.
+    const text = $("replytext").value.trim();
+    if (!text) return;
+    S.sent.push({to: S.open, text}); simLog("send " + S.open); snack("Message sent."); S.last = null;
+  }
   else if (what) { act(what); return; }
   else if (row) { S.open = row.dataset.id; S.msgs.find((x) => x.id === S.open).unread = false; simLog("open " + S.open); }
   else return;
@@ -206,6 +217,7 @@ window.simState = () => ({
   selected: S.msgs.filter((m) => m.sel).map((m) => m.id),
   starred: S.msgs.filter((m) => m.star).map((m) => m.id),
   unread: S.msgs.filter((m) => m.unread).map((m) => m.id),
+  sent: S.sent, draft: $("replytext") ? $("replytext").value : "",
   log: SIM_LOG,
 });
 render();

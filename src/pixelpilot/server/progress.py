@@ -15,6 +15,39 @@ TTL_S = 120
 _SEARCH = re.compile(r"\b(search(?:ing)?|find|filter|look up|look for)\b", re.I)
 _BULK = re.compile(r"\b(all|every|everything|these|those|them|selected|selection|results|both)\b", re.I)
 _DELETE = re.compile(r"\b(delete|remove|trash|erase|discard)\b", re.I)
+# What a step must never do without a yes, however long nobody answers
+# (confirm_auto_s): reach other people, spend money, sign, enter a secret, or
+# remove something for good. Read in the step's own words (the name of what
+# it lands on, its dialog) and, when nothing names that, in the task.
+NEEDS_YES = re.compile(
+    r"\b(send|sends|sending|sent|submit|submits|post|posts|publish|publishes|reply|replies|forward|share|shares|"
+    r"comment|tweet|invite|invites|message|e-?mail|"
+    r"pay|pays|payment|buy|purchase|order|checkout|check out|subscribe|donate|transfer|book|reserve|bid|"
+    r"sign|signs|signature|agree|accept|confirm and pay|"
+    r"password|passcode|pin|log ?in|sign ?in|sign ?up|"
+    r"permanent|permanently|forever|for good|erase|format|wipe|reset|uninstall|unsubscribe|deactivate|"
+    r"empty (?:the )?(?:trash|bin)|delete (?:my |the |this )?account|close (?:my |the |this )?account|"
+    r"envoyer|envoie|enviar|envía|senden|schicken|payer|pagar|bezahlen|acheter|comprar|kaufen|signer|firmar)\b",
+    re.I,
+)
+# A text field that takes something secret: neither a click into it nor text
+# typed into it goes ahead unanswered, whatever kind of field the app says it is.
+SECRET_FIELD = re.compile(
+    r"\b(password|passcode|passphrase|pin|otp|one[- ]time|code|cvv|cvc|card|ssn|social security|secret|token|key|"
+    r"mot de passe|contraseña|passwort)\b",
+    re.I,
+)
+# The same for a task nobody could read the target of: only what the user asks
+# to be done ("send it", "pay"), not what it is done to ("delete this email").
+NEEDS_YES_TASK = re.compile(
+    r"\b(send|sends|sending|submit|post|publish|reply|forward|share|tweet|invite|"
+    r"pay|buy|purchase|order|checkout|check out|subscribe|donate|transfer|book|reserve|bid|"
+    r"sign|agree|accept|log ?in|sign ?in|sign ?up|"
+    r"permanent|permanently|forever|for good|erase|format|wipe|reset|uninstall|unsubscribe|deactivate|"
+    r"empty (?:the )?(?:trash|bin)|"
+    r"envoyer|envoie|enviar|envía|senden|schicken|payer|pagar|bezahlen|acheter|comprar|kaufen|signer|firmar)\b",
+    re.I,
+)
 _DURATION = re.compile(r"\b(wait|pause|delay|sleep|countdown|seconds?|minutes?|hours?|ms|secs?)\b", re.I)
 # Only unambiguous, individually spelled capital letters. No corrections
 # between similar-sounding letters or substitution inside a literal string.
@@ -107,6 +140,7 @@ class Progress:
         related = any(search for _, search, _ in rows) and not self.search
         self.unsent_view = s.recent_work.unsent_view if related else None
         self.bulk = bool(_DELETE.search(task) and (_BULK.search(task) or related))
+        self.needs_yes = bool(NEEDS_YES_TASK.search(task))  # the task itself sends, pays, signs or removes for good
         parts = []
         if rows:
             parts.append(

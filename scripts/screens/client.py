@@ -171,6 +171,7 @@ class SimClient:
         *,
         approve: bool = True,
         approve_after_s: float = 0.0,
+        absent: bool = False,
         ax: bool = True,
     ):
         self.chrome = chrome
@@ -179,6 +180,9 @@ class SimClient:
         self.owner_token = owner_token
         self.approve = approve
         self.approve_after_s = approve_after_s
+        # Nobody answers a confirmation: what the Mac app does then. One that
+        # offers `auto_s` goes ahead after that long; any other times out.
+        self.absent = absent
         self.ws = None
         self.t0 = time.monotonic()
         self.seq = 0
@@ -307,6 +311,13 @@ class SimClient:
             await self.state()
 
     async def on_confirm(self, data: dict) -> None:
+        if self.absent:
+            auto = data.get("auto_s")
+            self.note("confirm", summary=data.get("summary", ""), approved=bool(auto), auto_s=auto)
+            await asyncio.sleep(auto or 1.0)
+            reply = dict(approved=True, auto=True) if auto else dict(approved=False, timed_out=True)
+            await self.event("confirm.reply", confirm_id=data["confirm_id"], **reply)
+            return
         self.note("confirm", summary=data.get("summary", ""), approved=self.approve)
         if self.approve_after_s:
             await asyncio.sleep(self.approve_after_s)

@@ -341,6 +341,9 @@ public final class ClientSession {
         overlay?.model.onConfirm = { [weak self] id, ok in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
         }
+        overlay?.model.onConfirmAuto = { [weak self] id in
+            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: true, auto: true))
+        }
         overlay?.drawing.store.onEvent = { [weak self] e in
             guard let self, !self.stopped else { return }
             self.send(EventType.drawEvent, e)
@@ -1254,14 +1257,24 @@ public final class ClientSession {
         return min(asked, cap)
     }
 
+    /// The brain's `auto_s` as the seconds this client waits before it goes
+    /// ahead, or nil for a question that waits for the user (absent, or not
+    /// a number above zero). Never under a second, never over a minute.
+    static func autoSeconds(_ offered: Double?) -> Double? {
+        guard let s = offered, s.isFinite, s > 0 else { return nil }
+        return min(60, max(1, s))
+    }
+
     func confirm(_ r: ConfirmRequest) {
         if let o = overlay {
             // Hands-free answers by voice: hearing the question, saying yes and
             // having it recognized takes longer than the click the setting is for.
             let handsFree = live?.provider == Self.handsFreeProvider
             let limit = handsFree ? max(confirmCountdown, Self.handsFreeConfirmWait) : confirmCountdown
+            let auto = Self.autoSeconds(r.auto_s)
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
-                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: limit), voice: handsFree && r.voice_allowed != false)
+                                   countdown: auto ?? Self.confirmWait(requested: r.countdown_s, limit: limit),
+                                   voice: handsFree && r.voice_allowed != false, auto: auto != nil)
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")

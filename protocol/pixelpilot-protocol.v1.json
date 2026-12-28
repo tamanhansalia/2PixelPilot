@@ -282,7 +282,7 @@
     "ConfirmReply": {
       "x-events": ["confirm.reply"], "x-direction": "client-to-brain", "x-swift": "ConfirmReply",
       "type": "object", "required": ["confirm_id", "approved"], "additionalProperties": false,
-      "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"}, "timed_out": {"type": "boolean"}},
+      "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"}, "timed_out": {"type": "boolean"}, "auto": {"type": "boolean", "description": "With approved true: nobody answered within the request's auto_s and the client went ahead for the user. The brain counts it only for a request that carried auto_s; for any other it is no answer."}},
       "examples": [{"confirm_id": "0004", "approved": false}]
     },
     "ClientState": {
@@ -480,13 +480,14 @@
     },
     "ConfirmRequest": {
       "x-events": ["confirm.request"], "x-direction": "brain-to-client", "x-swift": "ConfirmRequest",
-      "description": "A client without UI answers from its policy; the default is deny. A timeout is a denial.",
+      "description": "A client without UI answers from its policy; the default is deny. A timeout is a denial, unless the request carries auto_s.",
       "type": "object", "required": ["confirm_id", "summary", "countdown_s"], "additionalProperties": false,
       "properties": {
         "confirm_id": {"type": "string"},
         "cmd_id": {"type": ["string", "null"]},
         "summary": {"type": "string"},
         "countdown_s": {"type": "number"},
+        "auto_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 60, "description": "Only when the user set confirm_auto_s, and only on a step of their own task that can be taken back (a click, a delete key; never a send, a payment, a signature, credentials, a permanent delete or a target the brain could not read): with no answer after this many seconds the client replies approved with auto true. The client shows that it will go ahead and still takes a no. Absent: no answer is a denial, as before. A client that does not know the field ignores it."},
         "voice_allowed": {"type": "boolean"}
       },
       "examples": [{"confirm_id": "0004", "cmd_id": "0004", "summary": "press return (send)", "countdown_s": 60}]

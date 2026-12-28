@@ -429,10 +429,14 @@ public struct ConfirmReply: Codable, Equatable, Sendable {
     public var confirm_id: String
     public var approved: Bool
     public var timed_out: Bool?
-    public init(confirmID: String, approved: Bool, timedOut: Bool = false) {
+    /// With `approved`: nobody answered within the request's `auto_s` and
+    /// this client went ahead for the user. Never set on the user's own yes.
+    public var auto: Bool?
+    public init(confirmID: String, approved: Bool, timedOut: Bool = false, auto: Bool = false) {
         self.confirm_id = confirmID
         self.approved = approved && !timedOut
         self.timed_out = timedOut ? true : nil
+        self.auto = auto && approved && !timedOut ? true : nil
     }
 }
 
@@ -655,6 +659,10 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
     public var countdown_s: Double
     /// Optional for compatibility. Some approvals require a physical click.
     public var voice_allowed: Bool?
+    /// The user chose that a step which can be taken back goes ahead by
+    /// itself: with no answer after this many seconds this client replies
+    /// yes (`ConfirmReply.auto`). Absent: no answer is a no.
+    public var auto_s: Double? = nil
     public init(confirmID: String, cmdID: String?, summary: String, countdown: Double) {
         self.confirm_id = confirmID
         self.cmd_id = cmdID
