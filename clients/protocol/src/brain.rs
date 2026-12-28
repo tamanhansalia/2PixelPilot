@@ -218,6 +218,9 @@ pub struct LiveStart {
     /// Spoken replies are opt-in: anything but true keeps the voice silent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speak: Option<bool>,
+    /// The user accepts that this session's voice goes to the Live model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_voice: Option<bool>,
 }
 
 /// One row of the accessibility table. Role and names are untrusted app text.

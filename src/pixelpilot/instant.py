@@ -376,7 +376,11 @@ def match(
             or _ARTICLE.match(name)
             or _TASKY.search(name)
             # Descriptions of page content must not launch an app or folder.
-            or re.search(r"\b(?:above|below|earlier|previous|upper|lower|video|trailer|thumbnail|poster|link|result|one)$", name, re.I)
+            or re.search(
+                r"\b(?:above|below|earlier|previous|upper|lower|video|trailer|thumbnail|poster|link|result|one)$",
+                name,
+                re.I,
+            )
             or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
         ):
             return None
