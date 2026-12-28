@@ -13,6 +13,9 @@ struct Step: Identifiable, Codable, Equatable {
     var text: String  // plain words: "Typed \"Jev\""
     var status: Status
     var ok = true
+    /// Why it failed: the error's code only ("stale_target"). What follows the
+    /// code may hold other words, which history.json never keeps.
+    var error: String?
     var via = ""
     var see: Double?, send: Double?, think: Double?, act: Double?, app: Double?, check: Double?
     var waitedMs: Double?  // confirmation wait inside Act
@@ -507,7 +510,8 @@ final class AppState: ObservableObject {
     private var audioGeneration = 0
     private var audioWarningShowing = false
     static let noAudioWarning = "No microphone audio"
-    var confirmStarted: [String: Date] = [:]
+    /// How long the approval of the command that just arrived took.
+    var confirmWaited: (cmd: String, ms: Double)?
     /// The brain session task and command ids belong to (set on connect).
     var brainSession: String?
     /// Set once in init: see `saveHistory`.
@@ -1208,6 +1212,7 @@ final class AppState: ObservableObject {
             guard let self, let s, self.session === s, self.brainSession != nil else { return }
             self.taskUpdated(t)
         }
+        s.events.confirmWaited = { [weak self] cmd, ms in self?.confirmWaited = (cmd, ms) }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
@@ -1816,7 +1821,11 @@ final class AppState: ObservableObject {
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
-        if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
+        if !out.ok { s.error = Step.errorCode(out.error) }
+        if let w = confirmWaited, w.cmd == c.cmd_id {
+            s.waitedMs = w.ms
+            confirmWaited = nil
+        }
         TaskBook.record(s, session: brainSession, in: &tasks)
     }
 
@@ -1856,6 +1865,44 @@ extension Step {
         s.line = "\(prefix) [typed \(n) \(chars)]"
         s.text = "Typed \(n) \(chars)"
         return s
+    }
+
+    /// The code an error line starts with, nil when it does not start with one.
+    static func errorCode(_ error: String?) -> String? {
+        guard let error else { return nil }
+        let blocked = error.hasPrefix("off_target_window: blocked")
+        let code = error.prefix { $0.isASCII && ($0.isLowercase || $0 == "_") }
+        let rest = error.dropFirst(code.count)
+        guard code.contains("_"), rest.isEmpty || rest.hasPrefix(":") else { return nil }
+        return blocked ? "window_in_the_way" : String(code)
+    }
+
+    /// Why a failed step failed, in plain words; nil for a step that worked.
+    var why: String? {
+        guard !ok else { return nil }
+        switch error {
+        case "stale_target": return "The screen changed first, so it didn't act"
+        case "target_not_front", "target_changed": return "The shared app wasn't in front"
+        case "no_target_app": return "The shared app wasn't open there"
+        case "window_in_the_way": return "Another window was in the way"
+        case "off_target_window": return "That spot was outside the shared app"
+        case "off_target_app", "off_target_element": return "That was outside the shared app"
+        case "open_not_found": return "No app with that name was found"
+        case "open_timeout": return "It took too long to open"
+        case "open_failed": return "macOS couldn't open it"
+        case "open_invalid_url", "open_scheme_refused": return "That link can't be opened"
+        case "element_disabled": return "That control was turned off"
+        case "ax_focus_failed": return "The text box couldn't be selected"
+        case "secure_field", "draw_secure_field": return "It stays out of password fields"
+        case "selection_unverified", "replacement_unverified": return "The text to replace couldn't be confirmed"
+        case "no_frame_mapping": return "There was no picture of the screen yet"
+        case "copy_failed": return "The picture couldn't be copied"
+        case "guide_mode": return "Guide mode never acts"
+        case "mode_unavailable": return "This mode can't do that"
+        case "draw_paused": return "Drawing was turned off"
+        case "bad_command": return "The step couldn't be run as written"
+        default: return "It didn't work"
+        }
     }
 
     /// Plain words for a command line ("click 712 116" -> "Clicked").

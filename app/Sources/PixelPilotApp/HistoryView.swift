@@ -93,7 +93,7 @@ struct HistoryView: View {
                 }
                 Spacer()
                 Button("Copy Log") {
-                    let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
+                    let log = t.steps.map(Self.logLine).joined(separator: "\n")
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(log, forType: .string)
                 }
@@ -135,7 +135,12 @@ struct HistoryView: View {
                 TableColumn("Action") { s in
                     VStack(alignment: .leading, spacing: 1) {
                         Text(s.step.text).lineLimit(1)
-                        Text(s.step.line).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        // The reason takes the line's place, so rows keep their height.
+                        if let why = s.step.why {
+                            Text(why).font(.caption).foregroundStyle(P.cutaway).lineLimit(1).help("\(why)\n\(s.step.line)")
+                        } else {
+                            Text(s.step.line).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -170,6 +175,12 @@ struct HistoryView: View {
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
         .accessibilityElement(children: .combine)
+    }
+
+    /// One step of Copy Log: the line, its time, and why it failed.
+    static func logLine(_ s: Step) -> String {
+        let base = "\(s.line)\t\(String(format: "%.2f s", s.totalMs / 1000))"
+        return s.why.map { "\(base)\tFailed: \($0)\(s.error.map { " (\($0))" } ?? "")" } ?? base
     }
 
     func meta(_ t: TaskRecord) -> String {

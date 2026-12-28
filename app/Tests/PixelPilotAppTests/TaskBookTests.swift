@@ -1,4 +1,5 @@
 import Foundation
+import PixelPilotClient
 import PixelPilotCore
 import Testing
 @testable import PixelPilotApp
@@ -131,4 +132,54 @@ private func step(_ id: String, _ line: String) -> Step {
                             mode: "background", steps: [Step(id: "c_1", line: "type \"lunch with Priya at noon\"", text: "", status: .done)])
     let back = try JSONDecoder().decode([TaskRecord].self, from: try #require(HistoryStore.encoded([record], session: "s")))
     #expect(back[0].title == title && !back[0].titleIsRedacted)
+}
+
+/// History keeps why a step failed: the error's code, never the words after
+/// it, which may quote what was typed. Older files have no reason and still load.
+@Test func aFailedStepKeepsItsReasonAndNothingElse() throws {
+    var s = Step(id: "c_1", line: "type \"hunter2 is it\"", text: "", status: .failed, ok: false)
+    s.error = Step.errorCode("bad_command: unparsed type \"hunter2 is it\"")
+    #expect(s.error == "bad_command" && s.why == "The step couldn't be run as written")
+    #expect(HistoryView.logLine(s).hasSuffix("0.00 s\tFailed: The step couldn't be run as written (bad_command)"))
+    let record = TaskRecord(id: "r", run: "s/1", title: "sign in", state: "stopped", started: Date(timeIntervalSince1970: 0),
+                            mode: "drive", steps: [s])
+    let data = try #require(HistoryStore.encoded([record], session: "s"))
+    #expect(!String(decoding: data, as: UTF8.self).contains("hunter2"))
+    #expect(try JSONDecoder().decode([TaskRecord].self, from: data)[0].steps[0].error == "bad_command")
+
+    let old = Data(#"{"id":"c_1","line":"click 1 1","text":"Clicked","status":"failed","ok":false,"via":"none"}"#.utf8)
+    let loaded = try JSONDecoder().decode(Step.self, from: old)
+    #expect(loaded.error == nil && loaded.why == "It didn't work")
+    var fine = loaded
+    fine.ok = true
+    #expect(fine.why == nil && HistoryView.logLine(fine) == "click 1 1\t0.00 s")
+}
+
+@Test func errorCodesAreReadFromTheErrorLine() {
+    #expect(Step.errorCode(nil) == nil && Step.errorCode("") == nil)
+    #expect(Step.errorCode("stale_target") == "stale_target")
+    #expect(Step.errorCode("target_not_front: the shared app is not in front") == "target_not_front")
+    #expect(Step.errorCode("off_target_window: blocked by another app's window") == "window_in_the_way")
+    #expect(Step.errorCode("off_target_window: that point is not on a visible part") == "off_target_window")
+    // Not a code: a system error's own words are not kept.
+    #expect(Step.errorCode("PostError(code: 3)") == nil)
+    #expect(Step.errorCode("my_password is hunter2") == nil && Step.errorCode("failed") == nil)
+}
+
+/// "Waited for you" counts the approval of the command that then ran, once.
+@MainActor @Test func theApprovalWaitGoesToItsOwnStep() throws {
+    let state = AppState.shared
+    let before = (state.tasks, state.brainSession, state.confirmWaited)
+    defer { (state.tasks, state.brainSession, state.confirmWaited) = before }
+    state.brainSession = "s_wait"
+    state.tasks = [TaskRecord(id: "r", run: "s_wait/1", title: "send it", state: "active", started: Date(), mode: "drive")]
+    func done(_ id: String, _ out: ExecOutcome) throws {
+        state.commandDone(try JSONDecoder().decode(WireCommand.self, from: Data(#"{"cmd_id":"\#(id)","line":"click 1 1","mode":"drive"}"#.utf8)), out)
+    }
+    state.confirmWaited = ("c_2", 3200)
+    try done("c_1", ExecOutcome(ok: true, via: "hid-events"))
+    try done("c_2", ExecOutcome(ok: true, via: "hid-events"))
+    try done("c_3", ExecOutcome(ok: false, error: "stale_target", via: "none"))
+    #expect(state.tasks[0].steps.map(\.waitedMs) == [nil, 3200, nil])
+    #expect(state.tasks[0].steps.map(\.error) == [nil, nil, "stale_target"])
 }

@@ -108,6 +108,9 @@ public struct SessionEvents {
     public var memory: (MemoryUpdated) -> Void = { _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
+    /// A command arrived whose approval was asked for first: (cmd_id, ms from
+    /// the question to the command). Before that command's `commandDone`.
+    public var confirmWaited: (String, Double) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
     public var liveState: (LiveState) -> Void = { _ in }
@@ -175,6 +178,8 @@ public final class ClientSession {
 
     var queue: [WireCommand] = []
     var inFlight: WireCommand?
+    /// The command the newest approval question is for, and when it was asked.
+    private var askedFor: (cmd: String, at: Double)?
     /// Input this session started and has not finished: a command queued or
     /// running, or a key or mouse button still held. Stop clears all of it.
     public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
@@ -1162,6 +1167,10 @@ public final class ClientSession {
                     events.log("cmd \(cmd.cmd_id): delivered again, not run")
                     return false
                 }
+                if let a = askedFor, fresh.contains(where: { $0.cmd_id == a.cmd }) {
+                    askedFor = nil
+                    events.confirmWaited(a.cmd, max(0, clock.now() - a.at) * 1000)
+                }
                 queue += fresh.map { var w = $0; if w.frame_seq == nil { w.frame_seq = c.frame_seq }; return w }
                 pump()
             }
@@ -1266,6 +1275,7 @@ public final class ClientSession {
     }
 
     func confirm(_ r: ConfirmRequest) {
+        askedFor = r.cmd_id.map { ($0, clock.now()) }
         if let o = overlay {
             // Hands-free answers by voice: hearing the question, saying yes and
             // having it recognized takes longer than the click the setting is for.

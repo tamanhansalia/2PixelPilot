@@ -46,6 +46,37 @@ import Testing
         #expect(s.acceptsTakeover)
     }
 
+    /// The time from an approval question to its command, reported once, and
+    /// only for the command the question was about.
+    @MainActor @Test func theApprovalWaitIsMeasuredForItsOwnCommand() {
+        var config = SessionConfig()
+        config.mode = .dryRun
+        config.autoConfirm = true
+        let s = ClientSession(config: config)
+        var waited: [(String, Double)] = []
+        s.events.confirmWaited = { waited.append(($0, $1)) }
+        func command(_ id: String) {
+            s.handle(Envelope(type: EventType.commands, ts: 1, data: ["cmds": [["cmd_id": .string(id), "line": "wait 1", "mode": "dry-run"]]]))
+        }
+        func ask(_ id: String) {
+            s.handle(Envelope(type: EventType.confirmRequest, ts: 0,
+                              data: ["confirm_id": .string("q-" + id), "cmd_id": .string(id), "summary": "Press Send", "countdown_s": 60]))
+        }
+        command("c_1")
+        #expect(waited.isEmpty)
+        ask("c_2")
+        usleep(60_000)
+        command("c_2")
+        #expect(waited.count == 1 && waited.first?.0 == "c_2")
+        #expect((50...5000).contains(waited.first?.1 ?? 0))
+        command("c_2")  // delivered again
+        ask("c_3")  // declined: its command never comes
+        command("c_4")
+        ask("c_5")
+        command("c_5")
+        #expect(waited.map(\.0) == ["c_2", "c_5"])
+    }
+
     @MainActor @Test func typingDuringGuideBackgroundOrConfirmationDoesNotCancelTheTask() {
         for mode in InputMode.allCases {
             var config = SessionConfig()
