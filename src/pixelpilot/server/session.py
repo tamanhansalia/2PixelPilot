@@ -70,6 +70,7 @@ WARM_VENDORS = {"chatgpt", "codex"}
 # Opening the planner's turn ahead of a request (Session.prime_planner): the
 # modes whose tasks keep one Codex turn open, and how long nothing is primed
 # after a primed turn that no request used (doubling, up to the maximum).
+SEEN_APPS = 24  # how many front apps a session remembers for "go to <app>"
 PRIME_MODES = ("drive", "background")
 PRIME_PAUSE_S = 60.0
 PRIME_PAUSE_MAX_S = 600.0
@@ -487,6 +488,7 @@ class Session:
         self.scroll_context = ScrollContext(self)
         self.recent_work = RecentWork()
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
+        self.seen_apps: dict[str, float] = {}  # apps the client reported in front, oldest first
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
         if getattr(cfg, "log_sessions", False):
@@ -1131,6 +1133,13 @@ class Session:
                 self.state.pop("frames_held_since", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
+                front = d.get("frontmost_app")
+                if isinstance(front, str) and front.strip() and len(front) <= 80:
+                    # "Go to Chrome" names an app that was in front before (instant.match `apps`).
+                    self.seen_apps.pop(front, None)
+                    self.seen_apps[front] = self.state_t
+                    while len(self.seen_apps) > SEEN_APPS:
+                        self.seen_apps.pop(next(iter(self.seen_apps)))
                 if "drive_consent" in d:
                     self.consent = self.drive_consent(d["drive_consent"])
                     if not self.consent and self.mode == "drive":
@@ -1501,7 +1510,12 @@ class Session:
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
             intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
+                text,
+                last_scroll=self.last_scroll,
+                now=self.clock.now(),
+                platform=self.platform,
+                app=app,
+                apps=tuple(self.seen_apps),
             )
             if user and intent and self.scroll_context.steps:
                 if (
@@ -1608,7 +1622,11 @@ class Session:
         front = self.state.get("frontmost_app")
         app = self.target_app or (front if isinstance(front, str) else None)
         now = self.clock.now()
-        return instant.match(text, last_scroll=self.last_scroll, now=now, platform=self.platform, app=app) is None
+        seen = tuple(self.seen_apps)
+        return (
+            instant.match(text, last_scroll=self.last_scroll, now=now, platform=self.platform, app=app, apps=seen)
+            is None
+        )
 
     async def queue_next(self, text, mode=None, provider=None, decider=None, user=False):
         """A request that arrives while a task or a task list runs: the next

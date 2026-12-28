@@ -14,6 +14,7 @@
     go down | go up [a bit | a lot | more]
                                -> the same scroll as "scroll down|up", in a known browser
     open <site> in a new tab   -> open "<its address>"   (a well-known site or an address)
+    go to | switch to <app>    -> open "<app>"   (only an app that was in front in this session)
     hello | are you there | can you hear me
                                -> say "I'm here. ..."   (no model: the app is listening)
     okay, ... | now ... | I want you to ... | can you ...
@@ -40,6 +41,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
+from typing import Iterable
 
 from .act.keys import parse_combo
 from .audio.utterance import SPOKEN_NAME
@@ -89,6 +91,24 @@ HELLO_REPLY = "I'm here. What would you like me to do?"
 # "go down", "go up a bit": a scroll, where nothing else can be meant (a
 # browser; in Finder or an editor "go up" may be the folder above or a line).
 _GO_SCROLL = re.compile(r"^go\s+(up|down)(?:\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$", re.I)
+# "Go to Chrome.", "Switch to Finder": 3 to 5.5 s through the model, 0.8 s as
+# an open. Only for an app this session has seen in front (`apps`), by its
+# name or its name without the maker ("Chrome" for Google Chrome): "go to
+# settings" or "go to YouTube" may be a page, a tab or a menu, and the model
+# reads the screen for those.
+_GO_TO = re.compile(
+    r"^(?:go|switch|jump|move)(?:\s+back)?\s+to\s+(?:the\s+)?(.+?)(?:\s+(?:app|application|window))?$", re.I
+)
+_MAKER = re.compile(r"^(?:google|microsoft|apple|adobe|mozilla|jetbrains)\s+", re.I)
+
+
+def app_named(said: str, apps: Iterable[str]) -> str | None:
+    """The one app in `apps` that `said` names, as the client reported it."""
+    key = re.sub(r"\s+", " ", said.strip().lower())
+    found = {a for a in apps if isinstance(a, str) and key in (a.strip().lower(), _MAKER.sub("", a.strip().lower()))}
+    return found.pop() if len(found) == 1 else None
+
+
 _IN_NEW_TAB = re.compile(r"^(.+?)\s+in\s+(?:a\s+|the\s+)?new\s+tab$", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(?:(?:it|this|the page|back)\s+)?(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
@@ -227,6 +247,7 @@ def match(
     now: float | None = None,
     platform: str | None = None,
     app: str | None = None,
+    apps: Iterable[str] = (),
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -236,6 +257,8 @@ def match(
     `app` is the app input goes to (the target app, else the frontmost app
     the client reports; None: unknown). Find, back, forward, reload and new
     tab match only when it is a known browser (BROWSER_ONLY).
+    `apps`: the apps this session has seen in front, as the client names
+    them; "go to <one of them>" opens it.
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
@@ -245,7 +268,7 @@ def match(
         return Intent("say", text=HELLO_REPLY)
     request = _POLITE.sub("", text.strip())
     if (lead := _LEAD_IN.match(request)) and lead.end() < len(request):
-        led = match(request[lead.end() :], last_scroll=last_scroll, now=now, platform=platform, app=app)
+        led = match(request[lead.end() :], last_scroll=last_scroll, now=now, platform=platform, app=app, apps=apps)
         return led if led is not None and led.kind in LED_KINDS else None
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
@@ -422,6 +445,10 @@ def match(
         if modifier == "right":
             return Intent("click", button="right")
         return Intent("click")
+
+    m = _GO_TO.match(s)
+    if m and (name := app_named(m.group(1), apps)):
+        return Intent("open", text=name)
 
     m = _REPEAT.match(low)
     if m and last_scroll is not None and now is not None:

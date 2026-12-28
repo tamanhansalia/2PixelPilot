@@ -174,3 +174,55 @@ def test_go_down_scrolls_with_no_model(monkeypatch):
 
     asyncio.run(run())
     assert net.calls == []
+
+
+SEEN = ("Google Chrome", "Finder", "Code", "T3 Code (Nightly)", "System Settings", "Microsoft Edge")
+
+
+def test_go_to_an_app_that_was_in_front_opens_it():
+    def go(text, apps=SEEN):
+        return instant.match(text, platform="macos", app="Finder", apps=apps)
+
+    assert go("Go to Chrome.") == instant.Intent("open", text="Google Chrome")
+    assert go("Okay, go to Chrome.") == go("switch to chrome") == go("go back to Google Chrome") == go("Go to Chrome.")
+    assert go("switch to the Finder") == instant.Intent("open", text="Finder")
+    assert go("go to Edge") == instant.Intent("open", text="Microsoft Edge")
+    assert go("go to the Chrome app") == go("Go to Chrome.")
+    # Not seen in this session, or not an app: the model reads the screen.
+    for text in (
+        "Go to YouTube.",
+        "go to settings",
+        "go to Safari",
+        "go to the top",
+        "go to my inbox",
+        "go to Chrome and open YouTube",
+    ):
+        assert go(text) is None, text
+    assert go("Go to Chrome.", apps=()) is None
+    # A name that fits two apps is not guessed.
+    assert go("go to code", apps=("Code", "code")) is None
+    # The tab phrases keep their own meaning.
+    assert go("go to the next tab") == instant.Intent("press", keys=("control", "tab"))
+
+
+def test_a_session_remembers_the_apps_that_were_in_front(monkeypatch):
+    for name in ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    net = NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            for app in ("Google Chrome", "Terminal"):
+                await send(ws, "client.state", held=[], pointer=dict(x=110, y=60), frontmost_app=app)
+            await asyncio.sleep(0.05)
+            assert list(s.seen_apps) == ["Google Chrome", "Terminal"]
+            await send(ws, "input.text.append", text="Go to Chrome.")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "Google Chrome"'
+            await ack(ws, c)
+            await until(ws, "computer.label.updated", label="Listening")
+            await asyncio.wait_for(s.job, 1)
+            assert s.tasks.list()[-1].id not in s.stopped
+
+    asyncio.run(run())
+    assert net.calls == []
