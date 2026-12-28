@@ -537,6 +537,7 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(!state.voiceOn)
+                if state.voiceOn, state.voiceEngine == .openai { keyRow("OpenAI", account: "OPENAI_API_KEY") }
                 LabeledContent("Rate") {
                     HStack(spacing: 8) {
                         Text("Slow").font(.callout).foregroundStyle(.secondary)
@@ -559,7 +560,7 @@ struct SettingsView: View {
                      ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
                      : (KeychainStore.has(account: "OPENAI_API_KEY")
                         ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
-                        : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
+                        : "No OpenAI key is saved, so replies use this Mac's voice for now. Add a key above to use the cloud voice; a ChatGPT plan does not include one."))
             }
             if state.offersHandsFree {
                 Section {
