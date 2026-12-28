@@ -204,7 +204,7 @@ Select **ChatGPT plan**, sign in to Codex and enable **Drive**. Under **Settings
 
 Say **“read the title of this window”** and pause. No wake word is needed. You can still start with **“Pilot”**. Say **“stop”**, use **Stop** or press **Esc twice** to stop the task and close the microphone. Closing the pill (**×** or Esc) stops listening too, and it flies back to the Dock. Leaving Drive or disconnecting also ends listening. Right-click the pill for the mode, Hands-free and History.
 
-- While Drive is working, it holds one follow-up on this Mac for 45 seconds. A newer request replaces it. When ready, say **“run next”** to submit it against the current screen or **“discard next”** to clear it. Held requests never run automatically.
+- What you say while Drive is working waits its turn and starts by itself when the task ends, against the screen as it is then; nothing to say or press. Up to three requests wait, in the order said. **“Stop”** clears them too, and a task that was stopped (Stop, Esc twice, taking over the mouse or keyboard, a declined question) starts none of them.
 - During a confirmation, answer **“yes”** or **“no”** before the countdown ends. Wait until the question closes before giving another request. Sensitive actions such as payments require a click to approve.
 - The Mac transcribes audio locally. Codex receives submitted requests and the screen context shared for each task. Nearby speech can start a task or answer a question, so turn Hands-free off during calls, video playback or when you leave. Cloud Live is separate.
 
