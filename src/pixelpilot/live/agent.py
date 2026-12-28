@@ -85,8 +85,9 @@ HEARD_STOP = "refused: the user said stop; nothing runs until they ask again"
 # Not run again within this long, unless the user spoke in between.
 REPEAT_S = 6.0
 ALREADY_RAN = (
-    "already done: these lines ran a moment ago and were not run again. Look at the newest frame for the result. "
-    "If the user wants it done more than once, put the repeated lines in one act call."
+    "already done: these lines ran and worked, so they were not run again. The picture may be a moment behind. "
+    "Do not call act again for this request: tell the user it is done, in a few words. "
+    "Something wanted several times goes in one act call."
 )
 
 TOOLS = [
