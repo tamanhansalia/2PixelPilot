@@ -18,6 +18,10 @@ final class CommandBarPanel: NSPanel {
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
     }
 
+    /// Do not let AppKit clamp the panel while it rises out of or returns to the
+    /// Dock; `CommandBox.barFrame` already clamps the resting position.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
     /// The pill stays up while 2PixelPilot works: what it posts itself never
     /// presses Close or Stop, or types into the field.
     override func sendEvent(_ event: NSEvent) {
@@ -30,9 +34,10 @@ final class CommandBarPanel: NSPanel {
 /// the pointer is on, a little under the menu bar, and keeps it there as it
 /// grows and shrinks. Dragged by its mark, it stays where it was put.
 ///
-/// The pill and Hands-free go together: a click on the Dock icon opens it with
-/// the microphone on, and closing it (Close, Esc, the menu-bar icon) turns the
-/// microphone off, so 2PixelPilot never listens with the pill gone.
+/// The pill and Hands-free go together: a click on the Dock icon rises the pill
+/// smoothly up from the Dock with the microphone on, and closing it (Close, Esc,
+/// the menu-bar icon) turns the microphone off and glides the pill back, so
+/// 2PixelPilot never listens with the pill gone.
 ///
 /// It stays while a task runs and shows the step. It must not get in the way
 /// of the clicks 2PixelPilot makes in the app beneath: like the overlay's
@@ -51,6 +56,9 @@ final class CommandBarController {
     private(set) var panel: CommandBarPanel?
     let stage = PillStage()
     private var closing = false
+    private var animating = false
+    /// Whether the currently open pill rose from the Dock (so Close returns it there).
+    private var openedFromDock = false
     /// Opened by the user while a task runs: they may be typing in it.
     private var keptOpen = false
     private var wasBusy = false
@@ -60,7 +68,8 @@ final class CommandBarController {
     private var placing = false
     private var watch: [NSObjectProtocol] = []
     private var activity: AnyCancellable?
-    private var flight: PillFlight?
+    private var animator: PillAnimator?
+    private var currentPose: PillPose?
     /// Where the pointer was at the click that opened it from the Dock: the
     /// way back, when macOS does not say where the icon is.
     private var dockClick: CGPoint?
@@ -104,24 +113,16 @@ final class CommandBarController {
     /// Opened to type in: the shortcut, the menus, the menu-bar icon.
     /// `takingKeyboard` false is for pictures (`--shot bar`): nothing of the user's loses the keyboard.
     func show(takingKeyboard: Bool = true) {
-        if panel == nil { rest() }
-        present(takingKeyboard: takingKeyboard, flying: false)
+        present(takingKeyboard: takingKeyboard, fromDock: false)
     }
 
-    /// A click on the Dock icon, or the app opened by the user: the pill flies
-    /// out of the icon, listening. `listen` false only shows it.
+    /// A click on the Dock icon, or the app opened by the user: the command pill
+    /// itself rises smoothly out of the Dock, listening. `listen` false only shows it.
     func openFromDock(listen: Bool = true) {
-        // The mark is on its way before anything slower: connecting, the pill itself.
-        var flying = false
-        if panel == nil, moves(), let screen = screen() {
-            rest()
-            dockClick = NSEvent.mouseLocation
-            flyIn(on: screen)
-            flying = true
-        }
+        if panel == nil || closing { dockClick = NSEvent.mouseLocation }
         if listen { startHandsFree() }
         // Listening, or asking first what may be sent: the keyboard is not the pill's.
-        present(takingKeyboard: !state.live && !state.wantsLive, flying: flying)
+        present(takingKeyboard: !state.live && !state.wantsLive, fromDock: true)
     }
 
     /// Hands-free where it is offered (the ChatGPT plan in Drive mode). Cloud
@@ -145,21 +146,71 @@ final class CommandBarController {
         }
     }
 
-    private func present(takingKeyboard: Bool, flying: Bool) {
+    private func present(takingKeyboard: Bool, fromDock: Bool) {
         keptOpen = Self.busy(state.label)
         if let p = panel {
-            if closing { rest() }  // on its way out: it stays
+            if closing {
+                // Re-opened while dismissing: reverse smoothly back to rest.
+                if moves(), let screen = p.screen ?? screen() {
+                    openedFromDock = openedFromDock || fromDock
+                    let restFrame = frame(size: p.frame.size, on: screen)
+                    let restCenter = Self.pillCenter(restFrame)
+                    let start = currentPose ?? PillPose(center: Self.pillCenter(p.frame), width: stage.width,
+                                                        scale: stage.scale, alpha: p.alphaValue, content: stage.content)
+                    let end = PillPose(center: restCenter, width: PopoverView.barWidth, scale: 1, alpha: 1, content: 1)
+                    let trajectory = PillTrajectory(kind: openedFromDock ? .dockOpen : .barOpen,
+                                                    start: start, end: end,
+                                                    duration: openedFromDock ? PillTiming.dockOpen * 0.75 : PillTiming.barOpen)
+                    closing = false
+                    order(p, takingKeyboard)
+                    runOpen(p, on: screen, trajectory: trajectory, elevated: openedFromDock)
+                    return
+                }
+                rest()
+                if let screen = p.screen ?? screen() { place(p, on: screen) }
+            }
             order(p, takingKeyboard)
             return
         }
         guard let screen = screen() else { return }
-        if !flying, takingKeyboard, moves() { unfold() }  // a picture shows it at rest
+        openedFromDock = fromDock
+        let shouldAnimate = moves() && (fromDock || takingKeyboard)  // `--shot bar` shows it at rest
+        if !shouldAnimate {
+            rest()
+            let p = makePanel()
+            panel = p
+            place(p, on: screen)
+            follow(p)
+            order(p, takingKeyboard)
+            yield(to: Displays.pointer)
+            return
+        }
+
+        // Compute the resting frame of the single row first and initialize the
+        // stage to frame 0 before ordering the panel, so it never flashes at rest.
+        let m = PopoverView.barMargin
+        let rowSize = CGSize(width: PopoverView.barWidth + m.leading + m.trailing,
+                             height: PopoverView.barRow + m.top + m.bottom)
+        let restFrame = frame(size: rowSize, on: screen)
+        let restCenter = Self.pillCenter(restFrame)
+        let trajectory: PillTrajectory = fromDock
+            ? .dockOpen(from: DockIcon.center(on: screen, pointer: dockClick), to: restCenter)
+            : .barOpen(at: restCenter)
+
+        motion += 1
+        animator?.cancel()
+        animator = nil
+        closing = false
+        animating = true
+        stage.apply(trajectory.start, cards: false)
+
         let p = makePanel()
         panel = p
-        place(p, on: screen)
+        apply(trajectory.start, to: p, elevated: fromDock)
         follow(p)
         order(p, takingKeyboard)
         yield(to: Displays.pointer)
+        runOpen(p, on: screen, trajectory: trajectory, elevated: fromDock)
     }
 
     private func makePanel() -> CommandBarPanel {
@@ -190,7 +241,7 @@ final class CommandBarController {
         watch = [
             center.addObserver(forName: NSWindow.didResizeNotification, object: p, queue: .main) { [weak self, weak p] _ in
                 MainActor.assumeIsolated {
-                    guard let self, let p else { return }
+                    guard let self, let p, !self.animating else { return }
                     self.place(p, on: p.screen)
                 }
             },
@@ -203,6 +254,11 @@ final class CommandBarController {
             center.addObserver(forName: NSWindow.willCloseNotification, object: p, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
                     guard let self, let p = note.object as? NSWindow, p === self.panel else { return }
+                    self.animator?.cancel()
+                    self.animator = nil
+                    self.animating = false
+                    self.closing = false
+                    self.currentPose = nil
                     self.watch.forEach(NotificationCenter.default.removeObserver)
                     self.watch = []
                     self.panel = nil  // its view and the permission check end with it
@@ -233,7 +289,7 @@ final class CommandBarController {
             return
         }
         closing = true
-        flyOut(p, on: screen)
+        dismiss(p, on: screen)
     }
 
     // MARK: - Motion
@@ -242,80 +298,101 @@ final class CommandBarController {
     private func rest() {
         motion += 1
         closing = false
-        flight?.end()
-        flight = nil
-        stage.set(unfolded: true, surface: true, mark: true, content: true)
-    }
-
-    private func later(_ seconds: Double, _ step: @escaping (CommandBarController) -> Void) {
-        let mine = motion
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            guard let self, self.motion == mine else { return }
-            step(self)
+        animating = false
+        animator?.cancel()
+        animator = nil
+        currentPose = nil
+        stage.setRest()
+        if let p = panel {
+            p.level = .floating
+            p.alphaValue = 1
         }
     }
 
-    /// Where the mark sits in the pill, on screen, from the frame of its window.
-    static func markPlace(_ window: CGRect) -> CGPoint {
-        let m = PopoverView.barMargin, c = PopoverView.barMarkCenter
-        return CGPoint(x: window.minX + m.leading + c.x, y: window.maxY - m.top - c.y)
-    }
-
-    /// The stage is set before the window exists, so it never flashes the whole pill first.
-    private func flyIn(on screen: NSScreen) {
-        stage.set(unfolded: false, surface: false, mark: false, content: false)
-        let f = PillFlight(on: screen)
-        flight = f
+    /// Visual centre of the top pill row on screen, from the frame of its window.
+    static func pillCenter(_ window: CGRect) -> CGPoint {
         let m = PopoverView.barMargin
-        let row = CGSize(width: PopoverView.barWidth + m.leading + m.trailing, height: PopoverView.barRow + m.top + m.bottom)
-        f.arrive(from: DockIcon.center(on: screen, pointer: dockClick), to: Self.markPlace(frame(size: row, on: screen)))
-        CATransaction.flush()  // it flies while the pill is still being built
-        later(PillTiming.unfold) { c in
-            c.stage.surface = true
-            withAnimation(Theme.Motion.buddy) { c.stage.unfolded = true }
-        }
-        later(PillTiming.content) { c in
-            withAnimation(.easeOut(duration: 0.18)) { c.stage.content = true }
-        }
-        later(PillTiming.content + 0.12) { $0.stage.cards = true }
-        later(PillTiming.flight + 0.03) { c in
-            c.stage.mark = true
-            // A frame later, so there is never none.
-            c.later(0.03) { c in
-                c.flight?.end()
-                c.flight = nil
-            }
+        return CGPoint(x: window.midX, y: window.maxY - m.top - PopoverView.barRow / 2)
+    }
+
+    /// Window origin (bottom-left) that places the top pill row's centre at `center`.
+    static func windowOrigin(for center: CGPoint, size: CGSize) -> CGPoint {
+        let m = PopoverView.barMargin
+        return CGPoint(x: center.x - size.width / 2, y: center.y - (size.height - m.top - PopoverView.barRow / 2))
+    }
+
+    private func apply(_ pose: PillPose, to p: CommandBarPanel, elevated: Bool) {
+        currentPose = pose
+        stage.apply(pose, cards: false)
+        let targetLevel: NSWindow.Level = elevated ? .statusBar : .floating
+        if p.level != targetLevel { p.level = targetLevel }
+        p.alphaValue = pose.alpha
+        let origin = Self.windowOrigin(for: pose.center, size: p.frame.size)
+        if origin != p.frame.origin {
+            placing = true
+            p.setFrameOrigin(origin)
+            placing = false
         }
     }
 
-    /// Opened to type in: no flight to wait for, the pill unfolds in place.
-    private func unfold() {
-        stage.set(unfolded: false, surface: true, mark: true, content: false)
-        later(0.01) { c in
-            withAnimation(Theme.Motion.snappy) { c.stage.unfolded = true }
-            withAnimation(.easeOut(duration: 0.15).delay(0.08)) { c.stage.content = true }
-        }
-        later(0.25) { $0.stage.cards = true }
-    }
-
-    private func flyOut(_ p: NSWindow, on screen: NSScreen) {
+    private func runOpen(_ p: CommandBarPanel, on screen: NSScreen, trajectory: PillTrajectory, elevated: Bool) {
         motion += 1
-        flight?.end()
-        let f = PillFlight(on: screen)
-        flight = f
-        f.leave(from: Self.markPlace(p.frame), to: DockIcon.center(on: screen, pointer: dockClick))
-        stage.mark = false
+        let mine = motion
+        animator?.cancel()
+        animating = true
+        animator = PillAnimator(
+            trajectory: trajectory,
+            screen: screen,
+            onFrame: { [weak self, weak p] pose in
+                guard let self, let p, self.motion == mine else { return }
+                self.apply(pose, to: p, elevated: elevated)
+            },
+            onComplete: { [weak self, weak p] in
+                guard let self, let p, self.motion == mine else { return }
+                self.animator = nil
+                self.animating = false
+                self.currentPose = nil
+                p.level = .floating
+                p.alphaValue = 1
+                self.place(p, on: screen)
+                self.stage.width = PopoverView.barWidth
+                self.stage.scale = 1
+                self.stage.content = 1
+                withAnimation(.easeOut(duration: 0.18)) { self.stage.cards = true }
+                self.yield(to: Displays.pointer)
+            }
+        )
+    }
+
+    private func dismiss(_ p: CommandBarPanel, on screen: NSScreen) {
+        motion += 1
+        let mine = motion
+        animator?.cancel()
+        animating = true
+        let start = currentPose ?? PillPose(center: Self.pillCenter(p.frame), width: stage.width,
+                                            scale: stage.scale, alpha: p.alphaValue, content: stage.content)
         stage.cards = false
-        withAnimation(.easeOut(duration: 0.1)) { stage.content = false }
-        withAnimation(.easeIn(duration: PillTiming.fold)) { stage.unfolded = false }
-        later(PillTiming.fold + 0.02) { c in
-            c.closing = false
-            c.panel?.close()
-        }
-        later(PillFlight.leaveDuration) { c in
-            c.flight?.end()
-            c.flight = nil
-        }
+        let elevated = openedFromDock
+        let trajectory: PillTrajectory = openedFromDock
+            ? .dockClose(from: start, to: DockIcon.center(on: screen, pointer: dockClick))
+            : .barClose(from: start)
+        yield(to: Displays.pointer)
+        animator = PillAnimator(
+            trajectory: trajectory,
+            screen: screen,
+            onFrame: { [weak self, weak p] pose in
+                guard let self, let p, self.motion == mine else { return }
+                self.apply(pose, to: p, elevated: elevated)
+            },
+            onComplete: { [weak self, weak p] in
+                guard let self, let p, self.motion == mine else { return }
+                self.animator = nil
+                self.animating = false
+                self.closing = false
+                self.currentPose = nil
+                p.close()
+            }
+        )
     }
 
     // MARK: - While it is up
@@ -338,7 +415,7 @@ final class CommandBarController {
                        width: p.frame.width - m.leading - m.trailing, height: p.frame.height - m.top - m.bottom)
         let top = (NSScreen.screens.first?.frame.maxY ?? 0) - f.maxY
         let pill = CGRect(x: f.minX, y: top, width: f.width, height: f.height)  // Quartz: y from the top
-        let yields = OwnWindows.pillYields || closing
+        let yields = OwnWindows.pillYields || closing || animating
         parked = Self.parked(parked, pointer: pointer, clicking: OwnWindows.pillYields)
         let (ignores, takes) = Self.clicks(on: pill, pointer: parked == nil ? pointer : nil, yields: yields)
         // Not in the middle of the user's own drag (the mark, a text selection).

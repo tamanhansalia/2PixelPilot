@@ -255,15 +255,67 @@ private final class PillMic: MicrophoneStreaming {
 }
 
 @Suite struct PillMotionTests {
-    @Test func theMarkFliesFromTheIconAndLandsAsItRests() throws {
-        let icon = CGPoint(x: 900, y: 950), place = CGPoint(x: 625, y: 60)
-        let way = PillPath(from: icon, to: place).samples()
-        #expect(way.first?.point == icon && way.last?.point == place)
-        #expect(abs(try #require(way.last).angle) < 0.03)  // no turn once it has landed
-        let steps = zip(way, way.dropFirst()).map { hypot($1.point.x - $0.point.x, $1.point.y - $0.point.y) }
-        let mean = steps.reduce(0, +) / Double(steps.count)
-        #expect(steps.allSatisfy { abs($0 - mean) < mean * 0.15 })  // even speed along the curve
-        #expect(zip(way, way.dropFirst()).allSatisfy { abs($1.angle - $0.angle) < 0.35 })  // never spins
+    @Test func thePillRisesSmoothlyFromTheDockWithoutOvershootOrContentClipping() {
+        let icon = CGPoint(x: 900, y: 32), rest = CGPoint(x: 756, y: 922)
+        let trip = PillTrajectory.dockOpen(from: icon, to: rest)
+        let start = trip.pose(at: 0), end = trip.pose(at: trip.duration)
+        #expect(start.width == PillTrajectory.compactWidth && start.alpha == 0 && start.content == 0)
+        #expect(end.center == rest && end.width == PopoverView.barWidth && end.scale == 1 && end.alpha == 1 && end.content == 1)
+
+        var lastY = start.center.y
+        var lastW = start.width
+        for i in 1...40 {
+            let t = trip.duration * Double(i) / 40.0
+            let p = trip.pose(at: t)
+            // Monotonic rise with zero overshoot past the resting slot under the menu bar.
+            #expect(p.center.y >= lastY - 0.01 && p.center.y <= rest.y + 0.01)
+            // Monotonic symmetrical expansion to full width.
+            #expect(p.width >= lastW - 0.01 && p.width <= PopoverView.barWidth + 0.01)
+            // Controls stay hidden until the pill is wide enough to hold the trailing Close button unclipped.
+            if p.content > 0.01 { #expect(p.width >= PopoverView.barWidth - 6) }
+            // Horizontal stays between icon and rest (no wide sideways detour).
+            #expect(p.center.x >= min(icon.x, rest.x) - 0.5 && p.center.x <= max(icon.x, rest.x) + 0.5)
+            lastY = p.center.y
+            lastW = p.width
+        }
+    }
+
+    @Test func closingReversesCleanlyFromRestOrMidRiseAndFadesBeforeEnding() {
+        let icon = CGPoint(x: 900, y: 32), rest = CGPoint(x: 756, y: 922)
+        let mid = PillTrajectory.dockOpen(from: icon, to: rest).pose(at: PillTiming.dockOpen * 0.4)
+        let trip = PillTrajectory.dockClose(from: mid, to: icon)
+        #expect(trip.pose(at: 0) == mid)
+        // Content clears before the pill shrinks away.
+        #expect(trip.pose(at: trip.duration * 0.30).content == 0)
+        let end = trip.pose(at: trip.duration)
+        #expect(end.alpha == 0 && end.width == PillTrajectory.compactWidth)
+        #expect(end.center.y < mid.center.y)
+    }
+
+    @Test func inPlaceBarOpenAndCloseStayHorizontallyCentered() {
+        let rest = CGPoint(x: 756, y: 922)
+        let open = PillTrajectory.barOpen(at: rest)
+        #expect(open.pose(at: 0).center.y < rest.y && open.pose(at: 0).alpha == 0)
+        for i in 0...20 {
+            let p = open.pose(at: open.duration * Double(i) / 20.0)
+            #expect(p.center.x == rest.x)
+        }
+        #expect(open.pose(at: open.duration).center == rest)
+        let close = PillTrajectory.barClose(from: open.pose(at: open.duration))
+        #expect(close.pose(at: close.duration).alpha == 0 && close.pose(at: close.duration).center.x == rest.x)
+    }
+
+    @Test func markShiftCentersTheMarkWhileCompactAndRestsAtZero() {
+        let compactShift = PillStage.markShift(for: PillTrajectory.compactWidth)
+        #expect(PopoverView.barMarkCenter.x + compactShift == PillTrajectory.compactWidth / 2)
+        #expect(PillStage.markShift(for: PopoverView.barWidth) == 0)
+    }
+
+    @Test @MainActor func pillCenterAndWindowOriginRoundTrip() {
+        let frame = CGRect(x: 582, y: 873, width: 348, height: 74)
+        let center = CommandBarController.pillCenter(frame)
+        let origin = CommandBarController.windowOrigin(for: center, size: frame.size)
+        #expect(abs(origin.x - frame.origin.x) < 0.001 && abs(origin.y - frame.origin.y) < 0.001)
     }
 
     @Test func theDockIsFoundOnAnyEdge() {
