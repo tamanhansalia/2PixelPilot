@@ -316,6 +316,7 @@ public final class BuddyModel: ObservableObject {
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
     public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
         let t = Self.now
+        tracePath = nil  // a pen it was following would pull it back when this flight lands
         holdUntil = nil
         previewing = false
         flightRipples = true
