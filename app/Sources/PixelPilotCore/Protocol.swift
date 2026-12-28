@@ -234,9 +234,13 @@ public struct LiveStart: Codable, Equatable, Sendable {
     /// Play the live model's voice. Spoken replies are opt-in: the brain sends
     /// no voice unless this is true.
     public var speak: Bool?
-    public init(provider: String? = nil, speak: Bool? = nil) {
+    /// The user turned this session on knowing its voice goes to the Live
+    /// model, although their own speech model writes down the talk keys here.
+    public var cloud_voice: Bool?
+    public init(provider: String? = nil, speak: Bool? = nil, cloud_voice: Bool? = nil) {
         self.provider = provider
         self.speak = speak
+        self.cloud_voice = cloud_voice
     }
 }
 

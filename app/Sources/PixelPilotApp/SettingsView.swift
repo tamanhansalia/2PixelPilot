@@ -570,6 +570,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("Speech is recognized on this Mac. Your ChatGPT plan handles commands and screen context. No voice API key is needed. With Memory on, Drive checks titles locally for 90 seconds after scrolling. Say “forget this page” to clear recent scrolls.")
                 }
+                LiveModeSection(state: state) { liveRows }
             } else {
                 liveSection
             }
@@ -579,25 +580,32 @@ struct SettingsView: View {
 
     /// Live mode's own voice model (not the planner): which one, and its key.
     var liveSection: some View {
-        let spec = state.liveSpec
-        let choice = LiveProviders.choices.first { $0.spec == spec } ?? LiveProviders.choices[0]
-        return Section {
-            Picker(selection: Binding(get: { spec }, set: { new in
-                guard new != spec else { return }
-                state.liveProvider = new
-                state.brainSettingsChanged()  // the brain gets that model's key
-            })) {
-                ForEach(LiveProviders.choices, id: \.spec) { c in Text(c.name).tag(c.spec) }
-            } label: {
-                Text("Live voice")
-                Text("Cloud Live streams audio to the voice model you select here.")
-            }
-            keyRow(choice.company, account: choice.keyAccount)
+        Section {
+            liveRows
         } header: {
             Text("Live Mode")
         } footer: {
-            Text("While Live is on, your voice and screen stream to \(choice.company == "Gemini" ? "Google" : "OpenAI"). Cloud Live requires its own API key. For Drive with your ChatGPT plan, click 2PixelPilot in the Dock to start Hands-free. Speech stays on this Mac.")
+            Text("While Live is on, your voice and screen stream to \(liveChoice.company == "Gemini" ? "Google" : "OpenAI"). Cloud Live requires its own API key. For Drive with your ChatGPT plan, click 2PixelPilot in the Dock to start Hands-free. Speech stays on this Mac.")
         }
+    }
+
+    private var liveChoice: (spec: String, name: String, company: String, keyAccount: String) {
+        LiveProviders.choices.first { $0.spec == state.liveSpec } ?? LiveProviders.choices[0]
+    }
+
+    @ViewBuilder var liveRows: some View {
+        let spec = state.liveSpec
+        Picker(selection: Binding(get: { spec }, set: { new in
+            guard new != spec else { return }
+            state.liveProvider = new
+            state.brainSettingsChanged()  // the brain gets that model's key
+        })) {
+            ForEach(LiveProviders.choices, id: \.spec) { c in Text(c.name).tag(c.spec) }
+        } label: {
+            Text("Live voice")
+            Text("Cloud Live streams audio to the voice model you select here.")
+        }
+        keyRow(liveChoice.company, account: liveChoice.keyAccount)
     }
 
     // MARK: - Privacy & Safety

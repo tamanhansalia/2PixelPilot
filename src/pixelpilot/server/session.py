@@ -1202,7 +1202,9 @@ class Session:
                 # The client already has a live.state with the reason; keep the
                 # session open so it can retry. Direct callers (bench) still get it.
                 with suppress(LiveStartError):
-                    await self.live_start(d.get("provider"), speak=d.get("speak") is True)
+                    await self.live_start(
+                        d.get("provider"), speak=d.get("speak") is True, cloud_voice=d.get("cloud_voice") is True
+                    )
             case "live.stop":
                 await self.live_stop()
             case "ax.result":
@@ -2161,7 +2163,7 @@ class Session:
             return False
         return self.owner or getattr(self.cfg, "drive_allowed", False) is True
 
-    async def live_start(self, provider=None, speak=False):
+    async def live_start(self, provider=None, speak=False, cloud_voice=False):
         from ..live import LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend
 
         if self.live is not None or self.guard_tripped():
@@ -2188,7 +2190,11 @@ class Session:
                 log(f"refused live.start: {exc}")
                 await self.emit("live.state", on=False, provider=redact(provider[:256]), error=str(exc))
                 raise LiveStartError(str(exc)) from None
-        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
+        # The user may turn Live on beside their own speech model: then this
+        # session's voice goes out by choice. Only the app that started the
+        # brain can say so, and never for "voice stays on this Mac".
+        chosen = cloud_voice and self.owner and is_local(cfg.stt)
+        if voice_stays_local(cfg) and not chosen and split_spec(spec)[0] != "fake":
             # Live streams the microphone to its model; "voice stays on this
             # Mac" (stt = whisper-local) rules that out, so refuse in code.
             # A speech model the brain runs itself does too, with that switch
@@ -2433,9 +2439,12 @@ class Session:
             if self.frames_held is not None:
                 # The last frame may be stale: nothing acts on it.
                 return [self.held_message()]
+            # Before the fresh frame: this may wait a moment for the words.
+            request = getattr(self.live, "request", None)
+            said = await request() if request else ""
             await self.fresh()
             try:
-                return await self.brain().raw(lines)
+                return await self.brain().raw(lines, said=said)
             finally:
                 await self.label("Listening")
 

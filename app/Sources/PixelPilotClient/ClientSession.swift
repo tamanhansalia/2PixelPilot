@@ -916,10 +916,10 @@ public final class ClientSession {
 
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
-    public func startLive(provider: String? = nil) {
+    public func startLive(provider: String? = nil, cloudVoice: Bool = false) {
         stopped = false
         tap?.resetKillSwitch()
-        send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
+        send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive, cloud_voice: cloudVoice ? true : nil))
     }
 
     public func stopLive() {

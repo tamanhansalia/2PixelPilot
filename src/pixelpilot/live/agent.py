@@ -20,6 +20,7 @@ import re
 import sys
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
@@ -74,6 +75,9 @@ NOT_PLAYING = float("-inf")
 # The mic gate stays on this long after the estimated end of a reply: the
 # client starts to play a little after the audio was sent.
 GATE_TAIL_S = 0.3
+# What the user said lately, for the safety gate (LiveAgent.request): the last
+# few sentences, and how long to wait for one still being transcribed.
+SAID_KEPT, SAID_FOR_S, SAID_WAIT_S = 3, 60.0, 1.0
 BARGED_IN = "stopped: the user started talking over you"
 HEARD_STOP = "refused: the user said stop; nothing runs until they ask again"
 
@@ -363,6 +367,10 @@ class LiveAgent:
         self.speak = speak
         self.last_voice_t = -1e9
         self.last_tool_t = -1e9
+        self.said: list[tuple[float, str]] = []  # (when, sentence), newest last
+        self._new_words = True  # the next words start a sentence
+        self._words = asyncio.Event()  # cleared while a sentence has no words yet
+        self._words.set()
         self.trace: list[dict[str, Any]] = []
         self.metrics = LiveMetrics()
         self.refs: dict[str, Found] = {}
@@ -607,6 +615,7 @@ class LiveAgent:
             # A final transcript is the whole utterance, so the next partial
             # starts a new caption, even with no speech start in between.
             self.user_text = "" if ev.final else text
+            self._note_said(text, ev.final)
             self.trace.append({"t": round(s.clock.now(), 3), "user": text[-200:]})
             await s.emit("live.transcript", role="user", text=text[-400:], final=ev.final)
             # The whole utterance, or its last piece ("wait, " + "stop"): a
@@ -630,6 +639,8 @@ class LiveAgent:
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
                 self.user_text = ""
+                self._new_words = True
+                self._words.clear()
                 if self.duplex:
                     self.heard_stop = False
                     await self._barge_in()
@@ -650,6 +661,26 @@ class LiveAgent:
             self.metrics.usage.add(ev.usage)
         elif ev.kind == "error":
             self.metrics.errors.append(ev.text[:200])
+
+    def _note_said(self, text: str, final: bool) -> None:
+        if not text.strip():
+            return
+        if self.said and not self._new_words:
+            self.said.pop()  # the same sentence, further along
+        self.said = [*self.said, (self.s.clock.now(), text.strip())][-SAID_KEPT:]
+        self._new_words = final
+        self._words.set()
+
+    async def request(self) -> str:
+        """What the user said in the last minute, for the safety gate: the
+        model writes "press cmd+a", "press backspace" for "delete all my
+        notes", and only the user's words show what that does."""
+        with suppress(TimeoutError):
+            async with asyncio.timeout(SAID_WAIT_S):
+                await self._words.wait()
+        self._words.set()  # a cough has no words: wait for them once
+        since = self.s.clock.now() - SAID_FOR_S
+        return " / ".join(text[-300:] for t, text in self.said if t >= since)
 
     def _log_cut(self, why: str) -> None:
         """One line in brain.log for a reply that did not play to its end:

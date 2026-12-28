@@ -214,14 +214,13 @@ final class CommandBarController {
     /// at once, and a task it was doing by voice with it.
     func close() {
         guard let p = panel, !closing else { return }
-        if state.live {
+        if state.live || state.wantsLive {  // Hands-free or Live, or one that waits for consent
             if Self.busy(state.label) { state.stop() }
             state.setLive(false)
         } else if state.listening {  // push to talk, dropped half-way
             state.stopListening()
             state.stop()
         }
-        state.wantsLive = false  // nothing starts later for a pill that is gone
         keptOpen = false
         guard p.isVisible, moves(), let screen = p.screen else {
             rest()

@@ -1116,12 +1116,14 @@ class SessionBrain(Brain):
         await self.report_updates()
         return result
 
-    async def raw(self, lines, untasked=True):
+    async def raw(self, lines, untasked=True, said=""):
         """Run command lines the caller wrote (MCP act, Live act, Insert,
         Instant) through the gate and the client. `untasked`: no task text
         stands behind them, so a pixel line on no known element asks when the
         offline check scores it (gate.assess); Instant passes False, the
-        user's own spoken command at their pointer."""
+        user's own spoken command at their pointer. `said`: what the user
+        just told the Live model that wrote them. The gate reads it as it
+        reads a task's words, and `untasked` stays: it can only ask more."""
         frame = self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
@@ -1143,7 +1145,7 @@ class SessionBrain(Brain):
         commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
-        self.task = "Direct commands"
+        self.task = f"Direct commands. The user said: {said}" if said else "Direct commands"
         self._step_start_t = self.clock.now()  # a `wait` in this batch counts from its own lines
         # The gate names what a pixel click lands on from this table (a
         # password field, a Pay button), as in a model turn.

@@ -222,6 +222,21 @@ private final class PillMic: MicrophoneStreaming {
         #expect(CommandBarController.clicks(on: pill, pointer: nil, yields: false).ignores)
     }
 
+    /// Live with its own switch (Settings > Voice > Live Mode) beside Hands-free.
+    @Test func aDockClickStartsHandsFreeNotLiveAndCloseEndsEither() {
+        state.setLiveModeEnabled(true)
+        defer { state.setLiveModeEnabled(false) }
+        bar.openFromDock()
+        #expect(state.handsFree && !state.liveModeActive)
+        bar.close()
+        // Live waits for the user's word on its company: closing the pill takes that back.
+        bar.show()
+        state.setLiveMode(true)
+        #expect(state.wantsLive && state.liveModeActive)
+        bar.close()
+        #expect(!state.wantsLive && !state.liveModeActive && !state.live && mic.starts == 0)
+    }
+
     @Test func closeEndsPushToTalkToo() {
         bar.show()
         state.liveError = "Hands-free could not start."

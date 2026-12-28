@@ -288,7 +288,8 @@ final class AppState: ObservableObject {
 
     /// The Live model's voice plays only with Speak replies on (opt-in, off by
     /// default) and never in a quiet session.
-    var liveVoice: Bool { voiceOn && !quietSessions }
+    /// Live mode with its own switch always speaks: it is a conversation.
+    var liveVoice: Bool { (voiceOn || liveMode.chosen) && !quietSessions }
 
     var speechSettings: SpeechSettings {
         SpeechSettings(enabled: voiceOn, engine: voiceEngine, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
@@ -381,8 +382,11 @@ final class AppState: ObservableObject {
     private func resetVoiceRoute() {
         liveError = nil
         wantsLive = false
-        if handsFree || (live && offersHandsFree) { endLive(notify: true) }
+        if handsFree || (live && startsHandsFree) { endLive(notify: true) }
+        if !live { leaveLiveMode() }
     }
+    /// Live as a feature of its own, beside Hands-free (LiveMode.swift).
+    @Published var liveMode: LiveMode
     @Published var liveDetail: String?
     /// Why the last Live start failed, from the brain's live.state; shown
     /// under the Live switch until Live is turned on again.
@@ -587,6 +591,7 @@ final class AppState: ObservableObject {
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
         chatgptFast = d.bool(forKey: "chatgptFast")
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
+        liveMode = LiveMode(enabled: d.bool(forKey: LiveMode.settingKey))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
@@ -671,9 +676,9 @@ final class AppState: ObservableObject {
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive && !offersHandsFree ? liveSpec : nil,
+        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive && !startsHandsFree ? liveSpec : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
-                              voiceLocal: voiceStaysLocal, decider: deciderSpec,
+                              voiceLocal: voiceStaysLocal && !liveMode.chosen, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
                               baseURL: { self.brainBaseURL(vendor: $0) })
     }
@@ -718,7 +723,7 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal && !liveModeActive, memoryOn: companion.memoryEnabled)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -736,7 +741,8 @@ final class AppState: ObservableObject {
 
     /// A separate cloud push-to-talk setting still applies outside Hands-free.
     private var microphoneStaysLocal: Bool {
-        handsFree || voiceStaysLocal ||
+        if live && liveMode.chosen { return false }
+        return handsFree || voiceStaysLocal ||
             (offersHandsFree && session?.config.ownerToken != nil && brainReportsSpeech == "off")
     }
 
@@ -768,7 +774,8 @@ final class AppState: ObservableObject {
         needsDisclosure = false
         wantsLive = false
         if liveWanted {
-            setLive(true)  // connects too when needed
+            switchLive(true)  // connects too when needed
+            if !live && !wantsLive { leaveLiveMode() }  // no microphone
         } else if wanted || !pendingText.isEmpty || demo == .running {
             connect()
         }
@@ -1148,9 +1155,9 @@ final class AppState: ObservableObject {
             // A reconnect keeps Live on, unless the voice now stays on this Mac.
             if self.handsFree {
                 self.requestHandsFree(s)
-            } else if self.live && !self.offersHandsFree && !self.voiceKeptLocal && !self.voiceStaysLocal {
+            } else if self.live && !self.startsHandsFree && !self.liveKeptOut {
                 self.liveRan = false
-                s.startLive(provider: self.liveSpec)
+                s.startLive(provider: self.liveSpec, cloudVoice: self.liveMode.chosen)
             } else if self.live {
                 self.endLive(notify: false)
             }
@@ -1591,15 +1598,21 @@ final class AppState: ObservableObject {
     /// Hands-free uses on-device speech. Cloud Live streams to its model, which watches
     /// the screen and acts through the same safety gate and modes.
     func setLive(_ on: Bool) {
-        if on == live { return }
+        setLiveMode(false)  // the usual switch: Hands-free where it is offered
+        liveMode.usedLast = false
+        switchLive(on)
+    }
+
+    func switchLive(_ on: Bool) {
+        if on == live && !(wantsLive && !on) { return }
         liveError = nil
         if !on { wantsLive = false; endLive(notify: true); return }
-        if offersHandsFree { startHandsFree(); return }
+        if startsHandsFree { startHandsFree(); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceKeptLocal || voiceStaysLocal {
+        if liveKeptOut {
             wantsLive = false
-            notify(.liveRefused(model: LocalSpeechModel.named(speechModel), whisperServer: voiceLocal), state: .error)
+            notify(.liveRefused(model: liveMode.chosen ? nil : LocalSpeechModel.named(speechModel), whisperServer: voiceLocal), state: .error)
             return
         }
         // The Live model's company must be in what the user accepted; if it
@@ -1621,7 +1634,7 @@ final class AppState: ObservableObject {
         live = true
         liveDetail = "Starting"
         liveRan = false
-        if let session, status == .connected { session.startLive(provider: liveSpec) } else if status != .connecting { connect() }
+        if let session, status == .connected { session.startLive(provider: liveSpec, cloudVoice: liveMode.chosen) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
     }
 
@@ -1636,6 +1649,7 @@ final class AppState: ObservableObject {
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
+        leaveLiveMode()
     }
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.

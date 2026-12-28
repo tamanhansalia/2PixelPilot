@@ -149,7 +149,7 @@ extension PopoverView {
         case .stopListening: state.live ? state.setLive(false) : state.stopListening()
         case .talk:
             // Hands-free where it is offered; once it has failed, push to talk still works.
-            if state.offersHandsFree, state.liveError == nil {
+            if state.offersHandsFree, state.liveError == nil || state.liveMode.usedLast {
                 state.setLive(true)
                 if state.live { state.returnFocus() }  // what is said is for the user's app
             } else {
@@ -183,7 +183,10 @@ extension PopoverView {
         .pickerStyle(.inline)
         Divider()
         Toggle(state.offersHandsFree ? "Hands-free" : "Live",
-               isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
+               isOn: Binding(get: { state.usualLiveOn }, set: { state.setLive($0) }))
+        if state.offersLiveMode {
+            Toggle("Live", isOn: Binding(get: { state.liveModeActive }, set: { state.setLiveMode($0) }))
+        }
         Divider()
         Button("History…", action: openHistory)
         Button("Settings…", action: openSettings)
