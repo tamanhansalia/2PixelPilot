@@ -218,6 +218,11 @@ final class AppState: ObservableObject {
             captureChanged(oldValue != drawingsVisible)
         }
     }
+    /// Written answers stay until the user closes them (off: they close by
+    /// themselves once there was time to read them).
+    @Published var answersStay: Bool {
+        didSet { defaults.set(answersStay, forKey: "answersStay"); overlay.drawing.store.setAnswersStay(answersStay) }
+    }
     @Published var cursorSpeed: Theme.Buddy.Speed {
         didSet { defaults.set(cursorSpeed.rawValue, forKey: "cursorSpeed"); Theme.Buddy.speed = cursorSpeed }
     }
@@ -345,6 +350,9 @@ final class AppState: ObservableObject {
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
     @Published var answerIsProblem = false
+    /// The last answer written on a card: its card closes, this stays for Show and Copy.
+    @Published var lastAnswer: String?
+    @Published var lastAnswerCopied = false
     /// Tries the brain again by itself after the connection drops.
     let reconnectPolicy = ReconnectPolicy()
     /// The try in progress after a drop; 0 when connected or not recovering.
@@ -583,6 +591,7 @@ final class AppState: ObservableObject {
         hidePasswordManagers = d.object(forKey: "hidePasswordManagers") as? Bool ?? true
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
+        answersStay = d.object(forKey: "answersStay") as? Bool ?? false
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
         onboarded = d.bool(forKey: "onboarded")
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
@@ -620,6 +629,11 @@ final class AppState: ObservableObject {
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
+        overlay.drawing.store.setAnswersStay(answersStay)
+        overlay.drawing.store.onAnswer = { [weak self] text in
+            guard let self, self.forcedMode == nil else { return }  // the first-run dry run shows its own result
+            (self.lastAnswer, self.lastAnswerCopied) = (text, false)
+        }
         retireUnfinishedTasks()  // tasks left running at the last quit: the brain that ran them is gone
     }
 
@@ -1750,6 +1764,14 @@ final class AppState: ObservableObject {
     func copyAnswer() {
         guard let answer else { return }
         answerNote = AnswerActions.copy(answer, to: pasteboard) ? "Copied" : "Could not copy"
+    }
+
+    /// The last written answer: on screen again, or on the clipboard.
+    func showLastAnswer() { overlay.drawing.store.showLastAnswer() }
+
+    func copyLastAnswer() {
+        guard let lastAnswer else { return }
+        lastAnswerCopied = AnswerActions.copy(lastAnswer, to: pasteboard)
     }
 
     /// Type the answer into the focused field of the app the user was in.

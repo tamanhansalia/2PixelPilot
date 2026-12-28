@@ -54,6 +54,10 @@ enum AppRender {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.popover))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
         }))
+        shots.append(("popover-last-answer", {
+            state.lastAnswer = "The meeting is at 3 pm."
+            return AnyView(PopoverView(state: state).background(P.surface))
+        }))
         shots.append(("history", { AnyView(HistoryView(state: state)) }))
         // The command bar, last: its states change the sample. At rest, with a
         // request typed, a task running, an answer, and a failure.
@@ -62,6 +66,7 @@ enum AppRender {
         func bar(_ set: @escaping () -> Void) -> () -> AnyView {
             {
                 (state.tasks, state.draft, state.answer, state.answerIsProblem, state.memoryNotice) = ([], "", nil, false, nil)
+                state.lastAnswer = nil
                 set()
                 return AnyView(PopoverView(state: state, compact: true).background(P.surfaceSunken))
             }
@@ -74,9 +79,13 @@ enum AppRender {
             state.answer = "Task stopped: Confirmation timed out. Try again, or pick a faster model."
             state.answerIsProblem = true
         }))
+        shots.append(("bar-last-answer", bar {  // at rest, with a real model
+            (state.provider, state.model, state.label) = ("OpenAI", "gpt-6-luna", .idle)
+            state.lastAnswer = "The meeting is at 3 pm."
+        }))
         for (name, make) in shots {
             for dark in [false, true] {
-                let titled = name != "popover" && !name.hasPrefix("bar")
+                let titled = !name.hasPrefix("popover") && !name.hasPrefix("bar")
                 ok = write(snapshot(make(), dark: dark, titled: titled), name: name, dark: dark, to: out) && ok
             }
         }

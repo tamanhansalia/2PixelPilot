@@ -59,7 +59,7 @@ enum SettingsSearch {
 
     static let index: [Hit] = names(.general, [
         "Open at login", "Check for updates daily", "Show the companion", "Follow my cursor when idle", "Pointer speed",
-        "Let 2PixelPilot draw on my screen", "Let the model see its drawings", "Keyboard shortcuts", "Talk (hold)",
+        "Let 2PixelPilot draw on my screen", "Let the model see its drawings", "Written answers", "Keyboard shortcuts", "Talk (hold)",
         "Open the command box", "Stop everything", "Confirm / cancel", "Diagnostic report", "First-run setup",
         "Version", "Credits",
     ]) + names(.models, [

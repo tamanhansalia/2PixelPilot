@@ -444,6 +444,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             m.addItem(.separator())
         }
+        if state.lastAnswer != nil {
+            let show = NSMenuItem(title: "Show Last Answer", action: #selector(showLastAnswer), keyEquivalent: "")
+            show.isEnabled = state.drawingOn
+            let copy = NSMenuItem(title: "Copy Last Answer", action: #selector(copyLastAnswer), keyEquivalent: "")
+            for item in [show, copy] {
+                item.target = self
+                m.addItem(item)
+            }
+            m.addItem(.separator())
+        }
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)
@@ -453,6 +463,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc func openSettingsWindow() { show("settings") }
     @objc func openHistoryWindow() { show("history") }
+    @objc func showLastAnswer() { state.showLastAnswer() }
+    @objc func copyLastAnswer() { state.copyLastAnswer() }
     @objc func openCommandBoxAction() { openCommandBox() }
     @objc func stopAction() { state.stop() }
 

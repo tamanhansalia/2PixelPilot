@@ -192,6 +192,11 @@ extension PopoverView {
             Toggle("Live", isOn: Binding(get: { state.liveModeActive }, set: { state.setLiveMode($0) }))
         }
         Divider()
+        if state.lastAnswer != nil {
+            Button("Show Last Answer") { state.showLastAnswer() }.disabled(!state.drawingOn)
+            Button("Copy Last Answer") { state.copyLastAnswer() }
+            Divider()
+        }
         Button("History…", action: openHistory)
         Button("Settings…", action: openSettings)
         Divider()
@@ -205,13 +210,21 @@ extension PopoverView {
     private var barLiveError: String? { state.live || state.liveError == state.answer ? nil : state.liveError }
 
     var barHasCards: Bool {
-        hasNotices || barLiveError != nil || state.answer != nil || state.memoryNotice != nil
+        hasNotices || barLiveError != nil || state.answer != nil || state.memoryNotice != nil || barLastAnswer
+    }
+
+    /// The last written answer has a line under the row while the pill is at
+    /// rest. Not while it listens or works: the pill stays small over the
+    /// user's app then, and the right-click menu has it.
+    var barLastAnswer: Bool {
+        state.lastAnswer != nil && state.answer == nil && !state.live && !state.listening && !barWorking
     }
 
     var barCards: some View {
         VStack(alignment: .leading, spacing: 9) {
             barNotice
             if let a = state.answer { barAnswer(a) }
+            if barLastAnswer { lastAnswerRow }
             if let n = state.memoryNotice { memoryRow(n) }
         }
         .font(.system(size: 12))

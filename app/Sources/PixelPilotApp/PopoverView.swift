@@ -356,6 +356,9 @@ struct PopoverView: View {
             if let a = state.answer {
                 Divider()
                 answerCard(a).padding(16)
+            } else if state.lastAnswer != nil {
+                Divider()
+                lastAnswerRow.padding(.horizontal, 16).padding(.vertical, 10)
             }
             if let n = state.memoryNotice {
                 Divider()
@@ -394,6 +397,21 @@ struct PopoverView: View {
                 if let note = state.answerNote { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
         }
+    }
+
+    /// The answer whose card has closed, in one line: on screen again, or copied.
+    var lastAnswerRow: some View {
+        HStack(spacing: 6) {
+            Text("Last answer").foregroundStyle(.secondary).lineLimit(1).help(state.lastAnswer ?? "")
+            Spacer(minLength: 0)
+            Button("Show") { state.showLastAnswer() }
+                .disabled(!state.drawingOn)
+                .accessibilityLabel("Show the last answer")
+            Button(state.lastAnswerCopied ? "Copied" : "Copy") { state.copyLastAnswer() }
+                .accessibilityLabel(state.lastAnswerCopied ? "Copied the last answer" : "Copy the last answer")
+        }
+        .controlSize(.small)
+        .accessibilityElement(children: .contain)
     }
 
     /// 2PixelPilot saved something about the user: what it is, and a way back.

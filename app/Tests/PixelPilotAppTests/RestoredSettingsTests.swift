@@ -24,6 +24,7 @@ import Testing
         d.set(false, forKey: "hidePasswordManagers")
         d.set(false, forKey: "drawingsVisible")
         d.set("fast", forKey: "cursorSpeed")
+        d.set(true, forKey: "answersStay")
         d.set(0.9, forKey: "voiceRate")
         let s = AppState(store: d)
         #expect(s.countdown == 7)
@@ -33,12 +34,14 @@ import Testing
         #expect(!s.hidePasswordManagers)
         #expect(!s.drawingsVisible)
         #expect(s.cursorSpeed == .fast)
+        #expect(s.answersStay && s.overlay.drawing.store.board.answersStay)
         #expect(s.voiceRate == 0.9)
     }
 
     @Test func defaultsAreTheSafeOnes() {
         let s = AppState(store: store())
         #expect(s.countdown == 20 && s.hidePasswordManagers && !s.letModelSeePixelPilot && s.drawingsVisible)
+        #expect(!s.answersStay)  // written answers close by themselves
     }
 
     @Test func livePickedInSettingsWinsOverTheAutomaticChoice() {

@@ -240,6 +240,16 @@ struct SettingsView: View {
                     Text("On: the drawings are in the screenshots, so the model can check where it drew. Private mode never includes them.")
                 }
                 .disabled(!state.drawingOn)
+                Picker(selection: $state.answersStay) {
+                    Text("Close by themselves").tag(false)
+                    Text("Stay until I close them").tag(true)
+                } label: {
+                    Text("Written answers")
+                    Text(state.answersStay
+                        ? "The next answer takes the last one’s place, unless you pinned it."
+                        : "After \(Int(AnswerTime.shortest)) to \(Int(AnswerTime.longest)) seconds, by length. One waits while the pointer is on it or it is read aloud; its pin keeps it open.")
+                }
+                .disabled(!state.drawingOn)
             } header: { Text("Drawing on Screen") }
             shortcutsSection
             Section {
