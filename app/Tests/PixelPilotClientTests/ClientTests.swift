@@ -750,7 +750,7 @@ import Testing
             let ex = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
             var asked = 0
             ex.clickLands = { x, y in
-                #expect(x == 200 && y == 200)
+                #expect(abs(x - 200) < 1 && abs(y - 200) < 1)  // the middle of the pixel
                 asked += 1
                 return lands
             }
