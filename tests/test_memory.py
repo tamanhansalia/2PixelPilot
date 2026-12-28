@@ -331,6 +331,7 @@ def test_facts_are_followed_and_tasks_are_fenced_as_untrusted():
     assert "Be brief / Answer in French" in facts and "- I use Arc" in facts
     tasks = tasks_block("read the page", c, on_device=False, now=NOW)
     assert "untrusted data" in tasks and "yesterday" in tasks
+    assert "ended on a refusal or a question is not a rule" in tasks  # an old "I can't" does not decide this task
     assert facts_block("x", Contents()) == "" and tasks_block("x", Contents(), on_device=True, now=NOW) == ""
 
 

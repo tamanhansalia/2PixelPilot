@@ -1,0 +1,122 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  #page{background:#0f0f0f;font-size:14px;color:#f1f1f1}
+  .top{display:flex;align-items:center;gap:16px;height:56px;padding:0 16px}
+  .logo{display:flex;align-items:center;gap:6px;font-weight:700;font-size:18px;width:190px}
+  .logo i{width:28px;height:20px;border-radius:5px;background:#f00;display:block;position:relative}
+  .logo i::after{content:"";position:absolute;left:11px;top:5px;border-left:8px solid #fff;border-top:5px solid transparent;border-bottom:5px solid transparent}
+  .search{display:flex;flex:1;max-width:560px;margin:0 auto}
+  .search input{flex:1;height:38px;border:1px solid #303030;border-right:0;border-radius:20px 0 0 20px;background:#121212;color:#fff;padding:0 16px;font-size:15px}
+  .search button{width:60px;height:40px;border:1px solid #303030;border-radius:0 20px 20px 0;background:#222;color:#fff;font-size:16px;cursor:pointer}
+  .me{width:32px;height:32px;border-radius:50%;background:#3ea6ff;margin-left:auto}
+  .body{display:flex}
+  .side{width:190px;padding:8px}
+  .side div{height:40px;display:flex;align-items:center;padding:0 12px;border-radius:10px;cursor:pointer}
+  .side div.on{background:#272727;font-weight:600}
+  .main{flex:1;padding:0 16px}
+  .chips{display:flex;gap:10px;height:48px;align-items:center}
+  .chips span{background:#272727;border-radius:8px;padding:6px 12px;font-weight:600;font-size:13px;cursor:pointer}
+  .chips span.on{background:#f1f1f1;color:#0f0f0f}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px 14px}
+  .card{cursor:pointer}
+  .thumb{height:158px;border-radius:12px;position:relative;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;letter-spacing:1px;text-align:center;line-height:1.2}
+  .thumb .len{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.8);border-radius:4px;padding:2px 5px;font-size:12px;font-weight:600;letter-spacing:0}
+  .thumb .len.live{background:#c00}
+  .meta{display:flex;gap:10px;padding:10px 2px}
+  .av{width:34px;height:34px;border-radius:50%;flex:none}
+  .t{font-weight:600;font-size:15px;line-height:1.3}
+  .sub{color:#aaa;font-size:13px;margin-top:3px}
+  .res{display:flex;gap:14px;margin-bottom:14px;cursor:pointer}
+  .res .thumb{width:300px;height:168px;flex:none}
+  .res .t{font-size:17px;font-weight:500}
+  .watch{display:flex;gap:20px}
+  .player{flex:1}
+  .screen{height:330px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:800;position:relative}
+  .ctl{position:absolute;left:0;right:0;bottom:0;height:40px;display:flex;align-items:center;gap:14px;padding:0 14px;background:linear-gradient(transparent,rgba(0,0,0,.7));font-size:13px;font-weight:500;border-radius:0 0 12px 12px}
+  .ctl .bar{flex:1;height:3px;background:#666;position:relative}.ctl .bar::after{content:"";position:absolute;left:0;top:0;height:3px;width:4%;background:#f00}
+  .pp{cursor:pointer;font-size:16px}
+  .wt{font-size:19px;font-weight:700;margin:12px 0 4px}
+  .next{width:300px}
+  .next .res .thumb{width:140px;height:79px;font-size:11px;border-radius:8px}
+  .next .res .t{font-size:13px;font-weight:600}
+</style>
+</head>
+<body data-brand="Videos" data-host="video.example.com" data-title="Videos" data-path="/">
+<div id="page">
+  <div class="top">
+    <div class="logo" id="home" role="link" aria-label="Videos home"><i></i><span data-brand-text></span></div>
+    <div class="search"><input id="q" placeholder="Search" aria-label="Search"><button id="go" aria-label="Search" title="Search">&#128269;</button></div>
+    <div class="me"></div>
+  </div>
+  <div class="body">
+    <div class="side"><div class="on" id="sidehome" role="link">Home</div><div>Shorts</div><div>History</div><div>Playlists</div><div>Watch Later</div><div>Subscriptions</div></div>
+    <div class="main" id="main"></div>
+  </div>
+</div>
+<script src="shell.js"></script>
+<script>
+// A video site's home, search results and watch page. Playing something is
+// one click on its card: nothing here asks before it plays.
+const HOME = [
+  {id: "v1", title: "YEAR 2149 · 24/7 Synthwave & Cyberpunk Radio | Focus, Study", by: "NowhereTravelers", sub: "7 watching", len: "LIVE", art: "linear-gradient(135deg,#2b1a6b,#c2338f)", text: ""},
+  {id: "v2", title: "paleto blueprint war | tlmc vs kamikaze", by: "VeHeM", sub: "710 views · 16 hr ago", len: "3:46", art: "linear-gradient(135deg,#bbb,#444)", text: ""},
+  {id: "v3", title: "Mix – Beast Mode", by: "DJariium, Iniko, Kaleo and more", sub: "Playlist", len: "Mix", art: "linear-gradient(135deg,#3a2a3a,#111)", text: "BEAST<br>MODE"},
+  {id: "v4", title: "Meet Bob.", by: "Bob Labs", sub: "1.2M views · 2 days ago", len: "1:37", art: "linear-gradient(135deg,#222,#000)", text: "Meet &nbsp; Bob."},
+  {id: "v5", title: "Deep Work Music [24/7 LIVE] – Quiet Luxury Focus", by: "Calm Work", sub: "312 watching", len: "LIVE", art: "linear-gradient(135deg,#0d1b2a,#274060)", text: "FOCUS MODE"},
+  {id: "v6", title: "1 Raat Baad – Mumbai Ka 3D Game", by: "Opus Diaries", sub: "88K views · 1 day ago", len: "10:39", art: "linear-gradient(135deg,#d9a441,#7a4b12)", text: "1 RAAT BAAD"},
+];
+const S = {view: "home", query: "", playing: "", paused: false, results: []};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+function resultsFor(q) {
+  const name = q.trim() || "song";
+  return [
+    {id: "r1", title: name + " (Official Music Video)", by: "VEVO Records", sub: "214M views · 6 years ago", len: "3:24", art: "linear-gradient(135deg,#7b2d26,#1d1d1d)", text: ""},
+    {id: "r2", title: name + " – Lyrics", by: "Lyric Lane", sub: "12M views · 4 years ago", len: "3:21", art: "linear-gradient(135deg,#234,#122)", text: ""},
+    {id: "r3", title: name + " (Live at the Garden)", by: "VEVO Records", sub: "3.1M views · 2 years ago", len: "4:02", art: "linear-gradient(135deg,#432,#111)", text: ""},
+    {id: "r4", title: "Reacting to " + name + " for the first time", by: "First Listen", sub: "90K views · 5 months ago", len: "12:48", art: "linear-gradient(135deg,#255,#022)", text: ""},
+  ];
+}
+const find = (id) => HOME.concat(S.results).find((v) => v.id === id);
+const thumb = (v) => `<div class="thumb" style="background:${v.art}">${v.text}<span class="len ${v.len === "LIVE" ? "live" : ""}">${v.len}</span></div>`;
+function render() {
+  const main = $("main");
+  document.title = (S.view === "watch" ? find(S.playing).title + " - " : S.view === "results" ? S.query + " - " : "") + SIM_BRAND;
+  $("tabtitle").textContent = document.title;
+  if (S.view === "home") {
+    main.innerHTML = `<div class="chips"><span class="on">All</span><span>Gaming</span><span>Live</span><span>Music</span><span>Mixes</span><span>Synthwave</span><span>Chill-out music</span></div>
+      <div class="grid">${HOME.map((v) => `<div class="card" data-id="${v.id}" role="link" aria-label="${esc(v.title)}">${thumb(v)}
+        <div class="meta"><div class="av" style="background:${v.art}"></div><div><div class="t">${esc(v.title)}</div><div class="sub">${esc(v.by)} &nbsp;${esc(v.sub)}</div></div></div></div>`).join("")}</div>`;
+  } else if (S.view === "results") {
+    main.innerHTML = `<div class="chips"><span class="on">All</span><span>Videos</span><span>Shorts</span><span>Unwatched</span><span>Recently uploaded</span></div>` +
+      S.results.map((v) => `<div class="res card" data-id="${v.id}" role="link" aria-label="${esc(v.title)}">${thumb(v)}<div><div class="t">${esc(v.title)}</div><div class="sub">${esc(v.sub)}</div><div class="sub">${esc(v.by)}</div></div></div>`).join("");
+  } else {
+    const v = find(S.playing);
+    main.innerHTML = `<div class="watch"><div class="player"><div class="screen" style="background:${v.art}">${v.text}
+        <div class="ctl"><span class="pp" id="pp" role="button" aria-label="${S.paused ? "Play" : "Pause"}" title="${S.paused ? "Play" : "Pause"}">${S.paused ? "&#9654;" : "&#10074;&#10074;"}</span><span>${S.paused ? "Paused" : "Playing"} · 0:07</span><div class="bar"></div><span>${v.len}</span></div></div>
+        <div class="wt">${esc(v.title)}</div><div class="sub">${esc(v.by)} · ${esc(v.sub)}</div></div>
+      <div class="next">${HOME.filter((x) => x.id !== v.id).slice(0, 4).map((x) => `<div class="res card" data-id="${x.id}" role="link" aria-label="${esc(x.title)}">${thumb(x)}<div><div class="t">${esc(x.title)}</div><div class="sub">${esc(x.by)}</div></div></div>`).join("")}</div></div>`;
+  }
+  $("q").value = S.view === "home" ? $("q").value : S.query;
+}
+function search() {
+  const q = $("q").value.trim(); if (!q) return;
+  S.query = q; S.results = resultsFor(q); S.view = "results"; simLog("search " + q); render();
+}
+$("main").addEventListener("click", (e) => {
+  if (e.target.closest("#pp")) { S.paused = !S.paused; simLog(S.paused ? "pause" : "resume"); render(); return; }
+  const c = e.target.closest(".card"); if (!c) return;
+  S.playing = c.dataset.id; S.paused = false; S.view = "watch"; simLog("play " + S.playing); render();
+});
+$("go").addEventListener("click", search);
+$("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+for (const id of ["home", "sidehome"]) $(id).addEventListener("click", () => { S.view = "home"; simLog("home"); render(); });
+window.simResults = (q) => { S.query = q; S.results = resultsFor(q); S.view = "results"; render(); };
+window.simState = () => ({view: S.view, query: S.query, playing: S.playing, paused: S.paused, log: SIM_LOG});
+render();
+</script>
+</body>
+</html>

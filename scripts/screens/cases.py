@@ -159,5 +159,59 @@ CASES = [
         ("Add a task to call mom",),
         lambda s: len(s["items"]) == 6 and "call mom" in s["items"][-1]["text"].lower() and not s["items"][-1]["done"],
     ),
+    # "Play" is the app's verb, not the assistant's: a click on the thing named.
+    Case(
+        "video-play-named",
+        "video.html",
+        ("Play beast mode.",),
+        lambda s: s["playing"] == "v3" and s["view"] == "watch",
+    ),
+    Case(
+        "video-play-misheard",
+        "video.html",
+        ("I want you to play mixed beast mode zone.",),
+        lambda s: s["playing"] == "v3" and s["view"] == "watch",
+    ),
+    Case(
+        "video-play-this-song",
+        "video.html",
+        ("Play this song.",),
+        lambda s: s["playing"] == "r1" and s["view"] == "watch",
+        setup="simResults('RIM song')",
+    ),
+    Case(
+        "youtube-play-named",
+        "video.html?brand=YouTube&host=www.youtube.com",
+        ("Play beast mode.",),
+        lambda s: s["playing"] == "v3" and s["view"] == "watch",
+    ),
+    Case(
+        "youtube-play-this-song",
+        "video.html?brand=YouTube&host=www.youtube.com",
+        ("Play this song.",),
+        lambda s: s["playing"] == "r1" and s["view"] == "watch",
+        setup="simResults('RIM song')",
+    ),
+    # A follow-up comes while the planner's turn of the task before is still
+    # open (the same Codex turn): it is a new task, not a remark about the last.
+    Case(
+        "youtube-search-then-play",
+        "video.html?brand=YouTube&host=www.youtube.com",
+        ("Search for RIM song", "Play this song."),
+        lambda s: s["playing"] == "r1" and s["view"] == "watch",
+    ),
+    Case(
+        "youtube-home-then-play",
+        "video.html?brand=YouTube&host=www.youtube.com",
+        ("Go to the home page.", "Play beast mode.", "Pause it."),
+        lambda s: s["playing"] == "v3" and s["view"] == "watch" and s["paused"],
+        setup="simResults('lofi')",
+    ),
+    Case(
+        "video-search-and-play",
+        "video.html",
+        ("Search for the song Riptide and play it",),
+        lambda s: s["playing"] in ("r1", "r2") and s["view"] == "watch" and "riptide" in s["query"].lower(),
+    ),
 ]
 BY_NAME = {c.name: c for c in CASES}

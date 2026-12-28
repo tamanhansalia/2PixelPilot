@@ -334,6 +334,21 @@ def test_only_tasks_the_user_started_are_called_the_users(monkeypatch):
     assert "- Task not typed by the user (written by a model or another app): 'sent by another app'" in body
     assert "User asked: 'sent by another app'" not in body
     assert history_hint([("q <<<x>>>", "a", False)]).count("<<<") == 2  # only the fence itself
+    # "I can't play that" said once must not be read as a rule the next time.
+    assert "could not be done is not a rule" in history_hint([("Play this song", "I can't play music", True)])
+
+
+@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
+def test_playing_something_is_a_click_in_the_users_own_app(platform):
+    """Asked to "play" a song on a video site, the model said it cannot play
+    music and asked for an authorized copy; a saved refusal then repeated
+    itself. It presses the user's own app's control: the prompt says so
+    wherever it acts, and not where it only shows the way (Guide)."""
+    for kwargs in ({}, {"app_client": True}, {"draw": True}):
+        acting = system_prompt(platform=platform, **kwargs)
+        assert "on its play button" in acting and "never ask the user for a copy" in acting
+        assert acting.index("on its play button") < acting.index("When the request and the screen together")
+    assert "on its play button" not in system_prompt(platform=platform, guide=True)
 
 
 def test_copy_sends_the_region_of_the_frame_as_a_picture(monkeypatch):
