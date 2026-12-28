@@ -248,6 +248,12 @@ import Testing
         #expect(Polyline.point([.zero, CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 10)], at: 0.75) == CGPoint(x: 10, y: 5))
         #expect(Polyline.duration([.zero, CGPoint(x: 700, y: 0)], speed: 700) == 1)
         #expect(Polyline.duration([.zero, CGPoint(x: 1, y: 0)], speed: 700) == 0.2)
+        // What is left of a way: where it is now, then the corners still ahead.
+        let way = [CGPoint.zero, CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 10)]
+        #expect(Polyline.rest(way, from: 0.25) == [CGPoint(x: 5, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 10)])
+        #expect(Polyline.rest(way, from: 0.75) == [CGPoint(x: 10, y: 5), CGPoint(x: 10, y: 10)])
+        #expect(Polyline.rest(way, from: -1) == way && Polyline.rest(way, from: 2) == [CGPoint(x: 10, y: 10)])
+        #expect(Polyline.rest([], from: 0.5).isEmpty && Polyline.rest([CGPoint(x: 3, y: 4)], from: 0.5) == [CGPoint(x: 3, y: 4)])
     }
 
     @Test func cardsStayOnTheDisplay() {

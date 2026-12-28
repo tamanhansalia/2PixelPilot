@@ -206,6 +206,25 @@ public enum Polyline {
         return pts.last
     }
 
+    /// What is left of the way from `fraction` (0...1) on: that point, then
+    /// every corner still ahead.
+    public static func rest(_ pts: [CGPoint], from fraction: Double) -> [CGPoint] {
+        guard let last = pts.last else { return [] }
+        let total = length(pts)
+        guard total > 0 else { return [last] }
+        var left = min(max(fraction, 0), 1) * total
+        for (i, (a, b)) in zip(pts, pts.dropFirst()).enumerated() {
+            let d = hypot(b.x - a.x, b.y - a.y)
+            if left <= d {
+                let k = d == 0 ? 0 : left / d
+                let here = CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)
+                return (here == b ? [] : [here]) + pts[(i + 1)...]
+            }
+            left -= d
+        }
+        return [last]
+    }
+
     /// How long ink takes to draw at `speed` points per second (0.2-6 s).
     public static func duration(_ pts: [CGPoint], speed: Double) -> Double {
         min(max(length(pts) / max(speed, 1), 0.2), 6)

@@ -212,6 +212,20 @@ import Testing
         #expect(abs(b.pose.tip.x - 300) < 2)
     }
 
+    /// The next line acts somewhere else before the pen has set off: the
+    /// companion lands there and stays, instead of going back to the ink.
+    @Test func aFlightTakesTheCompanionOffThePen() {
+        guard !Theme.Motion.reduce else { return }
+        let b = BuddyModel()
+        b.set(state: .working)
+        b.trace([CGPoint(x: 100, y: 100), CGPoint(x: 700, y: 100)], duration: 3)
+        let click = CGPoint(x: 400, y: 600)
+        b.fly(to: click)
+        let t = BuddyModel.now
+        for i in 0...480 { b.advance(pointer: .zero, now: t + Double(i) / 60) }
+        #expect(hypot(b.pose.tip.x - click.x, b.pose.tip.y - click.y) < 0.5, "it went back to the ink: \(b.pose.tip)")
+    }
+
     @Test func drawLayerRendersOffscreen() throws {
         // The same view the panels use, rendered without a window (as the screenshots are).
         let items = [

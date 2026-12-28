@@ -262,7 +262,7 @@ public final class BuddyModel: ObservableObject {
     public func clearInk() {
         if !ink.isEmpty { ink.removeAll() }
         holdUntil = nil
-        tracePath = nil
+        if lead?.ink == true { lead = nil }
     }
 
     /// While set and in the future, the companion stays where it landed
@@ -316,6 +316,7 @@ public final class BuddyModel: ObservableObject {
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
     public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
         let t = Self.now
+        lead = nil  // a pen or a drag it was following would pull it back when this flight lands
         holdUntil = nil
         previewing = false
         flightRipples = true
@@ -338,12 +339,84 @@ public final class BuddyModel: ObservableObject {
         fly(to: first)
         let t = Self.now
         let begin = (flight.map { $0.startTime + $0.duration } ?? t) + 0.05
-        tracePath = (points, begin, duration)
+        lead = Lead(points: points, start: begin, duration: duration, ink: true)
         holdUntil = begin + duration + 1.5
         return begin - t
     }
 
-    var tracePath: (points: [CGPoint], start: Double, duration: Double)?
+    /// A way the tip is led along at a steady pace, once it has landed on the
+    /// first point: the pen's ink, or a drag the pointer made.
+    struct Lead: Equatable {
+        var points: [CGPoint]
+        /// When it sets off.
+        var start: Double
+        var duration: Double
+        /// The pen's (`clear` takes it away); else the pointer's own drag.
+        var ink = false
+
+        func finished(at t: Double) -> Bool { t >= start + duration }
+        func point(at t: Double) -> CGPoint? {
+            finished(at: t) ? points.last : Polyline.point(points, at: (t - start) / max(duration, 0.01))
+        }
+        /// What is left of it at `t`: where the tip is, then every corner still ahead.
+        func rest(at t: Double) -> [CGPoint] { Polyline.rest(points, from: (t - start) / max(duration, 0.01)) }
+    }
+
+    var lead: Lead?
+
+    /// The pause where the button went down, before the companion sets off along the drag.
+    static let pressDwell = 0.05
+
+    /// A `drag` line: the pointer pressed at `from`, went to `to` and stays
+    /// there. The companion flies to `from` as for a click, then goes along
+    /// the drag and stops on `to`: on the pointer, not where the drag began.
+    /// Reduce Motion: it jumps to `to`.
+    public func drag(from: CGPoint, to: CGPoint) {
+        if Theme.Motion.reduce { fly(to: to); return }
+        let t = Self.now
+        var lands = t
+        if flight == nil, lead == nil, hypot(pose.tip.x - from.x, pose.tip.y - from.y) < 1 {
+            // Already there (the gate's preview landed, or the last stroke ended here).
+            holdUntil = nil
+            previewing = false
+            clickRipple(at: from)
+        } else if let f = flight, f.end == from, !f.finished(at: t) {
+            // Already on its way there (the gate's preview): that flight lands as the press.
+            lead = nil
+            holdUntil = nil
+            previewing = false
+            flightRipples = true
+            lands = f.startTime + f.duration
+        } else {
+            fly(to: from)
+            if let f = flight { lands = f.startTime + f.duration }
+        }
+        lead = Lead(points: [from, to], start: lands + Self.pressDwell,
+                    duration: Theme.Buddy.dragDuration(hypot(to.x - from.x, to.y - from.y)))
+    }
+
+    /// A `move` with the button down: the pointer goes straight on to `point`.
+    /// The companion goes the same way, after whatever is left of the way it
+    /// is on, so a shape drawn corner by corner is followed corner by corner.
+    /// Reduce Motion: it jumps to `point`.
+    public func drag(to point: CGPoint) {
+        // With the pen it is not on the pointer: an ordinary flight.
+        if Theme.Motion.reduce || lead?.ink == true { fly(to: point); return }
+        let t = Self.now
+        holdUntil = nil
+        previewing = false
+        var way = [pose.tip], start = t
+        if let f = flight {
+            // Still flying to where the button went down.
+            way = lead?.points ?? [f.end]
+            start = f.startTime + f.duration + Self.pressDwell
+        } else if let l = lead {
+            way = l.rest(at: t)
+            start = max(t, l.start)
+        }
+        way.append(point)
+        lead = Lead(points: way, start: start, duration: Theme.Buddy.dragDuration(Polyline.length(way)))
+    }
 
     /// Async variant for the executor: returns once the Drop has landed.
     public func flyAndLand(to target: CGPoint) async {
@@ -366,14 +439,15 @@ public final class BuddyModel: ObservableObject {
         let lv = micLevel + (rawLevel - micLevel) * (1 - exp(-dt / tau))
         if abs(lv - micLevel) > 0.002 { micLevel = lv }
 
-        if let tr = tracePath, t >= tr.start, flight.map({ $0.finished(at: t) }) ?? true {
-            flight = nil  // landed on the pen's start
-            let done = t >= tr.start + tr.duration
-            p.tip = (done ? tr.points.last : Polyline.point(tr.points, at: (t - tr.start) / max(tr.duration, 0.01))) ?? p.tip
+        if let l = lead, t >= l.start, flight.map({ $0.finished(at: t) }) ?? true {
+            // The landing fell between two frames: a drag's press still gets its ring.
+            if let f = flight, !l.ink, flightRipples { clickRipple(at: f.end) }
+            flight = nil  // landed on the first point
+            p.tip = l.point(at: t) ?? p.tip
             p.trail = []
             p.tilt = 0
             p.scale = 1
-            if done { tracePath = nil }
+            if l.finished(at: t) { lead = nil }
         } else if let f = flight {
             let pz = f.pose(at: t)
             p.tip = pz.point
@@ -398,7 +472,7 @@ public final class BuddyModel: ObservableObject {
             p.trail = []
         }
         // Away on a task: its place beside the pointer stays marked.
-        let away = flight != nil || state == .working || state == .waiting || (holdUntil.map { t < $0 } ?? false)
+        let away = flight != nil || lead != nil || state == .working || state == .waiting || (holdUntil.map { t < $0 } ?? false)
         p.home = followPointer && away
             ? CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height) : nil
         // landing callbacks
