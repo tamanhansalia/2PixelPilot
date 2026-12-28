@@ -50,6 +50,21 @@ ANSWER_WORDS = 5
 HANGOVER_MS, ANSWER_HANGOVER_MS = 680, 500
 HOLD_SECONDS = 45
 
+# A request cut off by a pause ("I want to search the song and the name is"):
+# how much longer to listen for its other half, and for how many halves.
+REST_MS, MAX_RESTS = 1500, 3
+# Words no request ends on. The speech model also leaves the full stop off a
+# sentence that was cut short and writes one when it was finished ("Tell me
+# what this is."), so both must hold (`unfinished`).
+_DANGLING = set(
+    "a an the my your our their and or but of for to from with into than because if called named titled".split()
+)
+_IS = {"is", "are", "was"}  # ... but "here it is" and "what this is" end on these
+_IS_AFTER = set("i it this that he she we you there they these those what who where which".split())
+# "Okay, now open" and nothing after it. "Leave it open" is a whole request.
+_NO_OBJECT = re.compile(r"(?:^|\b(?:to|you|here|okay|ok|now|please|and|then)[,.\s]+)(?:open|type)$", re.I)
+_HESITATION = set("ah eh er erm hm hmm mhm mm uh uhm um".split())
+
 SPEECH_HINT = (
     "This task was spoken and written down by speech recognition on this computer, so words may be misheard "
     '(for example "NewTeb" for "new tab", or a name written by its sound). Read it by how it sounds and by '
@@ -95,6 +110,40 @@ def command(text: str) -> str:
     return text
 
 
+def unfinished(text: str) -> bool:
+    """Was this request cut off by a pause, so its other half is still to come?
+
+    Only when the speech model wrote no full stop and the last word is one a
+    request cannot end on. Everything else is a whole request and starts at
+    once, as before: a wrong yes here costs REST_MS, a wrong no nothing new."""
+    text = clean_transcript(text)
+    if not text or text[-1] in ".!?…":
+        return False
+    intent = instant.match(text)
+    if intent is not None and intent.kind not in ("open", "type"):
+        return False  # "press a"
+    said = _words(text)
+    if not said:
+        return False
+    if said[-1] in _IS:
+        return len(said) > 1 and said[-2] not in _IS_AFTER
+    return said[-1] in _DANGLING or bool(_NO_OBJECT.search(text))
+
+
+def joined(before: str, heard: str) -> str:
+    """An unfinished request and what was said next, as one request. Words
+    that start nothing by themselves ("me", "right", "all") can finish a
+    sentence, a "hmm" cannot. Someone who starts the sentence over ("I want
+    to search the ... I want to search the song Riptide") said it once."""
+    more = clean_transcript(heard)
+    said = _words(more)
+    if all(w in _HESITATION for w in said):
+        return before
+    if len(said) > 2 and said[:2] == _words(before)[:2]:
+        return more
+    return f"{before} {more}"
+
+
 def note(line: str) -> None:
     """One line in brain.log. Never the words heard: only what was done with them."""
     print(f"Hands-free: {line}", file=sys.stderr, flush=True)
@@ -134,6 +183,13 @@ class HandsFree:
         self.pending: Phrase | None = None
         self.held = ""
         self.expiry: asyncio.TimerHandle | None = None
+        # A request cut off by a pause: its words so far, whether a task ran
+        # when they were said, how many times it waited, and until when.
+        self.partial = ""
+        self.partial_busy = False
+        self.rests = 0
+        self.rest: asyncio.TimerHandle | None = None
+        self.english = (getattr(session.cfg, "stt_language", "") or "en").lower().startswith("en")
         self.reminder: asyncio.Task | None = None
         local_speech.preload(spec)
         note(f"listening with {spec} on this computer")
@@ -156,6 +212,7 @@ class HandsFree:
             self.early.feed(payload, self.vad.utterance)
         for event in events:
             if event.kind == "start":
+                self.stop_waiting()  # the other half may have begun; its end decides
                 self.busy, self.question = s.turn_busy(), s.asking
                 if not self.busy and not self.question:
                     s.prime_planner()  # someone began to talk: the request can find its turn open
@@ -169,6 +226,8 @@ class HandsFree:
                 if len(event.pcm) >= self.vad.max_utterance_s * RATE * 2:
                     if early:
                         early.cancel()
+                    if self.partial:
+                        self.wait_for_rest()
                     continue
                 if early:
                     early.feed(payload, event.pcm)
@@ -179,6 +238,65 @@ class HandsFree:
                 else:
                     # Never queue unbounded microphone audio behind a cold load.
                     self.pending = phrase
+
+    def stop_waiting(self):
+        if self.rest:
+            self.rest.cancel()
+            self.rest = None
+
+    def take_partial(self) -> tuple[str, bool]:
+        """The unfinished request, which is then no longer waiting."""
+        self.stop_waiting()
+        text, busy = self.partial, self.partial_busy
+        self.partial, self.partial_busy, self.rests = "", False, 0
+        return text, busy
+
+    def wait_for_rest(self):
+        self.stop_waiting()
+        self.rest = asyncio.get_running_loop().call_later(REST_MS / 1000, self.no_rest)
+
+    def no_rest(self):
+        """Nothing more was said: the request goes as it is, as it always did."""
+        self.rest = None
+        if not self.partial or not self.active():
+            return
+        if self.job is not None and not self.job.done():
+            self.wait_for_rest()  # a phrase is still being written down: it may be the other half
+            return
+        self.job = asyncio.create_task(self.submit_partial())
+
+    async def submit_partial(self):
+        text, busy = self.take_partial()
+        note("an unfinished request got no other half; sent as it is")
+        try:
+            if self.session.asking:
+                await self.hold(text)  # never lost to a question that came up meanwhile
+            else:
+                await self.submit(text, busy)
+        except Exception as exc:
+            await self.failed(exc)
+
+    async def failed(self, exc: Exception):
+        note(f"voice input failed ({type(exc).__name__})")
+        if self.session.live is self:
+            await self.session.live_stop(
+                reason="Hands-free stopped. Check the on-device speech model in Settings > Voice."
+            )
+
+    async def whole(self, heard: str, text: str, busy: bool) -> tuple[str, bool] | None:
+        """The request to submit for a phrase, joined to the unfinished one
+        before it; None while the rest of it is still awaited. `heard` is
+        what was said, `text` the request in it."""
+        rests = self.rests
+        if self.partial:
+            before, was_busy = self.take_partial()
+            text, busy = joined(before, heard), busy or was_busy
+        if rests >= MAX_RESTS or not self.english or not unfinished(text):
+            return text, busy
+        self.partial, self.partial_busy, self.rests = text, busy, rests + 1
+        note("the request sounds unfinished; listening for the rest")
+        await self.session.emit("live.transcript", role="user", text=f"{text} …", final=False)
+        return None
 
     def clear_held(self):
         self.held = ""
@@ -282,12 +400,14 @@ class HandsFree:
                     return
                 elif question or s.asking:
                     note("ignored a non-answer or an answer to an expired question")
-                elif text:
+                elif text or self.partial:
+                    busy = phrase.busy
                     # Decode an overlapping phrase before dispatching anything.
                     # Stop preempts the first command, even during model startup.
                     if self.pending:
                         following, self.pending = self.pending, None
-                        later = command(await self.decode(following))
+                        more = await self.decode(following)
+                        later = command(more)
                         if not self.active():
                             return
                         if is_stop(later):
@@ -295,21 +415,27 @@ class HandsFree:
                             if s.live is self:
                                 await s.live_stop()
                             return
-                        await self.submit(text, phrase.busy)
+                        if self.partial:
+                            before, was_busy = self.take_partial()
+                            text, busy = joined(before, heard), busy or was_busy
+                        if later and self.english and unfinished(text) and not following.question:
+                            text, later = joined(text, more), ""
+                        await self.submit(text, busy)
                         if later and not following.question and not s.asking:
                             await self.submit(later, True)
-                    else:
-                        await self.submit(text, phrase.busy)
+                    elif ready := await self.whole(heard, text, busy):
+                        await self.submit(*ready)
+                if self.partial and not self.rest and not self.vad.utterance():
+                    self.wait_for_rest()  # unless they are talking again already: that phrase's end decides
                 if self.pending is None:
                     return
                 phrase, self.pending = self.pending, None
         except Exception as exc:
-            note(f"voice input failed ({type(exc).__name__})")
-            if s.live is self:
-                await s.live_stop(reason="Hands-free stopped. Check the on-device speech model in Settings > Voice.")
+            await self.failed(exc)
 
     def cancel_tools(self):
         self.clear_held()
+        self.take_partial()
         for early in (self.early, self.decoding):
             if early:
                 early.cancel()
