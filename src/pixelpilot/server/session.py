@@ -2433,9 +2433,12 @@ class Session:
             if self.frames_held is not None:
                 # The last frame may be stale: nothing acts on it.
                 return [self.held_message()]
+            # Before the fresh frame: this may wait a moment for the words.
+            request = getattr(self.live, "request", None)
+            said = await request() if request else ""
             await self.fresh()
             try:
-                return await self.brain().raw(lines)
+                return await self.brain().raw(lines, said=said)
             finally:
                 await self.label("Listening")
 
