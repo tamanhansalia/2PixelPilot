@@ -520,41 +520,45 @@ struct SettingsView: View {
                     Text("Speak replies")
                     Text("Answers are always written on screen; this reads them out loud too.")
                 }
-                Picker("Voice engine", selection: $state.voiceEngine) {
-                    Text("On this Mac").tag(SpeechSettings.Engine.system)
-                    Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
+                Picker("Voice engine", selection: $state.replyVoice) {
+                    Text("On this Mac").tag(ReplyVoice.engine(.system))
+                    Text("OpenAI (cloud)").tag(ReplyVoice.engine(.openai))
+                    ForEach(LiveProviders.choices, id: \.spec) { c in Text(c.name).tag(ReplyVoice.live(c.spec)) }
                 }
                 .disabled(!state.voiceOn)
                 .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
-                Picker("Voice", selection: $state.voiceName) {
-                    Text("Default").tag("")
-                    if state.voiceEngine == .system {
-                        ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
-                    } else {
-                        ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
+                if state.picksLive { keyRow(liveChoice.company, account: liveChoice.keyAccount) }
+                if !state.picksLive {
+                    Picker("Voice", selection: $state.voiceName) {
+                        Text("Default").tag("")
+                        if state.voiceEngine == .system {
+                            ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
+                        } else {
+                            ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
+                        }
                     }
-                }
-                .disabled(!state.voiceOn)
-                if state.voiceOn, state.voiceEngine == .openai { keyRow("OpenAI", account: "OPENAI_API_KEY") }
-                LabeledContent("Rate") {
-                    HStack(spacing: 8) {
-                        Text("Slow").font(.callout).foregroundStyle(.secondary)
-                        Slider(value: $state.voiceRate, in: 0...1).frame(width: 170)
-                            .accessibilityLabel("Speech rate")
-                        Text("Fast").font(.callout).foregroundStyle(.secondary)
+                    .disabled(!state.voiceOn)
+                    if state.voiceOn, state.voiceEngine == .openai { keyRow("OpenAI", account: "OPENAI_API_KEY") }
+                    LabeledContent("Rate") {
+                        HStack(spacing: 8) {
+                            Text("Slow").font(.callout).foregroundStyle(.secondary)
+                            Slider(value: $state.voiceRate, in: 0...1).frame(width: 170)
+                                .accessibilityLabel("Speech rate")
+                            Text("Fast").font(.callout).foregroundStyle(.secondary)
+                        }
+                        .fixedSize()
                     }
-                    .fixedSize()
+                    .disabled(!state.voiceOn)
+                    LabeledContent("Test") {
+                        Button("Play Sample") { state.playTestReply() }
+                            .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
+                    }
+                    .disabled(!state.voiceOn)
                 }
-                .disabled(!state.voiceOn)
-                LabeledContent("Test") {
-                    Button("Play Sample") { state.playTestReply() }
-                        .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
-                }
-                .disabled(!state.voiceOn)
             } header: {
                 Text("Spoken Replies")
             } footer: {
-                Text(state.voiceEngine == .system
+                Text(state.picksLive ? state.liveVoiceNote : state.voiceEngine == .system
                      ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
                      : (KeychainStore.has(account: "OPENAI_API_KEY")
                         ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
@@ -588,7 +592,7 @@ struct SettingsView: View {
     }
 
     private var liveChoice: (spec: String, name: String, company: String, keyAccount: String) {
-        LiveProviders.choices.first { $0.spec == state.liveSpec } ?? LiveProviders.choices[0]
+        state.liveChoice
     }
 
     @ViewBuilder var liveRows: some View {
@@ -603,7 +607,7 @@ struct SettingsView: View {
             Text("Live voice")
             Text("Cloud Live streams audio to the voice model you select here.")
         }
-        keyRow(liveChoice.company, account: liveChoice.keyAccount)
+        if !state.picksLive { keyRow(liveChoice.company, account: liveChoice.keyAccount) }  // else under Speak replies
     }
 
     // MARK: - Privacy & Safety

@@ -154,4 +154,121 @@ private func reply(_ s: AppState, on: Bool, provider: String, error: String? = n
         s.setLiveModeEnabled(false)  // the setting turns a running Live off too
         #expect(!s.live && !s.offersLiveMode)
     }
+
+    // MARK: Picked under Speak replies
+
+    private var gemini: ReplyVoice { .live(LiveProviders.appDefault) }
+
+    @Test func geminiLiveIsAChoiceUnderSpeakReplies() {
+        let mic = LiveMic()
+        let s = drive(mic, enabled: false)
+        s.voiceOn = true
+        #expect(s.replyVoice == .engine(.system) && !s.talksLive)
+        s.replyVoice = gemini
+        #expect(s.replyVoice == gemini && s.talksLive && s.offersLiveMode)
+        #expect(!s.live && mic.starts == 0)  // a pick alone opens no microphone
+        #expect(s.voiceEngine == .system)  // the voice for typed requests is kept
+        let store = UserDefaults(suiteName: suite)!
+        #expect(store.bool(forKey: LiveMode.speaksKey) && AppState(store: store, mic: LiveMic()).replyVoice == gemini)
+        s.replyVoice = .engine(.openai)
+        #expect(!s.talksLive && s.voiceEngine == .openai && !store.bool(forKey: LiveMode.speaksKey))
+        s.replyVoice = gemini
+        s.setLiveModeEnabled(false)
+        #expect(s.replyVoice == .engine(.openai) && !s.talksLive)
+    }
+
+    /// Without a pick Live follows the key that is saved; the list never does.
+    @Test func pickingGeminiLiveMeansGeminiWithOnlyAnOpenAIKey() {
+        let s = drive(LiveMic())
+        s.voiceOn = true
+        s.keyIsSaved = { $0 == "OPENAI_API_KEY" }
+        #expect(s.liveSpec == LiveProviders.openAIRealtime)
+        s.replyVoice = gemini
+        #expect(s.liveSpec == LiveProviders.appDefault && s.replyVoice == gemini && s.liveVoiceName == "Gemini Live")
+        #expect(s.liveVoiceNote.contains("needs a Gemini key"))
+        s.keyIsSaved = { $0 == "GEMINI_API_KEY" }
+        #expect(s.liveVoiceNote.contains("Google"))
+        s.replyVoice = .live(LiveProviders.openAIRealtime)
+        #expect(s.liveSpec == LiveProviders.openAIRealtime && s.replyVoice != gemini)
+    }
+
+    @Test func thePillsMicStartsTheVoiceThatWasPicked() {
+        let mic = LiveMic()
+        let s = drive(mic)
+        let pill = PopoverView(state: s, compact: true)
+        pill.perform(.talk)
+        #expect(s.handsFree)  // not picked: as before
+        pill.perform(.stopListening)
+        s.voiceOn = true
+        s.replyVoice = gemini
+        pill.perform(.talk)
+        #expect(s.liveModeActive && !s.handsFree && mic.starts == 1)
+        let stops = mic.stops
+        pill.perform(.stopListening)
+        #expect(!s.live && !s.liveMode.chosen && mic.stops == stops + 1)
+        s.voiceOn = false  // Speak replies off: the pick waits
+        pill.perform(.talk)
+        #expect(s.handsFree)
+    }
+
+    @Test func pickingAnotherVoiceEndsLive() {
+        let s = drive(LiveMic())
+        s.voiceOn = true
+        s.replyVoice = gemini
+        s.talkLive()
+        #expect(s.liveModeActive)
+        s.replyVoice = .engine(.system)
+        #expect(!s.live && !s.liveMode.chosen)
+    }
+
+    @Test func talkingStillWorksWhenLiveDoesNotStart() throws {
+        let s = drive(LiveMic())
+        s.voiceOn = true
+        s.replyVoice = gemini
+        let pill = PopoverView(state: s, compact: true)
+        pill.perform(.talk)
+        try reply(s, on: false, provider: "gemini-live:gemini-live-1", error: "Live needs a Gemini API key")
+        #expect(!s.live && !s.talksLive && s.afterLiveFailed != nil)
+        pill.perform(.talk)
+        #expect(s.handsFree)
+        pill.perform(.stopListening)
+        #expect(s.talksLive && s.afterLiveFailed == nil)  // and Live is tried again after that
+        // One that ran and then closed did work: the next click starts it again.
+        pill.perform(.talk)
+        try reply(s, on: true, provider: "gemini-live:gemini-live-1")
+        try reply(s, on: false, provider: "gemini-live:gemini-live-1", error: "The session ended")
+        #expect(!s.live && s.liveError != nil && s.talksLive)
+    }
+
+    @Test func aVoiceKeptOnThisMacNeverGoesToLive() {
+        let mic = LiveMic()
+        let s = drive(mic)
+        s.voiceOn = true
+        s.replyVoice = gemini
+        s.voiceLocal = true
+        #expect(!s.talksLive)
+        PopoverView(state: s, compact: true).perform(.talk)
+        #expect(s.handsFree && !s.liveModeActive && mic.starts == 0)
+    }
+
+    @Test func aDockClickStartsLiveOnlyWhenPicked() {
+        let mic = LiveMic()
+        let s = drive(mic)
+        let bar = CommandBarController(state: s, openSettings: {}, openHistory: {})
+        bar.moves = { false }
+        var keyboard: [Bool] = []
+        bar.order = { _, taking in keyboard.append(taking) }
+        s.voiceOn = true
+        s.replyVoice = gemini
+        bar.openFromDock(listen: false)  // the app being opened
+        #expect(!s.live && !s.wantsLive && mic.starts == 0)
+        bar.openFromDock()
+        #expect(s.liveModeActive && mic.starts == 1 && keyboard.last == false)
+        bar.close()
+        #expect(!s.live && mic.stops == 1)
+        s.replyVoice = .engine(.system)
+        bar.openFromDock()
+        #expect(s.handsFree && !s.liveModeActive)
+        bar.close()
+    }
 }

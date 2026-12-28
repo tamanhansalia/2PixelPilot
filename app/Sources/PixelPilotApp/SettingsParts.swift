@@ -67,7 +67,7 @@ enum SettingsSearch {
     ]) + names(.voice, [
         "Microphone", "Language", "Format", "Use a speech server on this Mac", "Speech recognition",
         "Understand speech with", "Models on this Mac", "Speak replies", "Voice engine", "Voice", "Rate",
-        "Play sample", "Live voice", "Hands-free Drive",
+        "Play sample", "Gemini Live", "Live voice", "Hands-free Drive",
     ]) + names(.privacy, [
         "Mode", "Speed", "Ask before sending, deleting, paying or entering a password", "Countdown", "Allow Drive mode",
         "Pointer tolerance", "Stop everything", "Share", "App to share (Private mode)", "Sent to",

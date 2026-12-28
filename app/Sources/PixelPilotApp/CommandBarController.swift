@@ -125,10 +125,15 @@ final class CommandBarController {
     }
 
     /// Hands-free where it is offered (the ChatGPT plan in Drive mode). Cloud
-    /// Live, which sends the voice away, is never started by opening the app.
+    /// Live, which sends the voice away, only for a click on the Dock icon by
+    /// someone who picked it under Speak replies, never by opening the app.
     func startHandsFree() {
-        guard state.offersHandsFree else { return }
-        if !state.live { state.setLive(true) }
+        if state.talksLive {
+            state.talkLive()
+        } else {
+            guard state.offersHandsFree else { return }
+            if !state.live { state.setLive(true) }
+        }
         guard state.live else { return }
         // What is said is for the app the user was in. The click in the Dock
         // brought 2PixelPilot to the front, sometimes only after this.

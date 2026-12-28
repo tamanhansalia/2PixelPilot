@@ -8,15 +8,27 @@ import SwiftUI
 /// Hands-free and spoken replies do not depend on anything here. With the
 /// setting off, `chosen` is never true and every hook reads as if this file
 /// were not there. To take the feature out: delete this file and its tests,
-/// then the lines that name `liveMode`, `LiveModeRow` and `LiveModeSection`.
+/// then the lines that name `liveMode`, `LiveModeRow`, `LiveModeSection`,
+/// `replyVoice`, `picksLive`, `talksLive` and `afterLiveFailed`.
 struct LiveMode: Equatable {
     static let settingKey = "liveModeEnabled"
     /// Settings > Voice > Live Mode: offer it beside Hands-free. Off until turned on.
     var enabled = false
+    static let speaksKey = "liveSpeaksReplies"
+    /// Picked under Speak replies: the pill's mic and a Dock click start Live.
+    var speaks = false
     /// The live session that runs, or waits for consent, is this one, not Hands-free.
     var chosen = false
     /// The last switch turned on was this one, so `liveError` is about it.
     var usedLast = false
+}
+
+/// What Speak replies offers: a voice that reads the written answers, or Live,
+/// which hears and answers in one (its model, `LiveProviders.choices`). The
+/// engine keeps its own setting.
+enum ReplyVoice: Hashable {
+    case engine(SpeechSettings.Engine)
+    case live(String)
 }
 
 extension AppState {
@@ -43,7 +55,10 @@ extension AppState {
 
     func setLiveModeEnabled(_ on: Bool) {
         guard on != liveMode.enabled else { return }
-        if !on { setLiveMode(false) }
+        if !on {
+            setLiveMode(false)
+            setSpeaksLive(false)
+        }
         liveMode.enabled = on
         defaults.set(on, forKey: LiveMode.settingKey)
         liveError = nil
@@ -72,6 +87,69 @@ extension AppState {
         wantsLive = false
         if needsDisclosure && disclosureAccepted { needsDisclosure = false }  // it was asked for Live only
         session?.speakLive = liveVoice
+    }
+
+    // MARK: Picked under Speak replies
+
+    var replyVoice: ReplyVoice {
+        get { liveMode.speaks ? .live(liveChoice.spec) : .engine(voiceEngine) }
+        set {
+            switch newValue {
+            case .live(let spec):
+                let changed = spec != liveSpec
+                if changed { setLiveMode(false) }
+                setLiveModeEnabled(true)
+                setSpeaksLive(true)
+                liveProvider = spec  // a pick: no longer by which key is saved
+                if changed { brainSettingsChanged() }  // the brain gets that model's key
+            case .engine(let engine):
+                setLiveMode(false)
+                setSpeaksLive(false)
+                voiceEngine = engine
+            }
+        }
+    }
+
+    private func setSpeaksLive(_ on: Bool) {
+        guard on != liveMode.speaks else { return }
+        liveMode.speaks = on
+        defaults.set(on, forKey: LiveMode.speaksKey)
+        liveError = nil
+    }
+
+    var picksLive: Bool { liveMode.speaks && voiceOn }
+
+    /// The pill's mic and a Dock click start Live. Not while the voice must
+    /// stay on this Mac, and not right after Live failed to start: then they
+    /// do what they do without this feature, so talking always works.
+    var talksLive: Bool {
+        guard picksLive, !liveDidNotStart else { return false }
+        return offersHandsFree ? !(voiceLocal || (speechModel.isEmpty && voiceStaysLocal)) : !liveKeptOut
+    }
+
+    private var liveDidNotStart: Bool { liveError != nil && !liveRan && (liveMode.usedLast || !offersHandsFree) }
+
+    func talkLive() {
+        guard !live else { return }
+        if offersLiveMode { setLiveMode(true) } else { setLive(true) }
+    }
+
+    /// Said with the reason Live did not start: what the mic does instead.
+    var afterLiveFailed: String? {
+        picksLive && offersHandsFree && liveDidNotStart ? "The mic starts Hands-free for now." : nil
+    }
+
+    var liveChoice: (spec: String, name: String, company: String, keyAccount: String) {
+        LiveProviders.choices.first { $0.spec == liveSpec } ?? LiveProviders.choices[0]
+    }
+
+    var liveVoiceName: String { liveChoice.name }
+
+    var liveVoiceNote: String {
+        let choice = liveChoice
+        if voiceLocal { return "“Use a speech server on this Mac” is on above, so your voice stays here and \(liveVoiceName) stays off." }
+        if !keyIsSaved(choice.keyAccount) { return "\(liveVoiceName) needs a \(choice.company) key. Add one above, then click the mic and talk." }
+        return "Click the pill’s mic, or 2PixelPilot in the Dock, and just talk. It answers in real time and you can talk over it. Your voice and screen go to \(liveModeCompany) while it is on, which may charge for it. Answers to what you type are read by \(voiceEngine == .system ? "this Mac" : "the OpenAI voice")."
     }
 
     var liveModeCompany: String {

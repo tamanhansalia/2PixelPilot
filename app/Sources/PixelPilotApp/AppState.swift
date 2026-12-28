@@ -591,7 +591,7 @@ final class AppState: ObservableObject {
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
         chatgptFast = d.bool(forKey: "chatgptFast")
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
-        liveMode = LiveMode(enabled: d.bool(forKey: LiveMode.settingKey))
+        liveMode = LiveMode(enabled: d.bool(forKey: LiveMode.settingKey), speaks: d.bool(forKey: LiveMode.speaksKey))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")

@@ -36,6 +36,16 @@ enum AppRender {
                 ok = write(settingsSnapshot(view, dark: dark), name: name, dark: dark, to: out) && ok
             }
         }
+        // Voice with Gemini Live picked under Speak replies.
+        let spoken = (state.voiceOn, state.replyVoice, state.liveMode.enabled, state.keyIsSaved)
+        state.keyIsSaved = { ["OPENROUTER_API_KEY", "GEMINI_API_KEY"].contains($0) }
+        (state.voiceOn, state.replyVoice) = (true, .live(LiveProviders.appDefault))
+        for dark in [false, true] {
+            ok = write(settingsSnapshot(SettingsView(state: state, pane: .voice), dark: dark, scrolled: 980), name: "settings-voice-live", dark: dark, to: out) && ok
+        }
+        (state.voiceOn, state.replyVoice) = (spoken.0, spoken.1)
+        state.setLiveModeEnabled(spoken.2)
+        state.keyIsSaved = spoken.3
         // The sheet behind Models > Advanced…
         var shots: [(String, () -> AnyView)] = [("settings-advanced", { AnyView(SettingsView(state: state).advanced) })]
         shots.append(("popover", {
@@ -83,7 +93,7 @@ enum AppRender {
     /// A Settings page in the window the app itself opens (`AppWindows.settings`),
     /// kept off every screen. PIXELPILOT_RENDER_HEIGHT makes it taller, to
     /// see a whole page at once.
-    static func settingsSnapshot(_ view: SettingsView, dark: Bool) -> Data? {
+    static func settingsSnapshot(_ view: SettingsView, dark: Bool, scrolled: CGFloat = 0) -> Data? {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         NSApplication.shared.appearance = appearance
         let w = AppWindows.settings(view)
@@ -98,7 +108,17 @@ enum AppRender {
         defer { w.orderOut(nil) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
         w.contentView?.layoutSubtreeIfNeeded()
+        if scrolled > 0, let page = scrollViews(in: w.contentView).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) {
+            page.contentView.scroll(to: NSPoint(x: 0, y: scrolled))
+            page.reflectScrolledClipView(page.contentView)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        }
         return windowPNG(w)
+    }
+
+    private static func scrollViews(in v: NSView?) -> [NSScrollView] {
+        guard let v else { return [] }
+        return ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap { scrollViews(in: $0) }
     }
 
     /// Pictures show the app as it looks in front: the accent-filled buttons

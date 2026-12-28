@@ -147,6 +147,9 @@ extension PopoverView {
         case .stopTask: state.stop()
         case .send: state.ask(state.draft)
         case .stopListening: state.live ? state.setLive(false) : state.stopListening()
+        case .talk where state.talksLive:
+            state.talkLive()
+            if state.live { state.returnFocus() }
         case .talk:
             // Hands-free where it is offered; once it has failed, push to talk still works.
             if state.offersHandsFree, state.liveError == nil || state.liveMode.usedLast {
@@ -169,7 +172,8 @@ extension PopoverView {
         return Button { perform(action) } label: { Image(systemName: symbol) }
             .buttonStyle(PillAction(fill: action == .stopTask ? P.cutaway : P.action))
             .accessibilityLabel(label)
-            .help(action == .talk ? "Talk, or hold \(state.companion.talk.display) from any app" : label)
+            .help(action == .talk && state.talksLive ? "Talk with \(state.liveVoiceName)"
+                : action == .talk ? "Talk, or hold \(state.companion.talk.display) from any app" : label)
     }
 
     /// Everything else the box had, on a right-click: the mode, Hands-free
@@ -233,7 +237,8 @@ extension PopoverView {
             }
             .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
         } else if let error = barLiveError {
-            barNotice("exclamationmark.triangle.fill", P.cutaway, error) { barDismiss { state.liveError = nil } }
+            let why = state.afterLiveFailed.map { "\(error.hasSuffix(".") ? error : error + ".") \($0)" } ?? error
+            barNotice("exclamationmark.triangle.fill", P.cutaway, why) { barDismiss { state.liveError = nil } }
         } else if let note = state.talkMovedNote {
             barNotice("keyboard", P.holdText, note) { Button("OK") { state.talkMovedNote = nil } }
         } else if let note = state.shortcutNote {
