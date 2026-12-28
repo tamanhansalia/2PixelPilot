@@ -437,6 +437,11 @@ circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the
 | open example.com, open github.com/trending | The Mac app adds `https://` to a bare domain with a real top-level domain and opens it in the default browser. One spoken full stop is dropped ("Open Amazon.com."); an app name such as "Open Notes." still opens the app. Private mode requires the shared browser. |
 | open mailto:hello@example.com?subject=Hello%20there | Start a draft in the default mail app. Only `subject` and `body` are supported. Private mode refuses mail drafts. |
 | again, a little more | repeats the last scroll (or half of it) within 15 seconds |
+| go down, go up a bit | the same scroll, when a browser is in front |
+| go to Chrome, switch to Finder | `open "..."` for an app that has been in front since the app started; anything else after "go to" goes to the model |
+| open YouTube in a new tab | `open "https://www.youtube.com"`: a well-known site or an address |
+| okay, scroll down; I want you to refresh this page | the command after a spoken lead-in, when it opens, scrolls or presses a key (never a click at the pointer or typed text) |
+| hello, are you there, can you hear me | answers "I'm here." at once |
 
 On macOS, `open` can use an app's localized display name even when the Mac uses a different language. After trying filenames and running apps, 2PixelPilot checks names and bundle identifiers in the usual Applications folders. A translated name never wins over another app's filename, bundle identifier or Info.plist name. If several installed apps match at the same level, nothing opens: use the exact filename or the bundle identifier. In Private mode, `open` still opens only the shared app, whichever of its names you use.
 
