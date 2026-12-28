@@ -70,7 +70,13 @@ AX_JS = """JSON.stringify((() => {
     const el = {role, x: Math.max(0, Math.round(r.left)), y: Math.max(0, Math.round(r.top)), w: Math.round(r.width), h: Math.round(r.height)};
     const label = clip(e.getAttribute("aria-label") || e.getAttribute("title"));
     const text = clip(e.textContent);
-    if (role === "AXStaticText") el.value = text;
+    if (role === "AXStaticText") {
+      el.value = text;
+      // Its box is the words', as on a Mac, not the whole column's.
+      const words = document.createRange(); words.selectNodeContents(e);
+      const w = words.getBoundingClientRect(), right = Math.min(r.right, w.right), left = Math.max(r.left, w.left, 0);
+      if (right - left > 1) { el.x = Math.round(left); el.w = Math.round(right - left); }
+    }
     else if (["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].includes(role)) {
       if (label) el.label = label;
       if (e.getAttribute("placeholder")) el.placeholder = clip(e.getAttribute("placeholder"));
