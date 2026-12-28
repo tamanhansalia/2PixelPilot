@@ -32,6 +32,7 @@ from ..audio.utterance import is_stop
 from ..commands import MAX_ACT_LINES, POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
 from ..types import Frame, ToolSpec
+from .echo import STEP_S, Echo, slices
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
@@ -197,17 +198,29 @@ class MicGate:
     was speech-level sound for `need_ms` of the last `window_ms`, with no gap of
     `gap_ms` in it (knocks and typing have those, a word does not). Then the held
     audio follows first, so an interruption ("stop", "no, the other one") loses
-    no syllable. Outside a reply everything passes unchanged."""
+    no syllable. Outside a reply everything passes unchanged.
 
-    def __init__(self, need_ms: float = 240, window_ms: float = 400, gap_ms: float = 120, quiet_ms: float = 600):
+    Speech from the speakers is speech too: with `at`, sound the reply itself
+    explains (echo.Echo) does not count. It is no gap either, as the user's
+    words drown in it here and there."""
+
+    def __init__(self, need_ms: float = 240, window_ms: float = 640, gap_ms: float = 120, quiet_ms: float = 600):
         self.need_ms, self.window_ms, self.gap_ms, self.quiet_ms = need_ms, window_ms, gap_ms, quiet_ms
+        self.echo = Echo()
         self.open = False  # the user is talking over the reply
         self._quiet = 0.0
         self._held: list[tuple[bytes, float, bool]] = []  # pcm, ms, voiced
 
-    def feed(self, pcm: bytes, playing: bool) -> list[bytes]:
-        """The chunks to send for `pcm`, in order."""
-        ms, loud = len(pcm) / 2 / OUT_RATE * 1000, voiced(pcm)
+    def feed(self, pcm: bytes, playing: bool, at: float | None = None) -> list[bytes]:
+        """The chunks to send for `pcm`, in order. `at`: when it ended, on the
+        clock the reply was given to `echo` in."""
+        ms, sound = len(pcm) / 2 / OUT_RATE * 1000, voiced(pcm)
+        loud = sound
+        start = self.echo.time(at, ms / 1000) if at is not None else 0.0
+        if playing and at is not None:
+            rows = slices(pcm)
+            theirs = [self.echo.others(start + i * STEP_S, row) >= self.echo.OTHERS for i, row in enumerate(rows)]
+            loud = sound and any(theirs)
         if not playing:
             # Speech that began just before the reply ended keeps its start.
             out = [c for c, _, _ in self._held] if loud and any(v for _, _, v in self._held) else []
@@ -218,7 +231,7 @@ class MicGate:
             self._quiet = 0.0 if loud else self._quiet + ms
             self.open = self._quiet < self.quiet_ms
             return [pcm]
-        self._quiet = 0.0 if loud else self._quiet + ms
+        self._quiet = 0.0 if sound else self._quiet + ms
         if self._quiet >= self.gap_ms:
             self._held.clear()  # that was a noise, not a word
             return [bytes(len(pcm))]
@@ -227,6 +240,8 @@ class MicGate:
             self._held.pop(0)
         if sum(m for _, m, v in self._held if v) < self.need_ms:
             return [bytes(len(pcm))]
+        if at is not None and self.echo.same(round(self.window_ms / 1000 / STEP_S)):
+            return [bytes(len(pcm))]  # still held: words that go on are let through whole
         out = [c for c, _, _ in self._held]
         self._held.clear()
         self.open, self._quiet = True, 0.0
@@ -476,9 +491,10 @@ class LiveAgent:
             self.metrics.audio_s += len(pcm) / 2 / 24000
             if voiced(pcm):
                 self.last_voice_t = self.s.clock.now()
-            playing = self.s.clock.now() < self.playing_until + GATE_TAIL_S
+            now = self.s.clock.now()
+            playing = now < self.playing_until + GATE_TAIL_S or self.gate.echo.sounding(now)
             try:
-                for chunk in self.gate.feed(pcm, playing):
+                for chunk in self.gate.feed(pcm, playing, now):
                     await self.backend.send_audio(chunk, 24000)
             except asyncio.CancelledError:
                 raise
@@ -643,7 +659,9 @@ class LiveAgent:
         elif ev.kind == "audio_out":
             if self.speak and not self.heard_stop:
                 now = s.clock.now()
-                self.playing_until = max(now, self.playing_until) + len(ev.audio) / 2 / OUT_RATE
+                starts = max(now, self.playing_until)
+                self.playing_until = starts + len(ev.audio) / 2 / OUT_RATE
+                self.gate.echo.played(ev.audio, starts)
                 await s.emit_media(3, ev.audio)
         elif ev.kind == "activity":
             self.metrics.speech_events.append((s.clock.now(), ev.active))
@@ -661,7 +679,7 @@ class LiveAgent:
             # Discard the partial reply before either turn_complete or the next reply arrives.
             self._log_cut("the live model reported an interruption")
             self.agent_text = ""
-            self.playing_until = NOT_PLAYING
+            self._voice_dropped()
             self.metrics.interrupts += 1
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
@@ -694,6 +712,11 @@ class LiveAgent:
         since = self.s.clock.now() - SAID_FOR_S
         return " / ".join(text[-300:] for t, text in self.said if t >= since)
 
+    def _voice_dropped(self) -> None:
+        """The client is told to play no more of the reply."""
+        self.playing_until = NOT_PLAYING
+        self.gate.echo.dropped(self.s.clock.now())
+
     def _log_cut(self, why: str) -> None:
         """One line in brain.log for a reply that did not play to its end:
         why, how much was left, and whether the microphone had speech. No words."""
@@ -715,7 +738,7 @@ class LiveAgent:
                 task.cancel()
         if s.clock.now() < self.playing_until + PLAYBACK_SLACK_S:
             self._log_cut("the live model heard speech")
-            self.playing_until = NOT_PLAYING
+            self._voice_dropped()
             self.agent_text = ""
             self.metrics.interrupts += 1
             self.trace.append({"t": round(s.clock.now(), 3), "barge_in": True})
@@ -727,7 +750,7 @@ class LiveAgent:
         voice, and refuse its tool calls until the user speaks again."""
         s = self.s
         self.heard_stop = True
-        self.playing_until = NOT_PLAYING
+        self._voice_dropped()
         self.agent_text = ""
         self.trace.append({"t": round(s.clock.now(), 3), "spoken_stop": True})
         await s.emit("live.activity", who="agent", active=False, interrupted=True)
