@@ -165,15 +165,18 @@ def test_nothing_starts_after_listening_ended(drive, quick, end):  # noqa: F811
     asyncio.run(run())
 
 
-def test_an_unfinished_request_said_during_a_task_is_held_whole(drive, quick):  # noqa: F811
+def test_an_unfinished_request_said_during_a_task_waits_whole(drive, quick):  # noqa: F811
     async def run():
         live = await listen(drive, "Now search for", "Riptide.")
         drive.acting = True
         await utterance(drive)
-        assert not live.held
+        assert not live.waiting
         await utterance(drive)
-        assert live.held == "Now search for Riptide."
+        assert live.waiting == ["Now search for Riptide."]
         drive.start.assert_not_called()
+        drive.acting = False  # the task ends: the whole request starts, once
+        await asyncio.wait_for(live.runner, 2)
+        assert started(drive) == ["Now search for Riptide."]
         await drive.close()
 
     asyncio.run(run())
@@ -186,7 +189,7 @@ def test_a_question_that_came_up_meanwhile_keeps_the_request(drive, quick):  # n
         drive.asking = ("confirm-1", True)
         await utterance(drive)  # not an answer: ignored, as before
         await settled(live)
-        assert live.held == "Now search for the"
+        assert live.waiting == ["Now search for the"]
         drive.start.assert_not_called()
         await drive.close()
 
@@ -211,7 +214,7 @@ def test_the_other_half_said_during_a_slow_first_recognition(drive):  # noqa: F8
         assert utterance(drive) is job
         release.set()
         await job
-        assert started(drive) == ["Play the song called Riptide."] and not live.held
+        assert started(drive) == ["Play the song called Riptide."] and not live.waiting
         await drive.close()
 
     asyncio.run(run())

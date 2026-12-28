@@ -270,7 +270,7 @@ def test_different_rows_under_an_identical_toolbar_invalidate_approval():
     assert not selection_changed(a, page("gray"))
 
 
-def test_held_request_is_announced_at_idle_without_starting_it(monkeypatch):
+def test_a_waiting_request_starts_when_the_task_ends_and_never_cancels_it(monkeypatch):
     from pixelpilot.audio.hands_free import HandsFree
 
     async def run():
@@ -278,23 +278,23 @@ def test_held_request_is_announced_at_idle_without_starting_it(monkeypatch):
         monkeypatch.setattr(HandsFree, "__init__", lambda self, session: None)
         s.live = live = HandsFree(s)
         live.session = s
-        live.held = ""
-        live.reminder = live.expiry = None
+        live.waiting = []
+        live.runner = None
+        s.owner = s.consent = True
+        s.mode = "drive"
         s.start = AsyncMock()
         s.job = asyncio.create_task(asyncio.sleep(0.03))
-        await live.hold("first")
-        old = live.reminder
-        await live.hold("second")
-        await live.reminder
-        assert s.job.done() and not s.job.cancelled() and old.cancelled()
-        assert "run next" in s.emit.await_args.kwargs["text"]
-        assert "waiting" in s.emit.await_args.kwargs["text"]
-        assert live.held == "second"
+        await live.wait("first")
+        await live.wait("second")
         s.start.assert_not_called()
-        live.clear_held()
+        await s.job
+        await live.runner
+        assert not s.job.cancelled()
+        assert [c.args[0] for c in s.start.await_args_list] == ["first", "second"]
+        assert all("run next" not in str(c) for c in s.emit.await_args_list)
+        assert not live.waiting
 
     asyncio.run(run())
-
 
 def test_a_held_modifier_is_not_the_one_action_of_a_view():
     # Shift going down changes nothing by itself. Counted as the view's one

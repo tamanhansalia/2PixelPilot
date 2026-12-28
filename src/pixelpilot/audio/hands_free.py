@@ -48,7 +48,13 @@ _AGREE_PHRASES = ("go ahead", "do it", "please do", "kar do", "theek hai")
 ANSWER_WORDS = 5
 # Silence that ends a request, and the shorter one that ends an answer (ms).
 HANGOVER_MS, ANSWER_HANGOVER_MS = 680, 500
-HOLD_SECONDS = 45
+# Requests said while a task runs wait in line and start by themselves when it
+# ends: at most this many, so an open microphone beside a talking video cannot
+# line up task after task.
+MAX_WAITING = 3
+# How often the line looks again while a turn is held without a job to wait
+# for (a stop in progress, a question on screen).
+IDLE_POLL_S = 0.05
 # How long after a spoken reply ends its last sound can still reach the
 # microphone (a Bluetooth speaker plays about a quarter second late).
 REPLY_TAIL_MS = 300
@@ -197,8 +203,10 @@ class HandsFree:
         self.early: EarlyTranscriber | None = None
         self.decoding: EarlyTranscriber | None = None
         self.pending: Phrase | None = None
-        self.held = ""
-        self.expiry: asyncio.TimerHandle | None = None
+        # Requests said while a task ran, in the order said, and the job that
+        # starts each one when the task before it has ended.
+        self.waiting: list[str] = []
+        self.runner: asyncio.Task | None = None
         # A request cut off by a pause: its words so far, whether a task ran
         # when they were said, how many times it waited, and until when.
         self.partial = ""
@@ -206,7 +214,6 @@ class HandsFree:
         self.rests = 0
         self.rest: asyncio.TimerHandle | None = None
         self.english = (getattr(session.cfg, "stt_language", "") or "en").lower().startswith("en")
-        self.reminder: asyncio.Task | None = None
         local_speech.preload(spec)
         note(f"listening with {spec} on this computer")
 
@@ -315,7 +322,7 @@ class HandsFree:
         note("an unfinished request got no other half; sent as it is")
         try:
             if self.session.asking:
-                await self.hold(text)  # never lost to a question that came up meanwhile
+                await self.wait(text)  # never lost to a question that came up meanwhile
             else:
                 await self.submit(text, busy)
         except Exception as exc:
@@ -347,72 +354,99 @@ class HandsFree:
         await self.session.emit("live.transcript", role="user", text=f"{text} …", final=False)
         return None
 
-    def clear_held(self):
-        self.held = ""
-        if self.reminder:
-            self.reminder.cancel()
-            self.reminder = None
-        if self.expiry:
-            self.expiry.cancel()
-            self.expiry = None
+    def clear_waiting(self):
+        self.waiting.clear()
+        runner, self.runner = self.runner, None
+        if runner and runner is not asyncio.current_task() and not runner.done():
+            runner.cancel()
 
     async def notice(self, text: str):
         # Local overlay only. This must not start another turn or speak into the mic.
         await self.session.emit("live.transcript", role="agent", text=text, final=True)
 
-    async def hold(self, text: str):
-        replacing = bool(self.held)
-        self.clear_held()
-        self.held = text
-        self.expiry = asyncio.get_running_loop().call_later(HOLD_SECONDS, self.clear_held)
-        prefix = "Replaced held request" if replacing else f"Held for {HOLD_SECONDS} seconds"
-        preview = text if len(text) <= 120 else text[:117] + "…"
-        await self.notice(f"{prefix} — “{preview}”. When ready, say “run next” or “discard next”.")
-        note("held one follow-up locally for explicit review")
-        # The short-lived bubble often disappears behind a running task or
-        # approval. Remind once at idle, never execute ambient speech on idle.
-        jobs = {j for j in (self.session.job, self.session.list_job) if j is not None and not j.done()}
-        if jobs and self.held == text:
-            self.reminder = asyncio.create_task(self.remind_at_idle(jobs))
+    async def wait(self, text: str, first: bool = False):
+        """A request said while a task runs: it starts by itself when the task
+        has ended, after the ones said before it. Nothing to say or press.
+        `first`: it was already next and a task took the turn before it.
 
-    async def remind_at_idle(self, jobs):
-        # Cancelling this reminder must not cancel an active task or list.
-        await asyncio.wait(jobs)
-        if self.held and self.active() and not self.session.turn_busy() and not self.session.asking:
-            try:
-                await self.notice("A spoken request is waiting. Say “run next” or “discard next”.")
-            except ConnectionError:
-                return
+        The line is kept here, not in the session's task list (queue_next):
+        that one refuses an instant command ("scroll down") while a task runs
+        and ends at a task that failed. Here each request starts exactly as
+        one said at the moment the task ended would."""
+        if first:
+            self.waiting.insert(0, text)
+        elif len(self.waiting) >= MAX_WAITING:
+            note("a request said during a task was not kept: the line is full")
+            await self.notice(f"{MAX_WAITING} requests are waiting already. Say that one again after them.")
+            return
+        else:
+            self.waiting.append(text)
+            preview = text if len(text) <= 120 else text[:117] + "…"
+            # Shown as the user's words, marked as next; the tag stays on the running task.
+            await self.session.emit("live.transcript", role="user", text=f"Next: {preview}", final=False)
+            note("a request said during a task waits; it starts when the task ends")
+        if self.waiting and (self.runner is None or self.runner.done()):
+            self.runner = asyncio.create_task(self.run_waiting())
+
+    async def run_waiting(self):
+        """Start each waiting request when nothing runs any more, as if it
+        were said at that moment. A task that was stopped (Stop, Esc twice, a
+        takeover, a declined question) starts nothing after it."""
+        s = self.session
+        try:
+            while self.waiting and self.active():
+                jobs = {j for j in (s.job, s.list_job) if j is not None and not j.done()}
+                if jobs:
+                    before = s.last_end
+                    # Waiting must not cancel the task or the list when this job is cancelled.
+                    await asyncio.wait(jobs)
+                    ended = s.last_end
+                    if self.waiting and ended is not before and ended[1] == "stopped":
+                        note(f"the task was stopped: {len(self.waiting)} waiting request(s) not started")
+                        rest = "request was" if len(self.waiting) == 1 else "requests were"
+                        self.waiting.clear()
+                        if self.active():
+                            await self.notice(f"Stopped. The next {rest} not started.")
+                    continue
+                if s.turn_busy() or s.asking:
+                    await asyncio.sleep(IDLE_POLL_S)
+                    continue
+                text = self.waiting.pop(0)
+                if not await self.send(text):
+                    self.waiting.insert(0, text)
+                    await asyncio.sleep(IDLE_POLL_S)
+        except ConnectionError:
+            pass  # the app went away: its session is closing
+        except Exception as exc:
+            note(f"a waiting request did not start ({type(exc).__name__})")
+        finally:
+            if not self.active():
+                self.waiting.clear()
+
+    async def send(self, text: str) -> bool:
+        """Hand one request to the session. False when a task or a question
+        took the turn first: the request still waits."""
+        s = self.session
+        await s.emit("live.transcript", role="user", text=text, final=True)
+        if not self.active():
+            return True  # listening ended meanwhile: nothing starts
+        if s.asking or s.turn_busy():
+            return False
+        # A pointer from an earlier push-to-talk is not a fresh pointing gesture.
+        s.request_pointer = None
+        await s.heard(text)
+        return True
 
     async def submit(self, text: str, busy: bool):
+        """`busy`: a task ran when the phrase began. If it has ended since and
+        nothing waits, the request starts now, as one said a moment later would."""
         s = self.session
         if not self.active() or s.asking:
             return
-        words = " ".join(_words(text))
-        if words == "discard next":
-            self.clear_held()
-            await self.notice("No request held.")
-            return
-        if words == "run next":
-            if not self.held:
-                await self.notice("No request held. Say your request again.")
-                return
-            if busy or s.turn_busy():
-                await self.notice("Still busy. Say “run next” when ready.")
-                return
-            text = self.held
-        elif busy or s.turn_busy():
-            await self.hold(text)
-            return
-        self.clear_held()
-        await s.emit("live.transcript", role="user", text=text, final=True)
-        if self.active() and not s.asking:
-            if s.turn_busy():
-                await self.hold(text)
-            else:
-                # A pointer from an earlier push-to-talk is not a fresh pointing gesture.
-                s.request_pointer = None
-                await s.heard(text)
+        if s.turn_busy() or self.waiting:
+            await self.wait(text)
+        elif not await self.send(text):
+            await self.wait(text, first=True)
 
     async def decode(self, phrase: Phrase):
         began = time.perf_counter()
@@ -488,7 +522,7 @@ class HandsFree:
             await self.failed(exc)
 
     def cancel_tools(self):
-        self.clear_held()
+        self.clear_waiting()
         self.take_partial()
         for early in (self.early, self.decoding):
             if early:

@@ -49,6 +49,17 @@ def notices(s):
     return [c.kwargs["text"] for c in s.emit.await_args_list if c.args[0] == "live.transcript" and c.kwargs["role"] == "agent"]
 
 
+def said(s):
+    """The user's words as shown: (text, final)."""
+    shown = [c.kwargs for c in s.emit.await_args_list if c.args[0] == "live.transcript" and c.kwargs["role"] == "user"]
+    return [(k["text"], k["final"]) for k in shown]
+
+
+async def settle(seconds=0.3):
+    """Long enough for the waiting line to look again (IDLE_POLL_S) and start what it can."""
+    await asyncio.sleep(seconds)
+
+
 @pytest.mark.parametrize("own_voice", ["Welcome to YouTube.", "What do you mean?", "Yes.", "Open Chrome."])
 def test_the_apps_own_voice_is_never_a_request(drive, own_voice):
     async def run():
@@ -285,7 +296,7 @@ def test_an_answer_ends_sooner_than_a_request(drive):
     asyncio.run(run())
 
 
-def test_stop_while_busy_discards_the_held_request(drive):
+def test_stop_while_busy_clears_what_waits(drive):
     async def run():
         s = drive
         await s.live_start(hands_free.PROVIDER)
@@ -293,9 +304,11 @@ def test_stop_while_busy_discards_the_held_request(drive):
         s.live.recognizer.transcribe = AsyncMock(side_effect=["continue with the next step", "Pilot, stop!"])
         await utterance(s)
         live = s.live
-        assert live.held == "continue with the next step"
+        assert live.waiting == ["continue with the next step"]
         await utterance(s)
-        assert s.live is None and not live.held
+        s.acting = False
+        await settle()
+        assert s.live is None and not live.waiting and live.runner is None
         s.start.assert_not_called()
 
     asyncio.run(run())
@@ -348,49 +361,147 @@ def test_mode_change_ends_listening(drive):
     asyncio.run(run())
 
 
-def test_busy_followup_waits_for_explicit_run_next_and_runs_once(drive):
+def test_a_request_said_during_a_task_starts_by_itself_when_it_ends(drive):
+    """The user's own case: "review this", a pause, more words. Nothing asks
+    for "run next": the words wait, marked as next, and start when the task ends."""
+
     async def run():
         await drive.live_start(hands_free.PROVIDER)
         live = drive.live
-        live.recognizer.transcribe = AsyncMock(side_effect=["read the title", "run next", "run next", "run next"])
-        drive.acting = True
+        live.recognizer.transcribe = AsyncMock(return_value="Read the title.")
+        drive.job = asyncio.create_task(asyncio.sleep(0.2))  # the task that runs
         await utterance(drive)
-        assert live.held == "read the title"
-        assert "run next" in drive.emit.await_args.kwargs["text"]
-        await utterance(drive)
-        drive.acting = False
+        assert live.waiting == ["Read the title."]
         drive.start.assert_not_called()
-        await utterance(drive)
-        await utterance(drive)
-        drive.start.assert_awaited_once_with("read the title", user=True)
-        assert not live.held and live.expiry is None
+        assert said(drive)[-1] == ("Next: Read the title.", False)
+        assert notices(drive) == []  # no "run next", nothing to answer
+        await drive.job
+        await settle()
+        drive.start.assert_awaited_once_with("Read the title.", user=True)
+        assert said(drive)[-1] == ("Read the title.", True)
+        assert not live.waiting and notices(drive) == []
+        await drive.close()
 
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("reason", ["discard", "off", "expire", "stop", "disconnect"])
-def test_held_speech_never_replays_after_cancellation(drive, monkeypatch, reason):
+def test_requests_said_during_a_task_run_in_the_order_said(drive):
     async def run():
-        if reason == "expire":
-            monkeypatch.setattr(hands_free, "HOLD_SECONDS", 0.005)
         await drive.live_start(hands_free.PROVIDER)
         live = drive.live
-        live.recognizer.transcribe = AsyncMock(side_effect=["check the page", "discard next", "run next"])
+        live.recognizer.transcribe = AsyncMock(side_effect=["First request.", "Second request."])
+        first = asyncio.get_running_loop().create_future()
+
+        async def start(text, user=False):
+            # Each request is a task of its own: the next one waits for it.
+            if text == "First request.":
+                drive.job = asyncio.ensure_future(first)
+
+        drive.start = AsyncMock(side_effect=start)
         drive.acting = True
         await utterance(drive)
+        await utterance(drive)
+        assert live.waiting == ["First request.", "Second request."]
         drive.acting = False
-        if reason == "expire":
-            await asyncio.sleep(.03)
-        elif reason == "discard":
+        await settle()
+        assert [c.args[0] for c in drive.start.await_args_list] == ["First request."]
+        assert live.waiting == ["Second request."]
+        first.set_result(None)
+        await settle()
+        assert [c.args[0] for c in drive.start.await_args_list] == ["First request.", "Second request."]
+        await drive.close()
+
+    asyncio.run(run())
+
+
+def test_a_task_that_ended_while_the_words_were_said_lets_them_start_at_once(drive):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(return_value="Read the title.")
+        drive.acting = True
+        for i in range(6):  # they begin to talk while the task runs
+            drive.media(HEADER.pack(4, 0.04 * i, i) + b"\x00\x20" * 960)
+        drive.acting = False  # it ends before they finish
+        for i in range(6, 25):
+            drive.media(HEADER.pack(4, 0.04 * i, i) + bytes(1920))
+        await live.job
+        drive.start.assert_awaited_once_with("Read the title.", user=True)
+        assert [t for t, _ in said(drive)] == ["Read the title."]  # never shown as "Next"
+        await drive.close()
+
+    asyncio.run(run())
+
+
+def test_a_stopped_task_starts_nothing_after_it(drive):
+    """A takeover or a declined question ends the task as stopped: like Stop
+    itself, nothing said before it starts by itself afterwards."""
+
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(side_effect=["Open the next one.", "Read the title."])
+
+        async def task(status):
+            await asyncio.sleep(0.2)
+            drive.last_end = (7, status)
+
+        drive.job = asyncio.create_task(task("stopped"))
+        await utterance(drive)
+        assert live.waiting == ["Open the next one."]
+        await drive.job
+        await settle()
+        drive.start.assert_not_called()
+        assert not live.waiting
+        assert notices(drive) == ["Stopped. The next request was not started."]
+        # A task that failed or finished is no stop: the next request runs.
+        drive.job = asyncio.create_task(task("error"))
+        await utterance(drive)
+        await drive.job
+        await settle()
+        drive.start.assert_awaited_once_with("Read the title.", user=True)
+        await drive.close()
+
+    asyncio.run(run())
+
+
+def test_the_line_is_short(drive):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        heard = [f"Request {n}." for n in range(hands_free.MAX_WAITING + 1)]
+        live.recognizer.transcribe = AsyncMock(side_effect=heard)
+        drive.acting = True
+        for _ in heard:
             await utterance(drive)
-            await utterance(drive)
-        elif reason == "stop":
+        assert live.waiting == heard[:-1]
+        assert len(notices(drive)) == 1 and "again" in notices(drive)[0]
+        await drive.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("reason", ["off", "stop", "disconnect", "mode"])
+def test_what_waits_never_starts_after_listening_ended(drive, reason):
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        live = drive.live
+        live.recognizer.transcribe = AsyncMock(return_value="check the page")
+        drive.acting = True
+        await utterance(drive)
+        assert live.waiting == ["check the page"]
+        if reason == "stop":
             await drive.stop()
         elif reason == "disconnect":
             await drive.close()
+        elif reason == "mode":
+            drive.acting = False  # a mode changes only between tasks
+            await drive.call("set_mode", mode="dry-run")
         else:
             await drive.live_stop()
-        assert not live.held and live.expiry is None
+        drive.acting = False
+        await settle()
+        assert not live.waiting and (live.runner is None or live.runner.done())
         drive.start.assert_not_called()
 
     asyncio.run(run())
@@ -458,21 +569,6 @@ def test_a_delayed_yes_cannot_approve_a_new_prompt(drive, original):
     asyncio.run(run())
 
 
-def test_held_followup_is_replaced_never_queued_behind_another(drive):
-    async def run():
-        await drive.live_start(hands_free.PROVIDER)
-        live = drive.live
-        live.recognizer.transcribe = AsyncMock(side_effect=["first request", "second request", "run next"])
-        drive.acting = True
-        await utterance(drive)
-        await utterance(drive)
-        drive.acting = False
-        await utterance(drive)
-        drive.start.assert_awaited_once_with("second request", user=True)
-
-    asyncio.run(run())
-
-
 def test_early_decode_can_be_disabled(drive):
     async def run():
         drive.cfg.stt_early = "off"
@@ -491,23 +587,25 @@ def test_early_decode_can_be_disabled(drive):
     asyncio.run(run())
 
 
-def test_run_next_cannot_answer_a_confirmation(drive):
+def test_what_waits_does_not_start_while_a_question_is_on_screen(drive):
     async def run():
         await drive.live_start(hands_free.PROVIDER)
         live = drive.live
-        await live.hold("read the title")
+        await live.wait("read the title")
         drive.asking = ("q1", True)
         answer = drive.pending["q1"] = asyncio.get_running_loop().create_future()
-        live.recognizer.transcribe = AsyncMock(return_value="run next")
-        await utterance(drive)
-        assert not answer.done() and live.held == "read the title"
+        await settle()
+        assert not answer.done() and live.waiting == ["read the title"]
         drive.start.assert_not_called()
+        drive.asking = None
+        await settle()
+        drive.start.assert_awaited_once_with("read the title", user=True)
         await drive.close()
 
     asyncio.run(run())
 
 
-def test_followup_that_overlaps_cold_recognition_is_held_for_review(drive):
+def test_followup_that_overlaps_cold_recognition_runs_after_the_first(drive):
     async def run():
         await drive.live_start(hands_free.PROVIDER)
         live = drive.live
@@ -526,8 +624,44 @@ def test_followup_that_overlaps_cold_recognition_is_held_for_review(drive):
         assert utterance(drive) is job
         release.set()
         await job
-        drive.start.assert_awaited_once_with("read the title", user=True)
-        assert live.held == "summarize the page"
+        await settle()
+        assert [c.args[0] for c in drive.start.await_args_list] == ["read the title", "summarize the page"]
+        assert not live.waiting
         await drive.close()
+
+    asyncio.run(run())
+
+
+def test_words_said_during_a_real_task_start_it_after_the_task_end_to_end(monkeypatch):
+    """A whole session over its socket, no mocks of the session: a task waits
+    for the app's acknowledgement, a request is said meanwhile, and it starts
+    by itself when the task has ended. No model and no network."""
+    from test_instant import NoNetwork, ack, client, send, until
+
+    NoNetwork(monkeypatch)
+    monkeypatch.setattr(hands_free.local_speech, "preload", Mock())
+    monkeypatch.setattr(hands_free.local_speech, "problem", lambda spec: None)
+    monkeypatch.setattr(hands_free.local_speech, "downloaded", lambda: "parakeet:v3")
+
+    async def run():
+        async with client("drive", provider="chatgpt:gpt-6.1-terra") as (ws, s):
+            await s.live_start(hands_free.PROVIDER)
+            s.live.recognizer.transcribe = AsyncMock(return_value="Previous tab.")
+            await send(ws, "input.text.append", text="next tab")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == "press control+tab"
+            await utterance(s)  # said while the first task waits for the app
+            shown = await until(ws, "live.transcript", role="user")
+            assert (shown["text"], shown["final"]) == ("Next: Previous tab.", False)
+            assert s.live.waiting == ["Previous tab."] and s.turn_busy()
+            await ack(ws, first)  # the first task ends
+            shown = await until(ws, "live.transcript", role="user")
+            assert (shown["text"], shown["final"]) == ("Previous tab.", True)
+            second = (await until(ws, "computer.commands"))["cmds"][0]
+            assert second["line"] == "press control+shift+tab"
+            await ack(ws, second)
+            done = await until(ws, "task.updated", state="done")
+            assert done["title"] == "Previous tab."
+            assert not s.live.waiting
 
     asyncio.run(run())

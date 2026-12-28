@@ -371,6 +371,7 @@ class Session:
         self.list = None  # (TaskList, [(task id, mode, provider, decider, user)]) while one runs
         self.list_typed: set[int] = set()  # tasks the user typed or said while a list ran (queue_next)
         self.last_planned = None  # (task id, brain) of the last planner run: its sends count for the next list task
+        self.last_end = None  # (task id, status) of the last planner run that ended by itself (Hands-free reads it)
         self.ends: dict[int, str] = {}  # task id -> its run's status, until the list reads it
         self.closing = False
         # A Live `act` or `draw` batch holds the turn (live_turn). idle()
@@ -1903,6 +1904,7 @@ class Session:
                 finally:
                     self.planning = None
                     self.last_planned = (t.id, b)  # also when stopped: what it sent was sent
+            self.last_end = (t.id, result.status)
             if self.list is not None and any(e[0] == t.id for e in self.list[1]):
                 self.ends[t.id] = result.status  # read by list_status
             if b.cfg.guide:
