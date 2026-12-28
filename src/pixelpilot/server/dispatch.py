@@ -254,16 +254,21 @@ class WireGate(SafetyGate):
 
     def searches_in(self, el):
         """Return in a one-line field whose own name starts with "Search"
-        ("Search mail", "Search in Drive"), while the request is a search
-        (progress.Progress.search): the field this task clicked and typed its
-        query into. A web app's search box is often a plain text field, so
-        every "search for ..." stopped to ask before Return. Not for a text
-        area, and not for a name that only contains the word: "Message
-        #search" is a chat composer."""
+        ("Search mail", "Search in Drive"), while the request looks something
+        up (progress.Progress.search and .looks): the field this task clicked
+        and typed its query into. A web app's search box is often a plain
+        text field, so every "search for ..." stopped to ask before Return.
+        Not for a text area, and not for a name that only contains the word:
+        "Message #search" is a chat composer. A request that does not say it
+        searches ("play X", a name that answers the app's question) also
+        needs a name with no word for sending in it ("Search or post")."""
         work = self.work
-        if not (work and work.search) or el.get("role") not in SINGLE_LINE_ROLES:
+        if not (work and work.looks) or el.get("role") not in SINGLE_LINE_ROLES:
             return False
-        return any(n.strip().lower().startswith("search") for n in element_names(el))
+        names = element_names(el)
+        if not work.search and any(NEEDS_YES.search(n) for n in names):
+            return False
+        return any(n.strip().lower().startswith("search") for n in names)
 
     def only_selects(self, cmd):
         """In a bulk change, a line that only picks what a later line will

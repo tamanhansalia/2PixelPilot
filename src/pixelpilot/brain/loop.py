@@ -207,6 +207,9 @@ def planner_prompt(space: str, cfg: "BrainConfig", *, pointer: bool, elements: b
 
 
 PICK_ROLES = {"AXCheckBox", "AXRadioButton"} | (TEXT_ROLES - {"AXSecureTextField", "password"})
+# What says two looks at a point found the same text field (Brain._field_at).
+# Not its value: the text a task types changes it.
+FIELD_KEYS = ("role", "title", "label", "placeholder", "id", "x", "y", "w", "h")
 # How far from a point a screen change still counts as "there" while the
 # client names what is under it (Brain._moved_near), in frame px.
 NAMED_NEAR_PX = 80
@@ -1575,6 +1578,41 @@ class Brain:
             return []
         return els
 
+    async def _field_at(self, x: int, y: int, quiet_s: float = 0.35, same_s: float = 0.7, cap_s: float = 1.5):
+        """`_locate` for the text field this task's own click put the caret
+        in, before text or Return goes to it.
+
+        A search box opens suggestions when it takes focus, and a preview may
+        keep playing beside it: the picture around it never holds still for
+        `quiet_s`, and every search there stopped to ask. The field itself
+        does not change. So it is named once the screen around it is still, as
+        before, or once the client gave the same text field, with the same
+        name in the same place, at every look for `same_s`. Only for the
+        field: what a click lands on still needs a still screen, since it can
+        move away before the click."""
+        seq, last = getattr(self.ring, "seq", 0), None
+        if not self._acted_since_look:
+            els = await self.locate(x, y)
+            if not els or not self._moved_near(seq, x, y):
+                return [] if self._stopping() else els
+        start = quiet = same = time.monotonic()
+        while not self._stopping():
+            els = await self.locate(x, y)
+            now = time.monotonic()
+            if self._moved_near(seq, x, y):
+                seq, quiet = getattr(self.ring, "seq", 0), now
+            el = els[0] if els and els[0].get("role") in TEXT_ROLES else None
+            field = tuple(el.get(k) for k in FIELD_KEYS) if el else None
+            if field is None or field != last:
+                same = now
+            last = field
+            if now - quiet >= quiet_s or now - same >= same_s:
+                return els
+            if now - start >= cap_s:
+                break
+            await asyncio.sleep(quiet_s / 4)
+        return []
+
     def _moved_near(self, seq: int, x: int, y: int) -> bool:
         """Did a frame after `seq` change the screen around a point? Only
         there: a caret blinking in another field, a clock or a video must not
@@ -1641,7 +1679,7 @@ class Brain:
             self._named_now = (id(cmd), els)
         elif cmd.verb == "type" or focus_key:
             if self._named_focus is None and self._clicked_at is not None:
-                found = await self._locate(*self._clicked_at)
+                found = await self._field_at(*self._clicked_at)
                 if found and found[0].get("role") in TEXT_ROLES:
                     self._named_focus = found[0]
             if self._named_focus is None:

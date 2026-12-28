@@ -13,6 +13,10 @@ from ..commands import MUTATING
 
 TTL_S = 120
 _SEARCH = re.compile(r"\b(search(?:ing)?|find|filter|look up|look for)\b", re.I)
+# Requests that look something up without saying "search": the search box is
+# where "play X" goes when X is not on screen.
+_LOOKS = re.compile(r"\b(play|watch|listen to|show me|look at|google|youtube)\b", re.I)
+ANSWER_WORDS = 12  # an answer to the app's own question is about this long at most
 _BULK = re.compile(r"\b(all|every|everything|these|those|them|selected|selection|results|both)\b", re.I)
 _DELETE = re.compile(r"\b(delete|remove|trash|erase|discard)\b", re.I)
 # What a step must never do without a yes, however long nobody answers
@@ -87,11 +91,15 @@ class RecentWork:
         self.unsent_view = None
         self.rows = deque(maxlen=4)
         self.key = None
+        # When the last task ended by asking the user something, and it was
+        # looking something up: the time of that question.
+        self.asked_t = None
 
     def clear(self):
         self.key = None
         self.generation += 1
         self.unsent_view = None
+        self.asked_t = None
         self.rows.clear()
 
     def sync(self, s):
@@ -107,8 +115,11 @@ class RecentWork:
 
     def finish(self, s, work, status):
         self.sync(s)
+        self.asked_t = None
         if not s.memory_on or not work.current(s) or s.stopping:
             return
+        if status == "asked" and work.looks:
+            self.asked_t = s.clock.now()
         if work.search:
             self.rows.clear()  # latest query supersedes prior attempts, including spelling corrections
             frame = s.ring.newest()
@@ -137,6 +148,7 @@ class Progress:
         self.misses = 0
         rows = s.recent_work.sync(s)
         self.generation = s.recent_work.generation
+        self.looks = self.search or self._looks_up(s, task, rows)
         related = any(search for _, search, _ in rows) and not self.search
         self.unsent_view = s.recent_work.unsent_view if related else None
         self.bulk = bool(_DELETE.search(task) and (_BULK.search(task) or related))
@@ -181,6 +193,23 @@ class Progress:
                 "If the set is unclear or the screen did not change, ask the user with say."
             )
         self.hint = "\n".join(parts)
+
+    @staticmethod
+    def _looks_up(s, task, rows):
+        """Does this request look something up, although it does not say so?
+
+        "Play the song Riptide" does, and so does "Riptide." right after the
+        app asked "What is the song's name?" about a search. Read by the
+        safety gate only (WireGate.searches_in): Return in a search box this
+        task typed into then runs without asking. Never for a request that
+        itself sends, pays, signs in or deletes."""
+        asked_t = getattr(s.recent_work, "asked_t", None)
+        if _DELETE.search(task) or NEEDS_YES.search(task):
+            return False
+        if _LOOKS.search(task):
+            return True
+        answers = bool(rows) and asked_t is not None and s.clock.now() - asked_t < TTL_S
+        return answers and len(task.split()) <= ANSWER_WORDS
 
     def current(self, s):
         return self.key is not None and self.key == scope(s) and self.generation == s.recent_work.generation
