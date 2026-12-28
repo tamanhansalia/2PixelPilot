@@ -256,6 +256,44 @@ def test_stop_said_while_the_unfinished_request_is_sent(drive, quick):  # noqa: 
     asyncio.run(run())
 
 
+def test_the_apps_own_voice_neither_ends_nor_loses_the_request(drive, quick):  # noqa: F811
+    async def run():
+        live = await listen(drive, "Play the song called", *["Opened YouTube."] * 5, "Riptide.")
+        monkey = hands_free.REST_MS
+        hands_free.REST_MS = 5000  # the wait itself is not under test here
+        await utterance(drive)
+        live.speaking(True)
+        for _ in range(5):  # more phrases than MAX_RESTS
+            await utterance(drive)
+            assert live.partial == "Play the song called" and live.rest is not None
+        drive.start.assert_not_called()
+        live.speaking(False)
+        for _ in range(12):
+            live.feed_audio(bytes(1920))
+        await utterance(drive)
+        assert started(drive) == ["Play the song called Riptide."]
+        hands_free.REST_MS = monkey
+        await drive.close()
+
+    asyncio.run(run())
+
+
+def test_the_request_still_goes_when_a_reply_covers_the_wait(drive, quick):  # noqa: F811
+    async def run():
+        live = await listen(drive, "Check any comments is", "Opened YouTube.")
+        await utterance(drive)
+        live.speaking(True)
+        await utterance(drive)
+        live.speaking(False)
+        for _ in range(12):
+            live.feed_audio(bytes(1920))
+        await settled(live)
+        assert started(drive) == ["Check any comments is"]
+        await drive.close()
+
+    asyncio.run(run())
+
+
 def test_only_for_english(drive):  # noqa: F811
     async def run():
         drive.cfg.stt_language = "de"

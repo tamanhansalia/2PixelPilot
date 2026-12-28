@@ -454,7 +454,7 @@ class HandsFree:
                     return
                 elif question or s.asking:
                     note("ignored a non-answer or an answer to an expired question")
-                elif text or self.partial:
+                elif text or (self.partial and heard.strip()):  # nothing heard (or the app's own voice): wait on
                     busy = phrase.busy
                     # Decode an overlapping phrase before dispatching anything.
                     # Stop preempts the first command, even during model startup.
