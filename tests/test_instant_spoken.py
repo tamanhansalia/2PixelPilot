@@ -315,3 +315,13 @@ def test_a_new_form_said_while_a_task_runs_is_queued(monkeypatch):
                 assert not s.plain_request(said), said
 
     asyncio.run(run())
+
+
+def test_open_a_site_here_or_now_drops_the_last_words():
+    """ "Open Gmail here." looked for an app called "Gmail here" and ended there."""
+    seen = ["Google Chrome", "Finder"]
+    for said in ("Open Gmail here.", "open Gmail now", "Okay, open Gmail for me", "open Finder right here"):
+        got = instant.match(said, app="Google Chrome", apps=seen)
+        assert got == instant.Intent("open", text="Finder" if "Finder" in said else "Gmail"), said
+    for said in ("open the menu here", "open Budget here", "open this now"):
+        assert instant.match(said, app="Google Chrome", apps=seen) is None, said

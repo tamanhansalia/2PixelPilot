@@ -13,6 +13,9 @@
                                   all but undo only in a known browser (is_browser)
     go down | go up [a bit | a lot | more]
                                -> the same scroll as "scroll down|up", in a known browser
+    open <site or app> here | now | for me
+                               -> the same without the last words, when the name is a
+                                  well-known site, an address or an app seen in front
     open <site> in a new tab   -> open "<its address>"   (a well-known site or an address)
     go to | switch to <app>    -> open "<app>"   (only an app that was in front in this session)
     hello | are you there | can you hear me
@@ -120,6 +123,9 @@ def sure_open(said: str, name: str, apps: Iterable[str]) -> bool:
     )
 
 
+# "Open Gmail here", "open Notes for me": the last words are not the name.
+# One separator only, as for the other trailing words above.
+_OPEN_TAIL = re.compile(r"\s(?:(?:right\s+)?(?:here|now)|for\s+me)$", re.I)
 _IN_NEW_TAB = re.compile(r"^(.+?)\s+in\s+(?:a\s+|the\s+)?new\s+tab$", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(?:(?:it|this|the page|back)\s+)?(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
@@ -363,6 +369,14 @@ def match(
         # is no address goes to the model, as before.
         site = known_site(tab[1]) or (instant_link(tab[1]) if not any(c.isspace() for c in tab[1]) else None)
         return Intent("open", text=site) if site and site.startswith("https://") else None
+
+    if spoken and verb == "open" and rest and (tail := _OPEN_TAIL.search(rest)):
+        # No app or folder is called "Gmail here": that failed and ended the
+        # request. The name before it opens when it surely is one; anything
+        # else ("open the menu here") is about the screen, for the model.
+        bare = rest[: tail.start()].strip()
+        led = match(f"open {bare}", platform=platform, app=app, apps=apps) if bare else None
+        return led if led and led.kind == "open" and sure_open(f"open {bare}", led.text, apps) else None
 
     if verb == "open" and rest:
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
