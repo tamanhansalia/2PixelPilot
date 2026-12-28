@@ -274,8 +274,8 @@ enum Relaunch {
     static func now(_ appURL: URL = Bundle.main.bundleURL) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$2\"", "sh",
-                       String(ProcessInfo.processInfo.processIdentifier), appURL.path]
+        p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$2\" --args \"$3\"", "sh",
+                       String(ProcessInfo.processInfo.processIdentifier), appURL.path, LaunchReason.relaunched]
         try? p.run()
         NSApp.terminate(nil)
     }

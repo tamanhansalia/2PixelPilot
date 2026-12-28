@@ -1533,14 +1533,22 @@ final class AppState: ObservableObject {
         live = true
         liveRan = false
         liveDetail = "Starting on-device speech…"
+        if status == .connected, let session {
+            requestHandsFree(session)
+        } else {
+            expectHandsFree(within: 60)  // the brain is still starting: its own time comes first
+        }
+    }
+
+    /// Gives up on a start nothing answers to.
+    private func expectHandsFree(within seconds: Double) {
         let attempt = UUID()
         handsFreeAttempt = attempt
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             guard let self, self.handsFreeAttempt == attempt else { return }
             self.endLive(notify: true)
             self.liveError = "No response from on-device speech. Reconnect and try again."
         }
-        if status == .connected, let session { requestHandsFree(session) }
     }
 
     private func requestHandsFree(_ s: ClientSession) {
@@ -1550,6 +1558,7 @@ final class AppState: ObservableObject {
             liveError = "Hands-free needs Drive and the local brain started by this app."
             return
         }
+        expectHandsFree(within: 15)
         s.stopSpeaking()
         s.startLive(provider: ClientSession.handsFreeProvider)
     }

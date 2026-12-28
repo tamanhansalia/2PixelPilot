@@ -87,6 +87,10 @@ enum LaunchReason {
         guard let event, event.eventID == AEEventID(kAEOpenApplication) else { return false }
         return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
     }
+
+    /// 2PixelPilot started itself again (`Relaunch`): nobody clicked it, so it does not start to listen.
+    static let relaunched = "--relaunched"
+    static func isRelaunch(_ arguments: [String] = CommandLine.arguments) -> Bool { arguments.contains(relaunched) }
 }
 
 /// Hands the front back to the app the user was in. A Dock app stays in front
