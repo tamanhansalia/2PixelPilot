@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from pixelpilot import config
 from pixelpilot.commands import parse_line
 from pixelpilot.config import Config, ConfigError, load_config
 from pixelpilot.safety.gate import Verdict
@@ -36,6 +37,8 @@ def secs(line, what=None, *, named=True, verdict=ASKS, **kw):
 
 def test_off_unless_the_user_set_it(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
+    # Not this machine's own settings file, where the user may have set it.
+    monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     assert Config().confirm_auto_s == 0
     assert secs("click 10 10", 'button "Delete"', seconds=0) == 0
     assert load_config(overrides={"confirm_auto_s": 5}).confirm_auto_s == 5
