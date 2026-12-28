@@ -245,6 +245,9 @@ public struct LiveState: Codable, Equatable, Sendable {
     public var provider: String?
     public var fps: Double?
     public var error: String?
+    /// Hands-free: this brain honors `ClientState.speaking`, so replies may be
+    /// read aloud with the microphone open. nil: an older brain, stay silent.
+    public var replies_aloud: Bool?
 }
 
 public struct LiveTranscript: Codable, Equatable, Sendable {
@@ -466,6 +469,8 @@ public struct ClientState: Codable, Equatable, Sendable {
     /// or no Accessibility access): the reason, and since when (session clock).
     public var frames_held: String? = nil
     public var frames_held_since: Double? = nil
+    /// True while a reply is read aloud with the hands-free microphone open.
+    public var speaking: Bool? = nil
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
                 focusContext: String? = nil, focusAfterCmd: String? = nil) {
         self.held = held

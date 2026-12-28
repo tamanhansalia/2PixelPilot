@@ -33,6 +33,125 @@ def utterance(s):
     return s.live.job
 
 
+def feed(s, chunks, loud=True):
+    """`chunks` x 40 ms of sound or silence; returns the recognizer's job."""
+    for i in range(chunks):
+        s.media(HEADER.pack(4, 0.0, i) + (b"\x00\x20" * 960 if loud else bytes(1920)))
+    return s.live.job
+
+
+async def speaking(s, on):
+    state = {"held": [], "pointer": {"x": 1, "y": 1}, **({"speaking": True} if on else {})}
+    await s.receive(json.dumps({"type": "client.state", "data": state}))
+
+
+def notices(s):
+    return [c.kwargs["text"] for c in s.emit.await_args_list if c.args[0] == "live.transcript" and c.kwargs["role"] == "agent"]
+
+
+@pytest.mark.parametrize("own_voice", ["Welcome to YouTube.", "What do you mean?", "Yes.", "Open Chrome."])
+def test_the_apps_own_voice_is_never_a_request(drive, own_voice):
+    async def run():
+        s = drive
+        s.heard = AsyncMock()
+        await s.live_start(hands_free.PROVIDER)
+        s.emit.assert_any_await(
+            "live.state", on=True, provider=hands_free.PROVIDER, fps=0, audio_rate=24000, replies_aloud=True
+        )
+        s.live.recognizer.transcribe = AsyncMock(return_value=own_voice)
+        await speaking(s, True)
+        assert "speaking" not in s.state  # about the microphone: never in the planner's context
+        await utterance(s)
+        s.heard.assert_not_awaited()
+        assert notices(s) == []
+        # The reply ends; what is said next is a request again, complete.
+        await speaking(s, False)
+        feed(s, 10, loud=False)
+        s.live.recognizer.transcribe = AsyncMock(return_value="Open Chrome.")
+        await utterance(s)
+        s.heard.assert_awaited_once_with("Open Chrome.")
+        await s.live_stop()
+
+    asyncio.run(run())
+
+
+def test_an_answer_right_after_the_reply_is_not_joined_to_it(drive):
+    async def run():
+        s = drive
+        s.heard = AsyncMock()
+        await s.live_start(hands_free.PROVIDER)
+        s.live.recognizer.transcribe = AsyncMock(return_value="Riptide.")
+        await speaking(s, True)
+        feed(s, 20)  # the end of the reply, still open in the detector
+        await speaking(s, False)
+        feed(s, 10, loud=False)  # 0.4 s: shorter than the end-of-speech wait
+        feed(s, 6)
+        await feed(s, 20, loud=False)
+        s.heard.assert_awaited_once_with("Riptide.")
+        assert s.live.recognizer.transcribe.await_count == 1  # the reply's own end was dropped unheard
+        await s.live_stop()
+
+    asyncio.run(run())
+
+
+def test_stop_counts_while_a_reply_is_read_aloud(drive):
+    async def run():
+        s = drive
+        s.stop = AsyncMock()
+        await s.live_start(hands_free.PROVIDER)
+        s.live.recognizer.transcribe = AsyncMock(return_value="Stop.")
+        await speaking(s, True)
+        await utterance(s)
+        s.stop.assert_awaited_once()
+        assert s.live is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_someone_who_talks_across_the_reply_is_asked_to_say_it_again(drive, before):
+    # Half a request must never run ("don't delete it" without its "don't").
+    async def run():
+        s = drive
+        s.heard = AsyncMock()
+        await s.live_start(hands_free.PROVIDER)
+        s.live.recognizer.transcribe = AsyncMock(return_value="delete it")
+        if before:
+            feed(s, 6)
+            await speaking(s, True)
+            feed(s, 4)
+        else:
+            await speaking(s, True)
+            feed(s, 6)
+            await speaking(s, False)
+            feed(s, 12)  # still talking when the reply is over
+        await feed(s, 20, loud=False)
+        s.heard.assert_not_awaited()
+        assert notices(s) == ["I was still talking. Please say that again."]
+        await s.live_stop()
+
+    asyncio.run(run())
+
+
+def test_the_apps_own_yes_never_approves(drive):
+    async def run():
+        s = drive
+        await s.live_start(hands_free.PROVIDER)
+        s.live.recognizer.transcribe = AsyncMock(return_value="Yes.")
+        s.asking = ("confirm_1", True)
+        s.resolve = Mock()
+        await speaking(s, True)
+        await utterance(s)
+        s.resolve.assert_not_called()
+        await speaking(s, False)
+        feed(s, 10, loud=False)
+        await utterance(s)
+        s.resolve.assert_called_once_with("confirm_1", True)
+        await s.live_stop()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("text,expected", [
     # No wake word needed: a whole phrase is the request.
     ("Open the browser", "Open the browser"), ("What is on my screen?", "What is on my screen?"),
