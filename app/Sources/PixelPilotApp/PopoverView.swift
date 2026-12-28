@@ -289,6 +289,10 @@ struct PopoverView: View {
             .padding(.horizontal, 12).padding(.vertical, 10)
             Divider().padding(.leading, 12)
             liveToggle.padding(.horizontal, 12).padding(.vertical, 10)
+            if state.offersLiveMode {
+                Divider().padding(.leading, 12)
+                LiveModeRow(state: state).padding(.horizontal, 12).padding(.vertical, 10)
+            }
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.5)))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(P.hairline, lineWidth: 0.5))
@@ -327,7 +331,7 @@ struct PopoverView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.offersHandsFree ? "Hands-free" : "Live")
-                if !state.live, let error = state.liveError {
+                if !state.live, !state.liveMode.usedLast, let error = state.liveError {
                     // Why Live did not start or stopped (a missing key, a dead proxy, a closed session), kept after it switched off.
                     Text(error).font(.caption).foregroundStyle(P.cutaway)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -338,7 +342,7 @@ struct PopoverView: View {
                 }
             }
             Spacer()
-            Toggle(state.offersHandsFree ? "Hands-free Drive" : "Live mode", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
+            Toggle(state.offersHandsFree ? "Hands-free Drive" : "Live mode", isOn: Binding(get: { state.usualLiveOn }, set: { state.setLive($0) }))
                 .toggleStyle(.switch).controlSize(.small).labelsHidden()
         }
     }

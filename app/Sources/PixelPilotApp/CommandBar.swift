@@ -86,7 +86,10 @@ extension PopoverView {
             .pickerStyle(.inline)
             Divider()
             Toggle(state.offersHandsFree ? "Hands-free" : "Live",
-                   isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
+                   isOn: Binding(get: { state.usualLiveOn }, set: { state.setLive($0) }))
+            if state.offersLiveMode {
+                Toggle("Live", isOn: Binding(get: { state.liveModeActive }, set: { state.setLiveMode($0) }))
+            }
             Divider()
             Button("History…", action: openHistory).keyboardShortcut("y")
             Button("Settings…", action: openSettings).keyboardShortcut(",")
