@@ -737,6 +737,50 @@ import Testing
         #expect(!ex.execute(.click(x: 200, y: 200, button: .left, count: 1), mapping: m).ok && poster.log.isEmpty)
     }
 
+    /// macOS 27: the Dock's window covers the whole screen and lets clicks
+    /// through except on the Dock. The system's hit test decides there; any
+    /// other window in the way still blocks, and so does no answer.
+    @Test func theDocksScreenWideWindowBlocksOnlyWhereTheDockIs() {
+        let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
+        let level = Int(CGWindowLevelForKey(.dockWindow))
+        let dock = row(77, layer: level, 0, 0, 1000, 1000, name: "Dock")
+        let app = row(500, layer: 0, 100, 100, 400, 300, name: "FixtureApp")
+        func click(_ info: [[String: Any]], lands: Bool, dockPID: pid_t? = 77) -> (out: ExecOutcome, asked: Int, posted: Bool) {
+            let poster = RecordingPoster()
+            let ex = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
+            var asked = 0
+            ex.clickLands = { x, y in
+                #expect(x == 200 && y == 200)
+                asked += 1
+                return lands
+            }
+            ex.windowStack = {
+                Executor.clickStack(info, target: 500, own: 700, ownClickThrough: [], ownTakingClicks: [], windowServer: nil, dock: dockPID)
+            }
+            let out = ex.execute(.click(x: 200, y: 200, button: .left, count: 1), mapping: m)
+            return (out, asked, !poster.log.isEmpty)
+        }
+        let through = click([dock, app], lands: true)
+        #expect(through.out.ok && through.posted)
+        // On the Dock itself, or with no answer from the hit test: refused.
+        let onDock = click([dock, app], lands: false)
+        #expect(!onDock.out.ok && !onDock.posted && onDock.out.localNote == "Blocked by Dock")
+        // Looking through the Dock's window never looks through another app's, above or under it.
+        let slack = row(600, layer: 3, 150, 150, 100, 80, name: "Slack")
+        for info in [[dock, slack, app], [slack, dock, app]] {
+            let covered = click(info, lands: true)
+            #expect(!covered.out.ok && !covered.posted && covered.out.localNote == "Blocked by Slack")
+        }
+        // No target window under the point: still refused.
+        #expect(!click([dock, row(500, layer: 0, 600, 600, 100, 100)], lands: true).out.ok)
+        // Only the Dock's own window at the Dock's level counts, by pid, not by name.
+        #expect(!click([row(600, layer: level, 0, 0, 1000, 1000, name: "Dock"), app], lands: true).out.ok)
+        #expect(!click([row(77, layer: 101, 0, 0, 1000, 1000, name: "Dock"), app], lands: true).out.ok)
+        #expect(!click([dock, app], lands: true, dockPID: nil).out.ok)
+        // Nothing of the Dock over the point: the hit test is not asked.
+        #expect(click([app], lands: false).asked == 0 && click([app], lands: false).out.ok)
+    }
+
     /// End to end through the executor: a floating panel from another pid
     /// on layer 3 over the target posts nothing.
     @Test func driveRefusesClicksUnderAnotherAppsFloatingPanel() {

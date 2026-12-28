@@ -91,7 +91,22 @@ public final class Executor {
         }
         let own = OwnWindows.snapshot()
         return Self.clickStack(info, target: pid, own: self.ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks,
-                               pointer: self.pointerLocation())
+                               pointer: self.pointerLocation(), dock: Self.dockPID())
+    }
+    /// Would a click at a point reach the target app? The system's own hit
+    /// test, asked only where the Dock's window is on top. Replaceable in tests.
+    public lazy var clickLands: (Double, Double) -> Bool = { [unowned self] x, y in
+        guard let name = self.targetApp, let pid = Apps.find(name)?.processIdentifier else { return false }
+        return AXSearch.clickLands(on: pid, at: CGPoint(x: x, y: y))
+    }
+    /// Looked up each time: the Dock restarts with a new pid.
+    static func dockPID() -> pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier
+    }
+    func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pointer: (x: Double, y: Double))
+        -> (point: (x: Double, y: Double), blocker: StackedWindow?)?
+    {
+        CaptureSource.offTarget(planned, stack: stack, pointer: pointer, lands: { self.clickLands($0, $1) })
     }
 
     /// The windows a HID click can land on, front to back, from
@@ -108,11 +123,12 @@ public final class Executor {
     /// pid, no row is dropped as the pointer. 2PixelPilot's own windows are dropped only when
     /// they ignore mouse events (`ownClickThrough`, by window number), and
     /// the parts of those that still take clicks (`ownTakingClicks`, Quartz
-    /// global points) go on top as blocking.
+    /// global points) go on top as blocking. The Dock's row (`dock`, by pid,
+    /// at the Dock's level) is kept but marked `mayLetThrough`.
     static func clickStack(_ info: [[String: Any]], target pid: pid_t, own: pid_t,
                            ownClickThrough: Set<Int>, ownTakingClicks: [CGRect],
                            pointer: (x: Double, y: Double)? = nil,
-                           windowServer: pid_t? = WindowServerProcess.pid) -> [StackedWindow] {
+                           windowServer: pid_t? = WindowServerProcess.pid, dock: pid_t? = nil) -> [StackedWindow] {
         var out = ownTakingClicks.map {
             StackedWindow(x: Double($0.minX), y: Double($0.minY), w: Double($0.width), h: Double($0.height), isTarget: false, owner: "2PixelPilot")
         }
@@ -128,7 +144,9 @@ public final class Executor {
                    .contains(CGPoint(x: pointer.x, y: pointer.y)) { continue }
             if owner == own, let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, ownClickThrough.contains(n) { continue }
             out.append(StackedWindow(x: Double(b["X"] ?? 0), y: Double(b["Y"] ?? 0), w: Double(b["Width"] ?? 0), h: Double(b["Height"] ?? 0),
-                                     isTarget: owner == pid && owner != own, owner: w[kCGWindowOwnerName as String] as? String))
+                                     isTarget: owner == pid && owner != own, owner: w[kCGWindowOwnerName as String] as? String,
+                                     mayLetThrough: dock != nil && owner == dock && owner != pid
+                                         && (w[kCGWindowLayer as String] as? NSNumber)?.int32Value == CGWindowLevelForKey(.dockWindow)))
         }
         return out
     }
@@ -350,12 +368,12 @@ public final class Executor {
                 }
                 // 2PixelPilot's own pill is over the point: it yields within a frame or two.
                 let deadline = Date().addingTimeInterval(pillWait)
-                while CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation())?.blocker?.owner == "2PixelPilot",
+                while offTarget(planned, stack: stack, pointer: pointerLocation())?.blocker?.owner == "2PixelPilot",
                       Date() < deadline {
                     usleep(10_000)
                     stack = windowStack() ?? []
                 }
-                if let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) {
+                if let off = offTarget(planned, stack: stack, pointer: pointerLocation()) {
                     let msg = Self.offTarget(app: targetApp ?? "the target app", blocker: off.blocker)
                     var out = ExecOutcome(ok: false, error: msg.error, via: "none", planned: planned, cursor: cursor)
                     out.localNote = msg.localNote
@@ -1156,7 +1174,7 @@ public final class Executor {
         let window = windowUnder(target.pid, at)
         guard comesToFront(target) else { return Self.pressOffTarget }
         guard windowUnder(target.pid, at) == window, let stack = windowStack(),
-              CaptureSource.offTarget([press], stack: stack, pointer: pointer) == nil else { return "stale_target" }
+              offTarget([press], stack: stack, pointer: pointer) == nil else { return "stale_target" }
         return nil
     }
 

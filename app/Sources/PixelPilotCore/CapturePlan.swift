@@ -127,9 +127,15 @@ public enum CaptureSource: String, Equatable, Sendable {
     /// Same, plus the window that would take the event instead: another
     /// app's window on top, or nil for a point no window covers (a gap, the
     /// padding, the desktop).
-    public static func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pointer: (x: Double, y: Double))
+    ///
+    /// `lands` settles a point whose top window is only `mayLetThrough`: true
+    /// when a click there reaches the target. Then that window is looked
+    /// through and the ones under it decide; by default it blocks.
+    public static func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pointer: (x: Double, y: Double),
+                                 lands: (Double, Double) -> Bool = { _, _ in false })
         -> (point: (x: Double, y: Double), blocker: StackedWindow?)?
     {
+        var asked: (x: Double, y: Double, lands: Bool)?  // a click is a press and a release at one point: asked once
         for e in planned {
             let p: (x: Double, y: Double)
             switch e.kind {
@@ -138,7 +144,11 @@ public enum CaptureSource: String, Equatable, Sendable {
             default:
                 continue
             }
-            let top = stack.first(where: { $0.contains(p.x, p.y) })
+            var top = stack.first(where: { $0.contains(p.x, p.y) })
+            if top?.mayLetThrough == true {
+                if asked?.x != p.x || asked?.y != p.y { asked = (p.x, p.y, lands(p.x, p.y)) }
+                if asked?.lands == true { top = stack.first(where: { !$0.mayLetThrough && $0.contains(p.x, p.y) }) }
+            }
             if top?.isTarget != true { return (p, top) }
         }
         return nil
@@ -151,13 +161,18 @@ public struct StackedWindow: Equatable, Sendable {
     public var x, y, w, h: Double
     public var isTarget: Bool
     public var owner: String?
-    public init(x: Double, y: Double, w: Double, h: Double, isTarget: Bool, owner: String? = nil) {
+    /// The Dock's window: on macOS 27 it covers the whole screen and lets
+    /// clicks through everywhere but on the Dock itself, which its frame
+    /// does not tell.
+    public var mayLetThrough: Bool
+    public init(x: Double, y: Double, w: Double, h: Double, isTarget: Bool, owner: String? = nil, mayLetThrough: Bool = false) {
         self.x = x
         self.y = y
         self.w = w
         self.h = h
         self.isTarget = isTarget
         self.owner = owner
+        self.mayLetThrough = mayLetThrough
     }
 
     public func contains(_ px: Double, _ py: Double) -> Bool { px >= x && px < x + w && py >= y && py < y + h }
