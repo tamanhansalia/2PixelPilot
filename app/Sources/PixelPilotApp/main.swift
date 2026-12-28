@@ -555,25 +555,22 @@ enum AppWindows {
     }
 }
 
-/// Menu-bar icon: template outline, with an orange dot during tasks or microphone capture.
+/// Menu-bar icon: the two pointers. During a task or while the microphone is
+/// open, an orange dot takes the second pointer's place.
 enum StatusIcon {
     static func image(running: Bool) -> NSImage {
-        let size = NSSize(width: 18, height: 18)
-        let img = NSImage(size: size, flipped: true) { _ in
-            let k: CGFloat = 14 / 28
-            let p = NSBezierPath()
-            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 2 + x * k, y: 2 + y * k) }
-            p.move(to: pt(3, 3))
-            p.line(to: pt(18.43, 7.34))
-            p.appendArc(withCenter: pt(16, 16), radius: 9 * k, startAngle: atan2(7.34 - 16, 18.43 - 16) * 180 / .pi,
-                        endAngle: atan2(18.43 - 16, 7.34 - 16) * 180 / .pi, clockwise: false)
-            p.close()
-            p.lineWidth = 1.4
-            NSColor.black.setStroke()
-            p.stroke()
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { r in
+            let mark = Formation.small(in: r)
+            // Not a template while the dot is orange, so the pointer picks the
+            // menu bar's own text colour instead: dark on light, light on dark.
+            (running ? NSColor.labelColor : .black).setFill()
+            NSBezierPath(cgPath: mark.front.cgPath).fill()
             if running {
                 NSColor.systemOrange.setFill()
-                NSBezierPath(ovalIn: NSRect(x: 13, y: 13, width: 4, height: 4)).fill()
+                NSBezierPath(ovalIn: NSRect(x: 11, y: 11, width: 5.5, height: 5.5)).fill()
+            } else {
+                NSColor.black.withAlphaComponent(0.5).setFill()
+                NSBezierPath(cgPath: mark.back.cgPath).fill()
             }
             return true
         }

@@ -13,7 +13,7 @@ enum DrawMetrics {
     static let cardWidth: CGFloat = 260
     static let answerWidth: CGFloat = 380
     static let answerMaxHeight: CGFloat = 420
-    /// The 2PixelPilot mark (an "F" disc) that starts every label, pill and text,
+    /// The 2PixelPilot mark (its pointer on a disc) that starts every label, pill and text,
     /// so no drawn word passes for the system's or another app's. Its width
     /// with the gap after it.
     static let mark: CGFloat = 14
@@ -105,7 +105,7 @@ enum DrawMetrics {
 extension DrawItem {
     var color: Color {
         if let c = DrawColor.rgba(spec.color) { return Color(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: c.a) }
-        return Theme.Palette.canopy
+        return Theme.Palette.drawing
     }
 
     var lineWidth: CGFloat {
@@ -310,13 +310,14 @@ enum DrawRenderer {
                at: CGPoint(x: p.x + DrawMetrics.markSpan, y: p.y), anchor: .leading)
     }
 
-    /// The 2PixelPilot mark: a small disc with an "F", the same on every drawn word.
+    /// The 2PixelPilot mark: its pointer on a small disc, the same on every drawn word.
     static func mark(at p: CGPoint, disc: Color, ink: Color, in c: inout GraphicsContext) {
         let d = DrawMetrics.mark
         let r = CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)
         c.fill(Path(ellipseIn: r), with: .color(disc))
-        let f = c.resolve(Text("F").font(.system(size: 9.5, weight: .heavy, design: .rounded)).foregroundColor(ink))
-        c.draw(f, at: p)
+        // The pointer's body sits at about 12 of its 28 units: that point goes in the middle.
+        let k = d * 0.8
+        c.fill(PilotShape().path(in: CGRect(x: p.x - k * 12.2 / 28, y: p.y - k * 12.2 / 28, width: k, height: k)), with: .color(ink))
     }
 
     static func badge(_ item: DrawItem, in c: inout GraphicsContext, progress k: Double, reduce: Bool, bounds: CGRect? = nil) {

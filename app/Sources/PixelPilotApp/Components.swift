@@ -5,12 +5,16 @@ import SwiftUI
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
-/// The 2PixelPilot mark.
+/// The 2PixelPilot mark, without its tile: two pointers in formation.
 struct PilotMark: View {
     var size: CGFloat = 16
     var body: some View {
-        PilotShape().fill(P.canopy)
-            .frame(width: size, height: size)
+        let mark = Formation.small(in: CGRect(x: 0, y: 0, width: size, height: size))
+        ZStack {
+            mark.back.fill(P.canopy.opacity(0.5))
+            mark.front.fill(P.canopy)
+        }
+        .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 }

@@ -17,11 +17,20 @@ public enum Theme {
     private static func system(_ c: NSColor) -> Color { Color(nsColor: c) }
 
     /// macOS system colours: they follow the accent colour, light and dark,
-    /// and Increase Contrast from System Settings. Clay is only the
-    /// companion's own colour (its pointer and trail, the logo), never a control's.
+    /// and Increase Contrast from System Settings. The greens are only the
+    /// companion's own (its pointer, tag and trail, the logo), never a control's.
     public enum Palette {
-        /// The companion and the logo. Not for controls or text.
-        public static let canopy = dynamic(0xD97757, 0xD97757)
+        /// The companion's marks with nothing behind them: the trail, the click
+        /// ring, the small logo. One green that shows on light and on dark (3:1
+        /// or more on both; ThemeContrastTests). Not for controls or text.
+        public static let canopy = Color(nsColor: canopyNS)
+        public static let canopyNS = NSColor(hex: 0x1F874D)
+        /// The pointer itself, always inside its pale steel edge.
+        public static let cloak = Color(nsColor: NSColor(hex: 0x17613A))
+        public static let steel = Color(nsColor: NSColor(hex: 0xF1F5F3))
+        /// What the AI draws on the screen (arrows, circles, labels) when it
+        /// names no colour. Orange, as the brain's prompt calls its drawings.
+        public static let drawing = Color(nsColor: NSColor(hex: 0xD97757))
         /// Filled buttons, switches, selection, focus: the Mac's accent colour.
         /// SwiftUI's own: a menu's arrows come out red when tinted with
         /// `controlAccentColor` through NSColor.
@@ -51,7 +60,13 @@ public enum Theme {
         public static let surface = system(.windowBackgroundColor)
         public static let surfaceSunken = system(.quaternarySystemFill)
         public static let materialTint = system(.windowBackgroundColor).opacity(0.5)
-        /// Behind the logo, as in the app icon.
+        /// The app icon's tile, top and bottom, and its two pointers (PilotLogo;
+        /// scripts/make_icon.swift draws the same).
+        public static let tileTop = Color(nsColor: NSColor(hex: 0x24744A))
+        public static let tileBottom = Color(nsColor: NSColor(hex: 0x0B3A22))
+        public static let tileEdge = Color(nsColor: NSColor(hex: 0x175A37))
+        public static let wingman = Color(nsColor: NSColor(hex: 0x04170D))
+        public static let steelDeep = Color(nsColor: NSColor(hex: 0xB9C5C1))
         public static let stratos = Color(nsColor: NSColor(hex: 0x1F1E1D))
     }
 
@@ -61,7 +76,7 @@ public enum Theme {
             switch s {
             case .waiting, .paused: return Palette.hold
             case .error: return Palette.cutaway
-            default: return Palette.canopy
+            default: return Palette.cloak
             }
         }
         public static func colors(for s: BuddyState) -> [Color] { [color(for: s), color(for: s)] }

@@ -1,5 +1,6 @@
 #!/usr/bin/env swift
-// Generate 2PixelPilot's macOS AppIcon.icns: the pointer mark on a charcoal tile.
+// Generate 2PixelPilot's macOS AppIcon.icns: two steel and black-green
+// pointers in formation on a dark green tile.
 // Usage: swift app/scripts/make_icon.swift [output.icns]
 import AppKit
 import CoreGraphics
@@ -43,51 +44,59 @@ func drawIcon(size px: Int) -> NSBitmapImageRep {
     ctx.translateBy(x: 0, y: s)
     ctx.scaleBy(x: 1, y: -1)
 
-    // Standard macOS Big Sur+ icon inset (~9.7% margin, continuous-feel rounded rect).
-    let inset = s * (100.0 / 1024.0)
-    let box = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
-    let radius = box.width * 0.225
-    let squircle = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    // Apple's Mac icon grid: a 824-point tile with 100 points around it, in 1024.
+    let u = s / 1024
+    let box = CGRect(x: 100 * u, y: 100 * u, width: 824 * u, height: 824 * u)
+    let tile = CGPath(roundedRect: box, cornerWidth: 190 * u, cornerHeight: 190 * u, transform: nil)
+    func gradient(_ a: UInt32, _ b: UInt32, from p: CGPoint, to q: CGPoint, in path: CGPath) {
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        ctx.drawLinearGradient(CGGradient(colorsSpace: cs, colors: [color(a), color(b)] as CFArray, locations: [0, 1])!,
+                               start: p, end: q, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        ctx.restoreGState()
+    }
 
     // A soft shadow under the tile, as macOS icons have.
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.012), blur: s * 0.028, color: color(0x000000, alpha: 0.28))
-    ctx.addPath(squircle)
-    ctx.setFillColor(color(0x1F1E1D))
+    ctx.addPath(tile)
+    ctx.setFillColor(color(0x0B3A22))
     ctx.fillPath()
     ctx.restoreGState()
+    gradient(0x24744A, 0x0B3A22, from: CGPoint(x: 0, y: box.minY), to: CGPoint(x: 0, y: box.maxY), in: tile)
 
-    // The pointer mark (PilotShape in BuddyViews.swift): corners in a 28 x 28
-    // box with their radii, tip at (3, 3). It points at one ivory pixel.
-    // The pixel and the pointer together are centred on the tile: measured on
-    // the rendered icon, what shows of them is centred at 9.6 in the mark's units.
-    let markSize = box.width * 0.60
-    let k = markSize / 28.0
-    let origin = CGPoint(x: box.midX - 9.6 * k, y: box.midY - 9.6 * k)
-    func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: origin.x + x * k, y: origin.y + y * k) }
-    let corners: [(CGFloat, CGFloat, CGFloat)] = [(3, 3, 0.8), (25.5, 11.5, 2.6), (15.2, 15.2, 1.6), (11.5, 25.5, 2.6)]
-    let mark = CGMutablePath()
-    let last = corners[corners.count - 1]
-    mark.move(to: pt((last.0 + corners[0].0) / 2, (last.1 + corners[0].1) / 2))
-    for i in corners.indices {
-        let here = corners[i], next = corners[(i + 1) % corners.count]
-        mark.addArc(tangent1End: pt(here.0, here.1), tangent2End: pt(next.0, next.1), radius: here.2 * k)
+    // The pointer (PilotShape in BuddyViews.swift): corners in a 28 x 28 box
+    // with their radii, 19 icon points a unit. PilotLogo draws the same logo.
+    let corners: [(CGFloat, CGFloat, CGFloat)] = [(3, 3, 0.9), (26, 12.6, 1.5), (13.4, 13.4, 1.2), (12.6, 26, 1.5)]
+    func pointer(_ ox: CGFloat, _ oy: CGFloat) -> CGPath {
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (ox + x * 19) * u, y: (oy + y * 19) * u) }
+        let path = CGMutablePath()
+        for i in corners.indices {
+            let (x, y, r) = corners[i]
+            let last = corners[(i + corners.count - 1) % corners.count], next = corners[(i + 1) % corners.count]
+            let a = CGVector(dx: last.0 - x, dy: last.1 - y), b = CGVector(dx: next.0 - x, dy: next.1 - y)
+            let la = hypot(a.dx, a.dy), lb = hypot(b.dx, b.dy)
+            let t = r / tan(acos((a.dx * b.dx + a.dy * b.dy) / (la * lb)) / 2)
+            let into = pt(x + a.dx / la * t, y + a.dy / la * t)
+            if i == 0 { path.move(to: into) } else { path.addLine(to: into) }
+            path.addQuadCurve(to: pt(x + b.dx / lb * t, y + b.dy / lb * t), control: pt(x, y))
+        }
+        path.closeSubpath()
+        return path
     }
-    mark.closeSubpath()
+    func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * u, y: y * u) }
 
-    // The pixel: a small ivory square just past the tip. The rounded tip shows
-    // at about (4.5, 4.5); the pixel ends 0.6 before it.
-    let px = 5.0 * k
-    let pixel = CGRect(x: pt(3.9, 3.9).x - px, y: pt(3.9, 3.9).y - px, width: px, height: px)
-    ctx.addPath(CGPath(roundedRect: pixel, cornerWidth: px * 0.18, cornerHeight: px * 0.18, transform: nil))
-    ctx.setFillColor(color(0xFAF9F5))
-    ctx.fillPath()
+    // The one that works for you, behind; then yours, in steel.
+    gradient(0x062012, 0x04170D, from: at(410, 384), to: at(710, 684), in: pointer(352, 326))
+    let front = pointer(176, 196)
+    ctx.addPath(front)
+    ctx.setStrokeColor(color(0x175A37))
+    ctx.setLineWidth(30 * u)
+    ctx.setLineJoin(.round)
+    ctx.strokePath()
+    gradient(0xFFFFFF, 0xB9C5C1, from: at(236, 256), to: at(536, 556), in: front)
 
-    ctx.addPath(mark)
-    ctx.setFillColor(color(0xD97757))
-    ctx.fillPath()
-
-    _ = cs
     NSGraphicsContext.restoreGraphicsState()
     return rep
 }

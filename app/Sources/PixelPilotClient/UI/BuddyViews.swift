@@ -1,29 +1,67 @@
 import AppKit
 import SwiftUI
 
-/// The Drop: a circle (r 9, centre 16,16 in a 28 pt box) with a tangent point
-/// at (3, 3), which is the hotspot.
-/// The 2PixelPilot mark: a pointer with softened corners, tip at (3, 3) of a
-/// 28 x 28 box. The companion, the menu-bar mark and the app icon all use it.
+/// The 2PixelPilot pointer: a swept dart with softened corners, its tip at
+/// (3, 3) of a 28 x 28 box, which is the hotspot. The companion, the menu-bar
+/// mark and the app icon all use it.
 public struct PilotShape: Shape {
     public init() {}
     /// Corners in the 28 x 28 box, with the radius each one is rounded by.
     static let corners: [(x: CGFloat, y: CGFloat, r: CGFloat)] = [
-        (3, 3, 0.8), (25.5, 11.5, 2.6), (15.2, 15.2, 1.6), (11.5, 25.5, 2.6),
+        (3, 3, 0.9), (26, 12.6, 1.5), (13.4, 13.4, 1.2), (12.6, 26, 1.5),
     ]
     public func path(in rect: CGRect) -> Path {
-        let k = rect.width / 28
+        let k = rect.width / 28, c = Self.corners
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
-        let c = Self.corners
         var path = Path()
-        let last = c[c.count - 1]
-        path.move(to: p((last.x + c[0].x) / 2, (last.y + c[0].y) / 2))
         for i in c.indices {
-            let here = c[i], next = c[(i + 1) % c.count]
-            path.addArc(tangent1End: p(here.x, here.y), tangent2End: p(next.x, next.y), radius: here.r * k)
+            let here = c[i], last = c[(i + c.count - 1) % c.count], next = c[(i + 1) % c.count]
+            let a = CGVector(dx: last.x - here.x, dy: last.y - here.y), b = CGVector(dx: next.x - here.x, dy: next.y - here.y)
+            let la = hypot(a.dx, a.dy), lb = hypot(b.dx, b.dy)
+            // The curve leaves each side where a circle of radius r would touch it.
+            let t = here.r / tan(acos((a.dx * b.dx + a.dy * b.dy) / (la * lb)) / 2)
+            let into = p(here.x + a.dx / la * t, here.y + a.dy / la * t)
+            if i == 0 { path.move(to: into) } else { path.addLine(to: into) }
+            path.addQuadCurve(to: p(here.x + b.dx / lb * t, here.y + b.dy / lb * t), control: p(here.x, here.y))
         }
         path.closeSubpath()
         return path
+    }
+}
+
+/// The logo: two pointers in formation, yours and the one that works for you.
+public enum Formation {
+    /// Both pointers in a square, close together: the menu bar and small marks.
+    public static func small(in r: CGRect) -> (front: Path, back: Path) {
+        let u = r.width / 20
+        func at(_ x: CGFloat, _ y: CGFloat, _ k: CGFloat) -> Path {
+            PilotShape().path(in: CGRect(x: r.minX + x * u, y: r.minY + y * u, width: 28 * k * u, height: 28 * k * u))
+        }
+        return (at(-1.6, -1.6, 0.62), at(4.4, 4.2, 0.6))
+    }
+}
+
+/// The logo on its green tile, as in the app icon.
+public struct PilotLogo: View {
+    let size: CGFloat
+    public init(size: CGFloat) { self.size = size }
+
+    public var body: some View {
+        // The icon's own grid: a tile of 824 points, pointers of 19 points a unit.
+        let u = size / 824
+        let front = PilotShape().path(in: CGRect(x: 76 * u, y: 96 * u, width: 532 * u, height: 532 * u))
+        let back = PilotShape().path(in: CGRect(x: 252 * u, y: 226 * u, width: 532 * u, height: 532 * u))
+        let P = Theme.Palette.self
+        ZStack {
+            RoundedRectangle(cornerRadius: 190 * u, style: .continuous)
+                .fill(LinearGradient(colors: [P.tileTop, P.tileBottom], startPoint: .top, endPoint: .bottom))
+            back.fill(P.wingman)
+            front.stroke(P.tileEdge, style: StrokeStyle(lineWidth: 30 * u, lineJoin: .round))
+            front.fill(LinearGradient(colors: [.white, P.steelDeep],
+                                      startPoint: UnitPoint(x: 136 / 824, y: 156 / 824), endPoint: UnitPoint(x: 436 / 824, y: 456 / 824)))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 

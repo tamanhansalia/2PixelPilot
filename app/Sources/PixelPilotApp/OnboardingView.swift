@@ -211,9 +211,7 @@ struct OnboardingView: View {
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                PilotMark(size: 20)
-                    .frame(width: 38, height: 38)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.Palette.stratos))
+                PilotLogo(size: 38)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("2PixelPilot").font(.headline).foregroundStyle(OB.ink)
                     Text("Setup").font(.caption).foregroundStyle(OB.ink2)

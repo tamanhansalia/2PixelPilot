@@ -159,9 +159,7 @@ struct SettingsView: View {
     /// account card in System Settings). Opens the Models page.
     var appCard: some View {
         HStack(spacing: 10) {
-            PilotMark(size: 20)
-                .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.Palette.stratos))
+            PilotLogo(size: 40)
             VStack(alignment: .leading, spacing: 1) {
                 Text("2PixelPilot").font(.headline)
                 HStack(spacing: 4) {
