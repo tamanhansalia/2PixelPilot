@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <style>
-  #page{background:#0f0f0f;font-size:14px;color:#f1f1f1}
+  body #page{background:#0f0f0f;font-size:14px;color:#f1f1f1}
   .top{display:flex;align-items:center;gap:16px;height:56px;padding:0 16px}
   .logo{display:flex;align-items:center;gap:6px;font-weight:700;font-size:18px;width:190px}
   .logo i{width:28px;height:20px;border-radius:5px;background:#f00;display:block;position:relative}
@@ -107,7 +107,7 @@ function render() {
 }
 function search() {
   const q = $("q").value.trim(); if (!q) return;
-  S.query = q; S.results = resultsFor(q); S.view = "results"; simLog("search " + q); render();
+  S.query = q; S.results = resultsFor(q); S.view = "results"; simLog("search " + q); render(); $("q").blur();
 }
 $("main").addEventListener("click", (e) => {
   if (e.target.closest("#pp")) { S.paused = !S.paused; simLog(S.paused ? "pause" : "resume"); render(); return; }

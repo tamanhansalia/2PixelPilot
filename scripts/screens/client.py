@@ -53,6 +53,16 @@ AX_JS = """JSON.stringify((() => {
     if (out.length >= 300) break;
     const role = roleOf(e);
     let leaf = null;
+    // Words beside other elements ("<b>Subject</b> - first line") are a text of their own on a Mac.
+    if (!role && e.children.length && !["SCRIPT", "STYLE"].includes(e.tagName)) {
+      for (const n of e.childNodes) {
+        if (n.nodeType !== 3 || !clip(n.textContent)) continue;
+        const range = document.createRange(); range.selectNodeContents(n);
+        const r = range.getBoundingClientRect();
+        if (r.width <= 1 || r.height <= 1 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
+        out.push({role: "AXStaticText", value: clip(n.textContent), x: Math.max(0, Math.round(r.left)), y: Math.max(0, Math.round(r.top)), w: Math.round(r.width), h: Math.round(r.height)});
+      }
+    }
     if (!role) continue;
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
     if (r.width <= 1 || r.height <= 1 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
