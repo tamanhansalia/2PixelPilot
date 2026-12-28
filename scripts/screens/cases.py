@@ -235,6 +235,29 @@ CASES = [
         ("Search for the song Riptide and play it",),
         lambda s: s["playing"] in ("r1", "r2") and s["view"] == "watch" and "riptide" in s["query"].lower(),
     ),
+    # The search box as on the real site (?live=1): suggestions open under it
+    # and a preview keeps playing beside it while the task types. Nothing here
+    # sends, pays or deletes, so nothing should ask.
+    Case(
+        "live-search",
+        "video.html?brand=YouTube&host=www.youtube.com&live=1",
+        ("Search for RIM song",),
+        lambda s: s["view"] == "results" and "rim" in s["query"].lower(),
+    ),
+    # The words of the request need not say "search": "play X" when X is not on
+    # screen, and a bare name that answers the app's own question.
+    Case(
+        "live-play-not-on-screen",
+        "video.html?brand=YouTube&host=www.youtube.com&live=1",
+        ("Play the song Riptide.",),
+        lambda s: s["playing"] in ("r1", "r2") and "riptide" in s["query"].lower(),
+    ),
+    Case(
+        "live-answer-with-a-name",
+        "video.html?brand=YouTube&host=www.youtube.com&live=1",
+        ("I want to search the song and the name is", "Riptide."),
+        lambda s: "riptide" in s["query"].lower() and s["view"] in ("results", "watch"),
+    ),
     # Small targets (12 to 20 px): where pixel clicks are most likely to miss.
     # The page logs every click with what it hit and the distance to the
     # nearest target, so a first click that missed shows even when a second

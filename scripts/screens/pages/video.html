@@ -42,6 +42,9 @@
   .next{width:300px}
   .next .res .thumb{width:140px;height:79px;font-size:11px;border-radius:8px}
   .next .res .t{font-size:13px;font-weight:600}
+  .search{position:relative}
+  #sugg{display:none;position:absolute;left:0;top:100%;width:100%;background:#222;color:#eee;border:1px solid #444;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.18);z-index:9;padding:8px 0;font-size:15px}
+  #sugg div{padding:7px 18px}
 </style>
 </head>
 <body data-brand="Videos" data-host="video.example.com" data-title="Videos" data-path="/">
@@ -111,6 +114,21 @@ $("main").addEventListener("click", (e) => {
   const c = e.target.closest(".card"); if (!c) return;
   S.playing = c.dataset.id; S.paused = false; S.view = "watch"; simLog("play " + S.playing); render();
 });
+// ?live=1: as on the real site, the search box is a combobox that opens
+// suggestions when it takes focus and changes them with every letter, and a
+// preview keeps playing just below it. The picture around the box never holds
+// still while a task types there; the box itself does not move.
+if (new URLSearchParams(location.search).get("live")) {
+  const q = $("q"), box = document.createElement("div");
+  q.setAttribute("role", "combobox"); q.type = "text";
+  box.id = "sugg"; q.parentElement.appendChild(box);
+  let n = 0;
+  const show = () => { box.style.display = document.activeElement === q ? "block" : "none";
+    box.innerHTML = `<div style="height:26px;padding:0"><div style="background:#eee;height:26px;width:28%;padding:0;margin-left:${n * 23 % 72}%"></div></div>` +
+      ["", " live", " lyrics", " mix"].map((x) => `<div>${esc((q.value || "recent") + x)}</div>`).join(""); };
+  for (const e of ["focus", "input", "blur"]) q.addEventListener(e, show);
+  setInterval(() => { n++; if (document.activeElement === q) show(); }, 120);
+}
 $("go").addEventListener("click", search);
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
 for (const id of ["home", "sidehome"]) $(id).addEventListener("click", () => { S.view = "home"; simLog("home"); render(); });

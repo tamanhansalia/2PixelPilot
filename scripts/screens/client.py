@@ -42,6 +42,7 @@ AX_JS = """JSON.stringify((() => {
     if (r === "menuitem") return "AXMenuItem";
     if (r === "tab") return "AXRadioButton";
     if (r === "row" || t === "TR") return "AXRow";
+    if (r === "combobox") return "AXComboBox";
     if (r === "searchbox" || (t === "INPUT" && ty === "search")) return "AXSearchField";
     if (t === "INPUT" && ["text", "email", "url", "tel"].includes(ty)) return "AXTextField";
     if (t === "TEXTAREA" || (e.isContentEditable && !(e.parentElement && e.parentElement.isContentEditable))) return "AXTextArea";
@@ -60,7 +61,7 @@ AX_JS = """JSON.stringify((() => {
     const label = clip(e.getAttribute("aria-label") || e.getAttribute("title"));
     const text = clip(e.textContent);
     if (role === "AXStaticText") el.value = text;
-    else if (role === "AXTextField" || role === "AXSearchField" || role === "AXTextArea") {
+    else if (["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].includes(role)) {
       if (label) el.label = label;
       if (e.getAttribute("placeholder")) el.placeholder = clip(e.getAttribute("placeholder"));
       const v = clip(e.value !== undefined ? e.value : e.textContent);
@@ -87,7 +88,7 @@ AX_JS = """JSON.stringify((() => {
 # role, is a group.
 AX_AT_JS = """JSON.stringify(((X, Y) => {
   const clip = (s) => (s || "").replace(/\\s+/g, " ").trim().slice(0, 120);
-  const CONTROLS = ["AXButton", "AXCheckBox", "AXLink", "AXMenuItem", "AXRadioButton", "AXSearchField", "AXTextField", "AXTextArea"];
+  const CONTROLS = ["AXButton", "AXCheckBox", "AXLink", "AXMenuItem", "AXRadioButton", "AXSearchField", "AXTextField", "AXTextArea", "AXComboBox"];
   const roleOf = (e) => {
     const r = (e.getAttribute("role") || "").toLowerCase(), t = e.tagName, ty = (e.type || "").toLowerCase();
     if (r === "button" || t === "BUTTON") return "AXButton";
@@ -96,6 +97,7 @@ AX_AT_JS = """JSON.stringify(((X, Y) => {
     if (r === "menuitem") return "AXMenuItem";
     if (r === "tab") return "AXRadioButton";
     if (r === "row" || t === "TR") return "AXRow";
+    if (r === "combobox") return "AXComboBox";
     if (r === "searchbox" || (t === "INPUT" && ty === "search")) return "AXSearchField";
     if (t === "INPUT" && ["text", "email", "url", "tel"].includes(ty)) return "AXTextField";
     if (t === "TEXTAREA" || (e.isContentEditable && !(e.parentElement && e.parentElement.isContentEditable))) return "AXTextArea";
@@ -125,7 +127,7 @@ AX_AT_JS = """JSON.stringify(((X, Y) => {
     if (!(r.left <= X && X < r.right && r.top <= Y && Y < r.bottom)) break;
     const el = {role, ...box(r)};
     const label = clip(e.getAttribute("aria-label") || e.getAttribute("title"));
-    if (["AXTextField", "AXSearchField", "AXTextArea"].includes(role)) {
+    if (["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].includes(role)) {
       if (label) el.label = label;
       if (e.getAttribute("placeholder")) el.placeholder = clip(e.getAttribute("placeholder"));
       const v = clip(e.value !== undefined ? e.value : e.textContent);
@@ -145,6 +147,7 @@ FOCUS_JS = """JSON.stringify((() => {
   const e = document.activeElement;
   if (!e || e === document.body) return {role: "AXWebArea", title: document.title};
   const name = e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.getAttribute("title") || "";
+  if ((e.getAttribute("role") || "") === "combobox") return {role: "AXComboBox", title: name};
   if (e.tagName === "INPUT") return {role: /search/i.test(name) ? "AXSearchField" : "AXTextField", title: name};
   if (e.tagName === "TEXTAREA" || e.isContentEditable) return {role: "AXTextArea", title: name || document.title};
   return {role: "AXGroup", title: name || document.title};
@@ -252,9 +255,14 @@ class SimClient:
         )
 
     async def capture_loop(self) -> None:
-        """About 4 frames a second while the page changes, a heartbeat every 2 s."""
+        """4 frames a second while the page changes (the app's Capture maxFPS),
+        a heartbeat every 2 s. The time a screenshot takes is part of the
+        quarter second: added to it, frames came slowly enough that a page
+        that never holds still looked still between two of them."""
+        due = time.monotonic()
         while True:
-            await asyncio.sleep(0.25)
+            due = max(due + 0.25, time.monotonic() + 0.02)
+            await asyncio.sleep(due - time.monotonic())
             try:
                 await self.frame(force=time.monotonic() - self.last_sent >= 2.0)
             except Exception:
