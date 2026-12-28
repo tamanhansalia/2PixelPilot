@@ -28,6 +28,39 @@ import Testing
         #expect(m.entries["ChatGPT plan"] == [ModelList.Entry(id: "chatgpt", fast: true)])
     }
 
+    @Test func anEmptyCodexListCanBeRetriedWithoutLosingWorkingModels() async {
+        let provider = ChatGPTPlan.providerName
+        let empty = lists(#"printf '{"models":[]}'"#)
+        let m = lists(#"printf '{"models":[{"id":"test-model"}]}'"#)
+        m.load(provider)
+        await finish(m, provider)
+        let working = m.tool
+        m.tool = empty.tool
+        m.load(provider, fresh: true)
+        await finish(m, provider)
+        guard case .failed(let reason) = m.status[provider] else {
+            return #expect(Bool(false), "An empty Codex list should explain how to recover")
+        }
+        #expect(reason.contains("Codex"))
+        #expect(m.entries[provider]?.map(\.id) == ["test-model"])
+        m.tool = working
+        m.load(provider, fresh: true)
+        await finish(m, provider)
+        #expect(m.status[provider] == .ready)
+    }
+
+    @Test func reselectingThePlanKeepsTheChosenModelAndPreviousProvider() {
+        let state = onboardingState()
+        let previous = state.providerSpec
+        state.chooseModel(ChatGPTPlan.providerName)
+        state.model = "test-model"
+        state.chooseModel(ChatGPTPlan.providerName)
+        #expect(state.providerSpec == "chatgpt:test-model")
+        #expect(AppState(store: state.defaults).providerSpec == "chatgpt:test-model")
+        state.setUseChatGPTPlan(false)
+        #expect(state.providerSpec == previous)
+    }
+
     @Test func aFailureKeepsTheLastListAndNeverShowsTheKey() async {
         let m = lists(#"printf '{"models":[{"id":"a"}]}'"#)
         m.load("Anthropic")

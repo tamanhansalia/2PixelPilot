@@ -197,17 +197,17 @@ struct PopoverView: View {
 
     var askField: some View {
         HStack(spacing: 8) {
-            Button { state.listening ? state.stopListening() : state.startListening() } label: {
+            Button { (state.listening || state.talkPending) ? state.stopListening() : state.startListening() } label: {
                 ZStack {
                     Circle().fill(state.listening ? P.canopy : Color.clear)
                     Circle().stroke(state.listening ? Color.clear : P.canopy, lineWidth: 1.2)
-                    Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: state.talkPending ? "xmark" : "mic.fill").font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(state.listening ? .white : P.canopy)
                 }
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
+            .accessibilityLabel(state.talkPending ? "Cancel pending microphone" : (state.listening ? "Stop listening" : "Talk"))
             .help("Talk: hold \(state.companion.talk.display)")
             TextField("Ask 2PixelPilot to do something", text: $state.draft)
                 .textFieldStyle(.plain)
@@ -265,25 +265,35 @@ struct PopoverView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Live: always-on voice + screen session (README: Live mode).
+    private var voiceHint: String {
+        if state.offersHandsFree {
+            if state.handsFree && !state.liveRan { return "Starting on-device speech…" }
+            return state.handsFree
+                ? "Listening. Say “run next” for a held request or “stop” to finish."
+                : "Speak without a wake word. On-device speech · ChatGPT plan"
+        }
+        return state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts"
+    }
+
     var liveToggle: some View {
         HStack(spacing: 8) {
             Circle().fill(state.live ? P.canopy : P.ink3).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Live").font(T.label).foregroundStyle(P.ink)
+                Text(state.offersHandsFree ? "Hands-free" : "Live").font(T.label).foregroundStyle(P.ink)
                 if !state.live, let error = state.liveError {
                     // Why Live did not start or stopped (a missing key, a dead proxy, a closed session), kept after it switched off.
                     Text(error).font(T.caption).foregroundStyle(P.cutaway)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 } else {
-                    Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
-                        .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+                    Text(voiceHint)
+                        .font(T.caption).foregroundStyle(P.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()
             Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
                 .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                .accessibilityLabel("Live mode")
+                .accessibilityLabel(state.offersHandsFree ? "Hands-free Drive" : "Live mode")
         }
     }
 

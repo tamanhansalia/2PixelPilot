@@ -96,6 +96,7 @@ public struct SessionEvents {
     public var log: (String) -> Void = { _ in }
     public var connected: (SessionCreated) -> Void = { _ in }
     public var disconnected: (String) -> Void = { _ in }
+    public var inputStopped: () -> Void = {}
     public var label: (LabelUpdated) -> Void = { _ in }
     public var task: (TaskUpdated) -> Void = { _ in }
     public var clock: (ClockReport) -> Void = { _ in }
@@ -300,6 +301,15 @@ public final class ClientSession {
             t.onDecision = { [weak self] d, _ in
                 DispatchQueue.main.async { self?.userInput(d) }
             }
+            t.onScroll = { [weak self] direction in
+                // Never wait for AX, recognition or a reply on the event tap.
+                DispatchQueue.main.async {
+                    guard let self, self.brainVerified, self.config.ownerToken != nil,
+                          self.config.mode == .drive, self.config.driveConsent,
+                          self.scrollMemoryEnabled, !self.stopped, !self.busy, self.framesHeld == nil else { return }
+                    self.publishState(manualScroll: direction)
+                }
+            }
             t.onEscape = { [weak self] in
                 DispatchQueue.main.async { self?.escapePressed() }
             }
@@ -317,6 +327,10 @@ public final class ClientSession {
         connection.connect()
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
+        overlay?.model.onConfirmExpired = { [weak self] id in
+            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: false, timedOut: true))
+            self?.overlay?.model.say("Approval expired. That step didn't run. Ask again and choose Allow to continue.")
+        }
         overlay?.model.onConfirm = { [weak self] id, ok in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
         }
@@ -679,6 +693,14 @@ public final class ClientSession {
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
 
+    public static let handsFreeProvider = "local-speech:drive"
+
+    /// A separate media kind keeps trailing PCM out of push-to-talk and cloud Live.
+    public func sendHandsFreeAudio(_ chunk: Data, seq: UInt32) {
+        guard brainVerified, config.ownerToken != nil, config.mode == .drive, config.driveConsent else { return }
+        connection.send(media: MediaFrame(kind: .handsFree, ts: clock.now(), seq: seq, payload: chunk))
+    }
+
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         guard mayTalk else { return }
         talk.keep(chunk)
@@ -760,8 +782,15 @@ public final class ClientSession {
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
+    private var scrollMemoryEnabled = false
+
     /// Planner context from the local memory ("" clears it on the brain).
-    public func setMemory(_ text: String) {
+    public func setMemory(_ text: String, enabled: Bool? = nil) {
+        scrollMemoryEnabled = enabled ?? !text.isEmpty
+        if let enabled, config.ownerToken != nil {
+            send(EventType.memorySet, ["text": .string(text.prefixScalars(WireLimits.memoryChars)), "enabled": .bool(enabled)] as JSONValue)
+            return
+        }
         send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
     }
 
@@ -999,7 +1028,7 @@ public final class ClientSession {
         publishState(force: true)
     }
 
-    func publishState(force: Bool = false) {
+    func publishState(force: Bool = false, manualScroll: String? = nil) {
         guard mayTalk else { return }
         let front = Apps.frontmost
         let p = Displays.pointer
@@ -1043,11 +1072,12 @@ public final class ClientSession {
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
-        guard coarse != lastState else { return }
+        guard manualScroll != nil || coarse != lastState else { return }
         lastState = coarse
         var data = (try? JSONValue.from(s)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            if let manualScroll { o["user_scroll"] = .string(manualScroll) }
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))
@@ -1536,6 +1566,8 @@ public final class ClientSession {
         queue.removeAll()
         insertPending = false
         if scope == .escape {
+            events.inputStopped()
+            talk.begin(keeping: false)  // discard any partial push-to-talk recording
             voice.flush()
             escapePressed()
         }

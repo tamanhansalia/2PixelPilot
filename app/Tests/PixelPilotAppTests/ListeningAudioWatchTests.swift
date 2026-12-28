@@ -1,6 +1,6 @@
 import Foundation
-import PixelPilotClient
-import PixelPilotCore
+@testable import PixelPilotClient
+@testable import PixelPilotCore
 import Testing
 @testable import PixelPilotApp
 
@@ -346,4 +346,268 @@ private func runOverlayErrorReset(_ state: AppState) {
     mic.emit(Data(repeating: 0, count: 1920))  // nor does the recovery
     #expect(state.overlay.model.state == .waiting && state.overlay.model.confirm != nil)
     state.endLive(notify: false)
+}
+
+// MARK: - Push to talk across a connection boundary
+
+@MainActor
+private func coldTalkState(_ mic: FakeMic) -> AppState {
+    let state = watchState(mic)
+    state.session = nil
+    state.status = .off
+    state.autoStartBrain = true
+    state.ensureBrain = { _, _ in } // No real process or socket.
+    return state
+}
+
+@MainActor @discardableResult
+private func finishTalkConnection(_ state: AppState) -> ClientSession {
+    let session = ClientSession(config: SessionConfig())
+    state.session = session
+    state.wire(session)
+    session.events.connected(SessionCreated(session: "talk-test"))
+    return session
+}
+
+@MainActor @Test func talkHeldThroughStartupWaitsForTheAcceptedSession() {
+    let mic = FakeMic()
+    let state = coldTalkState(mic)
+    var starts = 0
+    state.ensureBrain = { _, _ in starts += 1 }
+    state.startListening()
+    state.startListening()
+    #expect(starts == 1 && state.talkPending)
+    #expect(state.status == .connecting && !state.listening && mic.starts == 0)
+    #expect(state.overlay.model.labelText.contains("Connecting"))
+    finishTalkConnection(state)
+    #expect(!state.talkPending && state.listening && mic.starts == 1)
+    mic.emit()
+    state.stopListening()
+    #expect(!state.listening && mic.stops == 1)
+    #expect(state.overlay.model.state == .thinking)
+}
+
+@MainActor @Test func talkReleasedEarlyCannotOpenTheMicLater() {
+    let mic = FakeMic()
+    let state = coldTalkState(mic)
+    state.ask("show me the search box")
+    #expect(state.pendingText.count == 1)
+    state.startListening()
+    state.stopListening()
+    #expect(!state.talkPending && state.overlay.model.state == .error)
+    #expect(state.pendingText.count == 1)
+    finishTalkConnection(state)
+    #expect(mic.starts == 0 && !state.listening && state.pendingText.isEmpty)
+}
+
+@MainActor @Test func talkStartupFailureNeverClaimsToListen() {
+    let mic = FakeMic()
+    let state = coldTalkState(mic)
+    var fail: (() -> Void)?
+    state.ensureBrain = { _, done in fail = { done(.failed("Startup failed")) } }
+    state.startListening()
+    fail?()
+    state.stopListening()
+    #expect(state.status == .unreachable("Startup failed"))
+    #expect(!state.listening && !state.talkPending && mic.starts == 0)
+    #expect(state.overlay.model.state == .error)
+}
+
+@MainActor @Test func talkWaitingForConnectionRechecksPermissions() {
+    let mic = FakeMic()
+    let state = coldTalkState(mic)
+    state.startListening()
+    state.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .denied) }
+    finishTalkConnection(state)
+    #expect(!state.talkPending && !state.listening && mic.starts == 0)
+    #expect(state.answerIsProblem)
+}
+
+@MainActor @Test func talkWaitingForConnectionCannotOutliveConsent() {
+    let mic = FakeMic()
+    let state = coldTalkState(mic)
+    state.startListening()
+    state.consent = Disclosure.Consent()
+    finishTalkConnection(state)
+    #expect(state.needsDisclosure && state.session == nil)
+    #expect(!state.talkPending && !state.listening && mic.starts == 0)
+}
+
+@MainActor @Test func talkStopAndReplacementCancelPendingInput() {
+    for stop in [true, false] {
+        let mic = FakeMic()
+        let state = coldTalkState(mic)
+        state.startListening()
+        if stop { state.stop() } else { state.connect() }
+        finishTalkConnection(state)
+        #expect(!state.talkPending && !state.listening && mic.starts == 0)
+    }
+}
+
+@MainActor @Test func talkIsDiscardedOnDisconnectOrEmergencyStop() {
+    for disconnect in [true, false] {
+        let mic = FakeMic()
+        let state = coldTalkState(mic)
+        state.scheduleReconnect = { _, _ in }
+        let session = finishTalkConnection(state)
+        state.startListening()
+        mic.emit()
+        if disconnect { session.events.disconnected("Lost connection") } else { session.userStop() }
+        state.stopListening() // shortcut released after stop
+        #expect(!state.listening && mic.stops == 1)
+        #expect(state.overlay.model.state != .thinking)
+        finishTalkConnection(state)
+        #expect(!state.listening && mic.starts == 1)
+    }
+}
+
+// MARK: - Hands-free Drive
+
+@MainActor
+private func handsFreeState(_ mic: FakeMic, owned: Bool = true) -> (AppState, ClientSession) {
+    let state = watchState(mic)
+    state.session = nil
+    state.liveError = "Live needs a Gemini API key"
+    state.provider = ChatGPTPlan.providerName
+    state.model = "gpt-6.1-terra"
+    state.driveConsent = true
+    state.mode = .drive
+    state.consent = Disclosure.Consent(accepted: Set(state.recipients(includeLive: false)))
+    var cfg = SessionConfig()
+    cfg.mode = .drive
+    cfg.driveConsent = true
+    cfg.ownerToken = owned ? "local-test" : nil
+    let s = ClientSession(config: cfg)
+    state.session = s
+    state.wire(s)
+    return (state, s)
+}
+
+private func handsFreeReply(_ s: ClientSession, on: Bool = true, provider: String = ClientSession.handsFreeProvider) throws {
+    let data = try JSONSerialization.data(withJSONObject: ["provider": provider, "on": on])
+    s.events.liveState(try JSONDecoder().decode(LiveState.self, from: data))
+}
+
+@MainActor
+@Test func handsFreeRequiresLocalAcknowledgementAndStopsImmediately() throws {
+    let mic = FakeMic()
+    let (state, s) = handsFreeState(mic)
+    #expect(state.offersHandsFree && state.liveError == nil)
+    #expect(state.recipients(includeLive: true) == state.recipients(includeLive: false))
+    state.setLive(true)
+    #expect(state.handsFree && state.live)
+    #expect(mic.starts == 0)
+    try handsFreeReply(s)
+    #expect(mic.starts == 1 && state.liveRan)
+    mic.emit()
+    state.stop()
+    #expect(!state.live && !state.handsFree)
+    #expect(mic.stops == 1)
+    try handsFreeReply(s)
+    #expect(mic.starts == 1)
+}
+
+@MainActor
+@Test func handsFreeRefusesRemoteOrWrongProvider() throws {
+    let mic = FakeMic()
+    let (external, _) = handsFreeState(mic, owned: false)
+    external.setLive(true)
+    #expect(!external.live && external.liveError != nil)
+    let (state, s) = handsFreeState(mic)
+    state.setLive(true)
+    try handsFreeReply(s, provider: "gemini:live")
+    #expect(!state.live && !state.handsFree && state.liveError != nil)
+    #expect(mic.starts == 0)
+}
+
+@MainActor
+@Test func handsFreeRejectsDeniedMicBeforeOpening() {
+    let mic = FakeMic()
+    let (state, _) = handsFreeState(mic)
+    state.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .denied) }
+    state.setLive(true)
+    #expect(!state.live && state.liveError != nil)
+    #expect(mic.starts == 0)
+}
+
+@MainActor
+@Test func handsFreeClosesOnVoiceStopDisconnectionOrChange() throws {
+    for reason in ["spoken", "disconnect", "provider", "session", "switch"] {
+        let mic = FakeMic()
+        let (state, s) = handsFreeState(mic)
+        state.setLive(true)
+        try handsFreeReply(s)
+        #expect(state.live && mic.starts == 1)
+        switch reason {
+        case "spoken": try handsFreeReply(s, on: false)
+        case "disconnect":
+            state.consent = Disclosure.Consent(accepted: nil)
+            s.events.disconnected("disconnected")
+        case "provider": state.provider = "OpenAI"
+        case "session": state.session = nil
+        default: state.setLive(false)
+        }
+        #expect(!state.live && !state.handsFree)
+        #expect(mic.stops == 1)
+    }
+}
+
+@MainActor
+@Test func handsFreeIndicatorShowsLocalMicWhileWaitingForAnAddress() throws {
+    let (state, s) = handsFreeState(FakeMic())
+    state.brainReportsSpeech = "off"
+    #expect(state.sendingText.contains("voice stays on this Mac"))
+    state.brainReportsSpeech = "openai:whisper-1"
+    #expect(!state.sendingText.contains("voice stays on this Mac"))
+    state.setLive(true)
+    try handsFreeReply(s)
+    state.label = .listening
+    #expect(state.sendingText.contains("voice stays on this Mac"))
+    #expect(state.menuBarTitle.contains("when you ask"))
+    state.label = .thinking
+    #expect(state.menuBarTitle == "Screen → OpenAI")
+    #expect(!state.sendingText.contains("screen, voice"))
+    state.setLive(false)
+    #expect(!state.sendingText.contains("voice stays on this Mac"))
+}
+
+@MainActor
+@Test func handsFreeSendsOnlyAfterVerifiedLocalStartAndDropsLateAudio() throws {
+    let mic = FakeMic()
+    let (state, _) = handsFreeState(mic)
+    var cfg = SessionConfig()
+    cfg.mode = .drive
+    cfg.driveConsent = true
+    cfg.captureEnabled = false
+    cfg.inputTap = false
+    let token = "hands-free-test"
+    cfg.ownerToken = token
+    let session = ClientSession(config: cfg)
+    defer { session.close() }
+    var sent = [Envelope]()
+    session.connection.sentTap = { sent.append($0) }
+    session.opened()
+    session.sendHandsFreeAudio(Data([0, 0]), seq: 0)
+    #expect(session.connection.sentFrames == 0)
+    guard case .object(let message) = sent.first?.data, case .string(let nonce) = message["owner_nonce"] else {
+        Issue.record("Missing session nonce")
+        return
+    }
+    let proof = BrainLaunch.ownerProof(token: token, role: .brain, nonce: nonce)
+    let created = Envelope(type: EventType.sessionCreated, ts: 0,
+                           data: ["session": "fixture", "owner_proof": .string(proof)])
+    session.handle(created)
+    state.session = session
+    state.wire(session)
+    state.setLive(true)
+    let start = try #require(sent.first { $0.type == EventType.liveStart })
+    #expect(try start.payload(LiveStart.self).provider == "local-speech:drive")
+    #expect(mic.starts == 0)
+    session.handle(Envelope(type: EventType.liveState, ts: 1, data: ["on": true, "provider": "local-speech:drive"]))
+    let chunk = try #require(mic.onChunk)
+    chunk(Data([0, 0]))
+    #expect(session.connection.sentFrames == 1)
+    state.setLive(false)
+    chunk(Data([0, 0]))
+    #expect(session.connection.sentFrames == 1)
 }

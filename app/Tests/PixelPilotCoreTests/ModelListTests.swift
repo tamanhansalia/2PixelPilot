@@ -25,6 +25,16 @@ import Testing
         #expect(ModelList.failure(stderr: "Traceback").hasPrefix("Could not load the model list. Type"))
     }
 
+    @Test func codexModelsShowTheirIDsWhenTheDisplayNameIsBlank() throws {
+        let json = #"{"models":[{"id":"model-a","name":"   "},{"id":"model-b","name":""}]}"#
+        let entries = try #require(ModelList.decode(Data(json.utf8)))
+        let provider = ChatGPTPlan.providerName
+        let options = ModelList.groups(entries, provider: provider, selected: "model-b", picks: .empty).flatMap(\.options)
+        #expect(options.map(\.title) == ["Codex default", "model-a", "model-b"])
+        let note = ModelPicks.empty.lines(vendor: "chatgpt", providerName: provider, model: "model-b")
+        #expect(note.first?.contains("model-b") == true)
+    }
+
     @Test func theModelInUseAndTheDefaultAreAlwaysInTheMenu() {
         let none = ModelList.groups([], provider: "ChatGPT plan", selected: "my-model")
         #expect(none.flatMap(\.options).map(\.title) == ["Codex default", "my-model"])

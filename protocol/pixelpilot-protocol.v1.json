@@ -17,7 +17,8 @@
     "kinds": {
       "1": {"name": "screen_frame", "direction": "client-to-brain", "payload": "JPEG"},
       "2": {"name": "audio_in", "direction": "client-to-brain", "payload": "PCM16 24 kHz mono"},
-      "3": {"name": "voice_out", "direction": "brain-to-client", "payload": "PCM16 24 kHz mono"}
+      "3": {"name": "voice_out", "direction": "brain-to-client", "payload": "PCM16 24 kHz mono"},
+      "4": {"name": "hands_free_in", "direction": "client-to-brain", "payload": "PCM16 24 kHz mono, local-speech:drive only. Discard outside an active local session."}
     },
     "frame_meta_event": "media.frame.meta"
   },
@@ -218,7 +219,7 @@
       "x-events": ["memory.set"], "x-direction": "client-to-brain",
       "description": "The user's local memory (recent tasks, stated preferences) as planner context. The brain keeps it in the session only, adds it to the planner prompt, and leaves it out of run logs. Empty clears it.",
       "type": "object", "required": ["text"], "additionalProperties": false,
-      "properties": {"text": {"type": "string", "maxLength": 2000}},
+      "properties": {"text": {"type": "string", "maxLength": 2000}, "enabled": {"type": "boolean"}},
       "examples": [{"text": "Stated preferences: I use Arc"}, {"text": ""}]
     },
     "AnswerInsert": {
@@ -276,7 +277,7 @@
     "ConfirmReply": {
       "x-events": ["confirm.reply"], "x-direction": "client-to-brain", "x-swift": "ConfirmReply",
       "type": "object", "required": ["confirm_id", "approved"], "additionalProperties": false,
-      "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"}},
+      "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"}, "timed_out": {"type": "boolean"}},
       "examples": [{"confirm_id": "0004", "approved": false}]
     },
     "ClientState": {
@@ -290,6 +291,7 @@
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
         "drive_consent": {"type": "boolean"},
+        "user_scroll": {"enum": ["up", "down"], "description": "One manual vertical scroll gesture in Drive. A transient hint, never a request for input."},
         "ax_focus": {"type": "object", "required": ["role", "title"], "additionalProperties": false,
                      "description": "The focused element of the target app (the frontmost app without a target): what Space or Return would press. title is its name (title, description, placeholder, help, else its nearest named ancestor); context is the title and text of the dialog around it. Never a value.",
                      "properties": {"role": {"type": "string"}, "title": {"type": "string"}, "context": {"type": "string"}, "after_cmd": {"type": "string", "description": "cmd_id of the last command the client had run when it read this focus; the brain ignores a focus read that a later focus-moving command may have made stale."}}},
@@ -457,7 +459,8 @@
         "confirm_id": {"type": "string"},
         "cmd_id": {"type": ["string", "null"]},
         "summary": {"type": "string"},
-        "countdown_s": {"type": "number"}
+        "countdown_s": {"type": "number"},
+        "voice_allowed": {"type": "boolean"}
       },
       "examples": [{"confirm_id": "0004", "cmd_id": "0004", "summary": "press return (send)", "countdown_s": 60}]
     },

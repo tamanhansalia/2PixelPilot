@@ -143,6 +143,8 @@ extension OnboardingView {
         VStack(alignment: .leading, spacing: 16) {
             firstLookSection
             signedInSection
+            // Codex uses the signed-in account, outside Configure manually.
+            if state.useChatGPTPlan { modelRow }
             manualSection
             if state.provider == "Demo" {
                 HStack(spacing: 10) {
@@ -349,9 +351,12 @@ extension OnboardingView {
     var modelRow: some View {
         HStack(spacing: 10) {
             Text("Model").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-            let hint = "The models \(chosen.name) offers you. The default is fine."
+            let hint = state.useChatGPTPlan
+                ? "Choose a model from your ChatGPT plan or let Codex choose the default."
+                : "The models \(chosen.name) offers you. The default is fine."
             if isStatic {
-                OBFieldLook(text: state.model, mono: true).frame(width: 220).obControl("Model", hint: hint)
+                let title = ModelList.title(state.model, in: [], provider: state.provider)
+                OBFieldLook(text: title, menu: true).frame(width: 220).obControl("Model", hint: hint, value: title)
             } else {
                 ModelMenu(state: state, side: .leading, hint: hint) { state.applyBrainSettings() }  // as in Settings: a running brain picks it up
             }

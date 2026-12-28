@@ -294,6 +294,9 @@ def problems(data: dict, ref: str) -> list[str]:
     """Why a recorded baseline is not usable; empty when it is."""
     out = []
     for k, v in LABEL.items():
+        # Keep the original release's attribution and measurements intact.
+        if ref == "v0.3.1" and k == "measures" and data.get(k) == v.replace("2PixelPilot", "Freefall"):
+            continue
         if data.get(k) != v:
             out.append(f"{k} is {data.get(k)!r}, want {v!r}")
     if ref in RELEASES and data.get("commit") != RELEASES[ref]:

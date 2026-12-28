@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
 
 from .. import __version__
-from .base import Delta, Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .base import Delta, Frame, Message, PlanningTimeout, ProviderError, StreamTiming, ToolSpec
 
 TOOL_NAME = "pixelpilot_commands"
 MAX_LINES_PER_CALL = 24
@@ -742,12 +742,27 @@ def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[s
     return TOOL_PREAMBLE + system, items
 
 
+class CodexConnection:
+    """An accepted session's active process. Never cache a failed launch or a turn."""
+
+    def __init__(self, binary: str | None, workdir: str | None):
+        self.key = (binary, workdir)
+        self.lock = asyncio.Lock()
+        self.client: CodexClient | None = None
+
+
 class ChatGPTProvider:
     """Plans with the user's ChatGPT plan through their own Codex CLI."""
 
     supports_images = True
     supports_audio_in = False
     coordinate_space = "pixels"
+    # The tool result is complete when the parser accepts a terminal line.
+    # No need to wait for Codex to write a second, unused chat reply.
+    close_after_done = True
+    # The app requests one tool call containing the entire batch. Other
+    # consumers may still need trailing usage and completion notifications.
+    single_batch = False
 
     def __init__(
         self,
@@ -767,26 +782,32 @@ class ChatGPTProvider:
         self.workdir = workdir
         self.effort = effort
         self.speed = speed
+        self.connection = CodexConnection(codex_bin, workdir)
         self._argv = argv
         self._factory = transport_factory
         self.turn_timeout_s = turn_timeout_s
+        self._after_stall = False
         self.timing = StreamTiming()
 
-    def _launch(self) -> list[str]:
-        if self._argv is None:
-            if not self.codex_bin:
-                raise ProviderError(ownership_issue() or INSTALL_HINT)
-            self._argv = launch_argv(self.codex_bin)
-        return self._argv
-
     async def _client(self) -> CodexClient:
-        argv = await asyncio.to_thread(self._launch) if self._argv is None else self._argv
-        if self.workdir:
-            Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
-        client = await shared_client(argv, self.workdir, self._factory)
-        if not client.account:
-            raise ProviderError(f"the Codex CLI is not signed in. {SIGN_IN_HINT}")
-        return client
+        # The app-server pool is keyed by argv. Building argv costs two CLI
+        # subprocesses, so share discovery with a simultaneous warm-up too.
+        async with self.connection.lock:
+            client = self.connection.client
+            if client is not None and not client.closed and client.loop is asyncio.get_running_loop():
+                return client
+            argv = self._argv  # injected by transport tests
+            if argv is None:
+                if not self.codex_bin:
+                    raise ProviderError(ownership_issue() or INSTALL_HINT)
+                argv = await asyncio.to_thread(launch_argv, self.codex_bin)
+            if self.workdir:
+                Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
+            client = await shared_client(argv, self.workdir, self._factory)
+            if not client.account:
+                raise ProviderError(f"the Codex CLI is not signed in. {SIGN_IN_HINT}")
+            self.connection.client = client
+            return client
 
     async def warm(self) -> None:
         """Start the shared app-server now (no thread, no turn, nothing sent
@@ -866,7 +887,16 @@ class ChatGPTProvider:
             # wait_for: on Python 3.11, wait_for drops a cancel that lands as
             # the message arrives, and the brain then waits forever for a
             # turn it cancelled (an early done during the Codex turn).
-            deadline = asyncio.get_running_loop().time() + self.turn_timeout_s
+            # Low-effort Fast app turns should not spend 90 seconds silently
+            # waiting for the first tool call. Only a turn with no dispatched
+            # commands can be retried, by Brain's normal single retry path.
+            interactive = self.single_batch and self.speed == "fast" and self.effort in ("none", "minimal", "low")
+            # Leave room for slower service on the one recovery attempt.
+            budget = (
+                min(45.0 if self._after_stall else 15.0, self.turn_timeout_s) if interactive else self.turn_timeout_s
+            )
+            self._after_stall = False
+            deadline = asyncio.get_running_loop().time() + budget
             while True:
                 if deadline - asyncio.get_running_loop().time() <= 0:
                     raise TimeoutError
@@ -905,6 +935,11 @@ class ChatGPTProvider:
                             sent_lines += 1
                             yield Delta(line + "\n", attempt_len, attempt)
                             attempt_len += len(line) + 1
+                        if lines and self.single_batch:
+                            # The dispatcher owns these lines now, including
+                            # outstanding approvals. Stop only the unused model
+                            # continuation. The next view gets its own thread.
+                            return
                         continue
                     await self._deny(client, msg)
                     raise ProviderError(
@@ -948,6 +983,9 @@ class ChatGPTProvider:
                 self.timing.mark_token()
                 yield "".join(text).strip() + "\n"
         except TimeoutError as exc:
+            if self.single_batch and turn_id and not sent_lines:
+                self._after_stall = True
+                raise PlanningTimeout(f"no commands from Codex within {budget:g} s") from exc
             raise ProviderError(f"the Codex turn took longer than {self.turn_timeout_s:.0f} s") from exc
         finally:
             client.unsubscribe(thread_id)

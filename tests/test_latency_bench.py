@@ -64,6 +64,10 @@ def test_summary_has_the_gate_numbers_and_every_part(lat):
 def test_a_recorded_baseline_must_be_labelled_complete_and_at_its_release(lat):
     good = lat.file_for("v0.3.1", lat.RELEASES["v0.3.1"], raw(), 20)
     assert lat.problems(good, "v0.3.1") == []
+    original = dict(good, measures=good["measures"].replace("2PixelPilot", "Freefall"))
+    assert lat.problems(original, "v0.3.1") == []
+    assert any("measures" in p for p in lat.problems(original, "another-release"))
+    assert any("measures" in p for p in lat.problems(dict(good, measures="live"), "v0.3.1"))
     assert good["kind"] == "simulator" and good["not_a_real_model_run"] is True
     wrong = dict(good, commit="0" * 40)
     assert any("is not v0.3.1" in p for p in lat.problems(wrong, "v0.3.1"))

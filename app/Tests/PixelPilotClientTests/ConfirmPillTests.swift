@@ -11,6 +11,18 @@ import PixelPilotCore
 /// the executor acts), and every approval is logged with its source. No
 /// event is posted: CGEvents are built only to read their fields.
 @Suite struct ConfirmPillTests {
+    @Test func hiddenCompanionStillShowsAnApproval() throws {
+        let m = BuddyModel()
+        m.visible = false
+        #expect(!m.showsPill)
+        m.requestConfirm(id: "decision", summary: "Press Return", countdown: 20)
+        #expect(m.showsPill && !m.visible)
+        m.answerConfirm(false)
+        #expect(!m.showsPill)
+        let data = Data(#"{"confirm_id":"c","summary":"Review","countdown_s":60,"voice_allowed":false}"#.utf8)
+        #expect(try JSONDecoder().decode(ConfirmRequest.self, from: data).voice_allowed == false)
+    }
+
     final class Box: @unchecked Sendable {
         var t = 100.0
         var injected: String?
@@ -138,4 +150,21 @@ import PixelPilotCore
             #expect(OverlayPanel.dropsInjected(type, key))
         }
     }
+}
+
+@Test func anExpiredQuestionOnlyReportsTimeoutAndNeverApproves() throws {
+    let m = BuddyModel()
+    m.clock = { 10 }
+    var replies = [ConfirmReply]()
+    m.onConfirm = { id, ok in replies.append(ConfirmReply(confirmID: id, approved: ok)) }
+    m.onConfirmExpired = { id in replies.append(ConfirmReply(confirmID: id, approved: false, timedOut: true)) }
+    m.requestConfirm(id: "q", summary: "Continue?", countdown: 8)
+    m.advance(pointer: .zero, now: 19)
+    m.advance(pointer: .zero, now: 20)
+    #expect(m.confirm == nil)
+    #expect(replies.count == 1)
+    let reply = try #require(replies.first)
+    #expect(!reply.approved && reply.timed_out == true)
+    #expect(!ConfirmReply(confirmID: "q", approved: true, timedOut: true).approved)
+    #expect(ConfirmReply(confirmID: "q", approved: false).timed_out == nil)
 }

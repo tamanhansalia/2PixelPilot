@@ -82,7 +82,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
              "Configure manually", "Just looking? Use the Demo model", "Skip", "Continue"],
     .share: ["Step 1 of 3: Agent, what is sent", "What is sent, and to whom", "2PixelPilot sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
-    .permissions: ["Step 2 of 3: Permissions", "Let 2PixelPilot see, hear and act", "Accessibility: ", "Screen Recording: ",
+    .permissions: ["Step 2 of 3: Permissions", "Let 2PixelPilot see, hear and act", ControlPermission.name() + ": ", "Screen Recording: ",
                    "Microphone: ", "Back", "Continue"],
     .voice: ["Step 3 of 3: Voice", "Talk to it", "to talk, in any app", "Speech to text", "Download Parakeet v3",
              "Cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
@@ -144,6 +144,18 @@ let expectedLabels: [OnboardingStep: [String]] = [
     labels = await spoken(.agent, state).map(\.label)
     #expect(labels.contains("Add Anthropic key"))
     #expect(!labels.contains { $0.hasPrefix("Use Claude") })
+}
+
+@MainActor
+@Test func choosingChatGPTShowsTheModelPickerWithoutOpeningManualSetup() async {
+    let state = onboardingState()
+    state.chooseModel(ChatGPTPlan.providerName)
+    let entries = await spoken(.agent, state)
+    #expect(entries.contains { $0.control && $0.label == "Model" && $0.hint?.contains("Codex") == true })
+    #expect(!entries.contains { $0.label == "OpenAI API key" })
+    state.chooseModel("Demo")
+    let demo = await spoken(.agent, state)
+    #expect(!demo.contains { $0.control && $0.label == "Model" })
 }
 
 /// Public #1582: the hint of the control-permission button says where the

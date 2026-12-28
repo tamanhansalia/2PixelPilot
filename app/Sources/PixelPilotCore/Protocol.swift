@@ -402,9 +402,11 @@ public struct DrawEvent: Codable, Equatable, Sendable {
 public struct ConfirmReply: Codable, Equatable, Sendable {
     public var confirm_id: String
     public var approved: Bool
-    public init(confirmID: String, approved: Bool) {
+    public var timed_out: Bool?
+    public init(confirmID: String, approved: Bool, timedOut: Bool = false) {
         self.confirm_id = confirmID
-        self.approved = approved
+        self.approved = approved && !timedOut
+        self.timed_out = timedOut ? true : nil
     }
 }
 
@@ -597,6 +599,8 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
     public var cmd_id: String?
     public var summary: String
     public var countdown_s: Double
+    /// Optional for compatibility. Some approvals require a physical click.
+    public var voice_allowed: Bool?
     public init(confirmID: String, cmdID: String?, summary: String, countdown: Double) {
         self.confirm_id = confirmID
         self.cmd_id = cmdID

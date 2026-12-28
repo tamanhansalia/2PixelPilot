@@ -98,16 +98,24 @@ public final class BuddyModel: ObservableObject {
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
     @Published public var visible = true
+    // Hiding the companion must never hide a pending decision.
+    var showsPill: Bool { visible || confirm != nil }
     @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
     }
 
-    public var followPointer = true
+    /// Off: the companion never trails the pointer. It waits at `home`, flies
+    /// out to act or point, and comes back.
+    public var followPointer = false
+    /// Where the tip waits when it does not follow the pointer (global
+    /// points). `OverlayController` keeps it above the Dock; nil stays put.
+    public var home: CGPoint?
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
+    public var onConfirmExpired: ((String) -> Void)?
 
     var flight: Flight?
     var landing: [(Double, () -> Void)] = []
@@ -119,8 +127,24 @@ public final class BuddyModel: ObservableObject {
     var rawLevel: Double = 0
 
     public init() {
-        let p = Displays.pointer
-        pose.tip = CGPoint(x: p.x + Theme.Buddy.restOffset.width, y: p.y + Theme.Buddy.restOffset.height)
+        let spot = Self.homeTip(in: CGDisplayBounds(CGMainDisplayID()))
+        home = spot
+        pose.tip = spot
+    }
+
+    /// Bottom centre of `area` (global points): the widest confirmation pill
+    /// and a full bubble both fit on screen there, which a corner cannot do.
+    static func homeTip(in area: CGRect) -> CGPoint {
+        CGPoint(x: area.midX - Theme.Buddy.tipToCenter.width,
+                y: area.maxY - Theme.Buddy.homeInset - Theme.Buddy.tipToCenter.height)
+    }
+
+    /// Where the companion waits now: beside the pointer only when it follows it.
+    func restTip(pointer: CGPoint) -> CGPoint {
+        guard !followPointer else {
+            return CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        }
+        return home ?? pose.tip
     }
 
     public static var now: Double { CACurrentMediaTime() }
@@ -192,7 +216,7 @@ public final class BuddyModel: ObservableObject {
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
         set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("2PixelPilot wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        Announcer.shared.announce("2PixelPilot asks to \(summary.lowercased()). Choose Allow within \(Int(countdown)) seconds or the step is canceled.", high: true)
     }
 
     /// A "no" always counts. A "yes" counts only from the user: never in the
@@ -235,7 +259,7 @@ public final class BuddyModel: ObservableObject {
     }
 
     /// While set and in the future, the companion stays where it landed
-    /// instead of following the pointer (a Guide point).
+    /// instead of going back to where it waits (a Guide point).
     public private(set) var holdUntil: Double?
 
     /// Guide: fly to a target and stay there for `hold` seconds. The user's
@@ -261,22 +285,22 @@ public final class BuddyModel: ObservableObject {
     }
 
     /// The previewed line will not run (blocked, declined, timed out, stopped,
-    /// or dropped by the brain): end the flight and go back to the pointer,
+    /// or dropped by the brain): end the flight and go back to where it waits,
     /// instead of staying parked on a target nothing acts on. No ripple.
     public func cancelPreview(pointer: CGPoint = Displays.pointer) {
         guard previewing else { return }
         previewing = false
         holdUntil = nil
-        let home = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        let rest = restTip(pointer: pointer)
         var p = pose
         p.trail = []
         p.tilt = 0
         p.scale = 1
         if Theme.Motion.reduce {
-            p.tip = home
+            p.tip = rest
             flight = nil
         } else {
-            flight = Flight.plan(from: p.tip, to: home, at: Self.now)
+            flight = Flight.plan(from: p.tip, to: rest, at: Self.now)
         }
         pose = p
         flightRipples = false
@@ -356,9 +380,13 @@ public final class BuddyModel: ObservableObject {
                 p.scale = 1
                 if flightRipples { clickRipple(at: f.end) }
             }
-        } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
-            // Critically-damped-ish spring toward pointer + rest offset.
-            let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        } else if !followPointer, Theme.Motion.reduce, state != .working, state != .waiting, !(holdUntil.map { t < $0 } ?? false) {
+            velocity = .zero
+            p.tip = restTip(pointer: pointer)
+            p.trail = []
+        } else if state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
+            // Critically-damped-ish spring toward where it waits.
+            let target = restTip(pointer: pointer)
             let k = 120.0, damp = 2 * sqrt(k) * 0.72
             let ax = k * (target.x - p.tip.x) - damp * velocity.x
             let ay = k * (target.y - p.tip.y) - damp * velocity.y
@@ -386,7 +414,16 @@ public final class BuddyModel: ObservableObject {
         }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
-        if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
+        if let c = confirm, c.remaining(at: t) <= 0 {
+            if let onConfirmExpired {
+                confirm = nil
+                cancelPreview()
+                onConfirmExpired(c.id)
+                set(state: .idle)
+            } else {
+                answerConfirm(false)
+            }
+        }
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }

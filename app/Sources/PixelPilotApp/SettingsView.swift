@@ -85,7 +85,13 @@ struct SettingsView: View {
                     Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
                 }
                 Toggle("Show the buddy", isOn: $state.showBuddy)
-                Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                Toggle(isOn: $state.followCursor) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Follow my cursor when idle")
+                        Text("Off: the buddy waits at the bottom of the screen and only moves to show what it is doing.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
             }
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {
@@ -129,7 +135,7 @@ struct SettingsView: View {
                     Text("Off: 2PixelPilot asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            Stepper(value: $state.countdown, in: 1...10) {
+            Stepper(value: $state.countdown, in: 1...60) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
                     Text("How long a confirmation waits. If you don't choose Now, 2PixelPilot does not do it.").font(T.callout).foregroundStyle(P.ink2)
@@ -172,11 +178,7 @@ struct SettingsView: View {
                 }
             }
             LabeledContent("Provider") {
-                Picker("", selection: Binding(get: { state.provider }, set: { name in
-                    state.provider = name
-                    state.model = ModelChoice.preselectedModel(provider: name)
-                    state.brainSettingsChanged()
-                })) {
+                Picker("", selection: Binding(get: { state.provider }, set: state.chooseModel)) {
                     ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
                 }.labelsHidden().fixedSize()
             }
@@ -367,8 +369,15 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
+                Text("The microphone opens while you hold the talk keys or turn on Live or Hands-free. In Drive with a ChatGPT plan, Hands-free uses a downloaded speech model on this Mac. A chosen microphone that is unplugged falls back to the system default.")
                     .font(T.callout).foregroundStyle(P.ink2)
+            }
+            if state.offersHandsFree {
+                Section(header: FormHeader("Hands-free Drive")) {
+                    Text("Speak without a wake word. While busy, Drive holds one follow-up for 45 seconds. When ready, say “run next” or “discard next”. Say “stop” to cancel and close the mic.")
+                    Text("Speech is recognized on this Mac. Your ChatGPT plan handles commands and screen context. No voice API key is needed. With Memory on, Drive checks titles locally for 90 seconds after scrolling. Say “forget this page” to clear recent scrolls.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
             }
             Section(header: FormHeader("Speech to text")) {
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {

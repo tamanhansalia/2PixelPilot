@@ -18,7 +18,7 @@ from PIL import Image
 from .. import draw, instant
 from ..act.events import sync_held
 from ..app_notes import AppNotes
-from ..audio import local_speech
+from ..audio import hands_free, local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import (
@@ -38,6 +38,8 @@ from ..commands import PIXELS
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
+from .scroll_context import ScrollContext
+from .progress import Progress, RecentWork
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
 from ..decide import Question, get_decider
@@ -52,7 +54,7 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..elements import ElementStore
 from ..types import Frame
-from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, refusal_reason, scripted
 from . import routines
 
 HEADER = struct.Struct(">BdI")
@@ -261,7 +263,7 @@ def failure_message(result) -> str:
     reason = " ".join(redact(result.error or "").split())
     # A provider's own words ("Gemini ran out of output tokens ...", "HTTP
     # 400 from ...: ...") read better without the exception's class name.
-    reason = reason.removeprefix("ProviderError: ")
+    reason = reason.removeprefix("ProviderError: ").removeprefix("PlanningTimeout: ")
     if result.status == "error":
         model = getattr(result, "failed_model", "")
         if model:
@@ -382,6 +384,8 @@ class Session:
         # Set when the speech setting itself cannot work (Session.speech): the
         # same reason is reported for every recording instead of rebuilding it.
         self.speech_error: SpeechSetting | None = None
+        self.codex_connection = None
+        self.asking = None  # (confirm id, a spoken yes may approve) while the user is asked
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.connecting = None  # model server connections being opened (warm_connections)
         self.display = 0
@@ -452,6 +456,9 @@ class Session:
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
+        self.scroll_memory_enabled = False
+        self.scroll_context = ScrollContext(self)
+        self.recent_work = RecentWork()
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
@@ -639,6 +646,20 @@ class Session:
                 bases.append(base)
         await asyncio.gather(*(_http.warm(base) for base in bases))
 
+    def planner(self, spec):
+        """Keep each task's model, settings and timing separate. Reuse only
+        the verified local connection for the selected Codex planner."""
+        route = get_provider(spec, self.cfg)
+        if spec == self.cfg.provider and split_spec(spec)[0] in WARM_VENDORS:
+            from ..providers.chatgpt import ChatGPTProvider
+
+            if isinstance(route, ChatGPTProvider):
+                if self.codex_connection is None or self.codex_connection.key != route.connection.key:
+                    self.codex_connection = route.connection
+                else:
+                    route.connection = self.codex_connection
+        return route
+
     async def warm_provider(self):
         """Get the configured planner ready while the user is still speaking:
         for Codex, start its app-server now (shared, so a request that comes
@@ -646,7 +667,7 @@ class Session:
         process starts; nothing about the screen is sent. Any failure is left
         for the first request to report, as before."""
         try:
-            await get_provider(self.cfg.provider, self.cfg).warm()
+            await self.planner(self.cfg.provider).warm()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -657,6 +678,16 @@ class Session:
         if not math.isfinite(ts) or ts < 0:
             raise ValueError("invalid timestamp")
         payload = msg[HEADER.size :]
+        # Late hands-free packets must never enter a push-to-talk buffer
+        # or a cloud Live session, even after the local recognizer stopped.
+        if kind == 4:
+            if len(payload) % 2:
+                raise ValueError("invalid PCM16")
+            if isinstance(self.live, hands_free.HandsFree):
+                self.live.feed_audio(payload)
+            return
+        if kind == 2 and isinstance(self.live, hands_free.HandsFree):
+            return
         if kind == 2 and self.live is not None:
             if len(payload) % 2:
                 raise ValueError("invalid PCM16")
@@ -698,6 +729,8 @@ class Session:
                 im.load()
                 w, h = im.size
         if self.frame_guard is not None and not self.frame_guard(payload):
+            self.scroll_context.clear()
+            self.recent_work.clear()
             # Dropped before the ring, so no model ever sees it. A tripped
             # guard ends Live and any task at once; a frame of a new size
             # (the capture region changed) needs fresh window rects.
@@ -717,10 +750,15 @@ class Session:
         if self.cfg.ring_size:
             self._validated_jpeg = (payload, w, h)
         prev = self.ring.newest()
+        if prev and (prev.width, prev.height) != (w, h):
+            self.scroll_context.clear()
+            self.recent_work.clear()
         meta = {"client_ts": ts, "display": self.display}
+        if self.scroll_context.scope:
+            meta["scroll_epoch"] = self.scroll_context.epoch
         if self._frame_generation:
             meta["hold_generation"] = self._frame_generation if self.frames_held is None else -1
-        self.ring.push(
+        accepted = self.ring.push(
             Frame(
                 payload,
                 w,
@@ -731,6 +769,7 @@ class Session:
             ),
             seq=seq,
         )
+        self.scroll_context.observe(accepted)
 
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
@@ -905,6 +944,12 @@ class Session:
                     raise ValueError("invalid frame metadata")
                 for f in self.ring.latest(self.cfg.ring_size):
                     if f.seq == d["seq"]:
+                        if "display" in d and f.seq == self.ring.seq and self.display != d["display"]:
+                            self.scroll_context.clear()
+                            self.recent_work.clear()
+                            self.display = d["display"]
+                            if self.scroll_context.scope:
+                                f.meta["scroll_epoch"] = self.scroll_context.epoch
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
@@ -987,7 +1032,11 @@ class Session:
                 self.state.pop("ax_focus", None)
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
+                previous_app = self.state.pop("frontmost_app", None)
                 self.state.pop("frontmost_bundle", None)
+                if previous_app != d.get("frontmost_app"):
+                    self.last_scroll = None
+                gesture = d.pop("user_scroll", None)
                 # And for a hold: the model reads the state as a hint, and a
                 # window that is back is not away any more.
                 self.state.pop("frames_held", None)
@@ -999,6 +1048,12 @@ class Session:
                     if not self.consent and self.mode == "drive":
                         await self.stop()
                         self.mode = "dry-run"
+                        if isinstance(self.live, hands_free.HandsFree):
+                            await self.live_stop()
+                self.scroll_context.sync()
+                self.recent_work.sync(self)
+                if gesture in ("up", "down") and not self.turn_busy():
+                    self.scroll_context.before(self.ring.newest(), gesture, manual=True)
             case "computer.command.results":
                 for r in d["results"]:
                     # A result without a command id answers nothing this
@@ -1008,7 +1063,7 @@ class Session:
                         self.resolve(current, r)
             case "confirm.reply":
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
-                    self.resolve(d["confirm_id"], d["approved"] is True)
+                    self.resolve(d["confirm_id"], None if d.get("timed_out") is True else d["approved"] is True)
             case "computer.input.nack":
                 await self.stop()
                 if d.get("scope") == "escape":
@@ -1021,7 +1076,10 @@ class Session:
                 text = d.get("text")
                 if not isinstance(text, str) or len(text) > MAX_MEMORY_CHARS:
                     raise ValueError("invalid memory")
+                self.scroll_memory_enabled = d.get("enabled") is True
                 self.memory = text.strip()
+                self.scroll_context.sync()
+                self.recent_work.sync(self)
                 if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
                 # The app syncs memory only after it accepted session.created's
@@ -1166,7 +1224,7 @@ class Session:
         sync_held(sink.held, self.state.get("held", []))
         guide = self.mode == "guide"
         b = SessionBrain(
-            provider=model or get_provider(provider or cfg.provider, cfg),
+            provider=model or self.planner(provider or cfg.provider),
             decider=decision,
             ring=self.ring,
             executor=sink,
@@ -1202,6 +1260,8 @@ class Session:
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
+        if planning and isinstance(self.live, hands_free.HandsFree):
+            b.hints.append(hands_free.SPEECH_HINT)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
@@ -1225,6 +1285,10 @@ class Session:
                 + "\n".join(f"- User asked: {q!r}; you answered: {a}" for q, a in self.guide_history[-GUIDE_HISTORY:])
             )
         return b
+
+    @property
+    def memory_on(self):
+        return self.scroll_memory_enabled or bool(self.memory)
 
     @property
     def history(self):
@@ -1283,6 +1347,12 @@ class Session:
         delegation and MCP clients are still refused (they watch or poll the
         task they asked for), and so are instant commands and routines (they
         run as themselves, now or never)."""
+        if user and key is None and self.mode == "drive" and text.casefold().strip(" .!?") == "forget this page":
+            self.scroll_context.clear()
+            self.recent_work.clear()
+            self.last_scroll = None
+            await self.emit("say", text="Cleared recent scrolls.")
+            return
         if (
             user
             and key is None
@@ -1298,6 +1368,12 @@ class Session:
         if key is None and (listed := queue.split(text)) is not None:
             return await self.start_list(listed, mode, provider, decider, user)
         self.validate_mode(mode or self.mode)
+        if mode and mode != self.mode:
+            self.last_scroll = None
+            self.scroll_context.clear()
+            self.recent_work.clear()
+        if mode and mode != "drive" and isinstance(self.live, hands_free.HandsFree):
+            await self.live_stop()
         routine = None
         if user and key is None and provider is None:
             routine = routines.match(self.routines, text)
@@ -1316,6 +1392,19 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
+            if user and intent and self.scroll_context.steps:
+                if (
+                    intent.kind == "open"
+                    and self.scroll_context.matches_name(intent.text)
+                    and not text.rstrip(" .!?").lower().endswith((" app", " application", " folder"))
+                ):
+                    intent = None
+                elif (
+                    intent.kind == "click"
+                    and not self.request_pointer
+                    and text.strip(" .!?").lower().endswith((" it", " that"))
+                ):
+                    intent = None
             if intent is not None:
                 if intent.kind == "type":
                     # "type hunter2": the task title holds the value; it is stored as its length.
@@ -1602,6 +1691,21 @@ class Session:
                 self.planning = b
                 try:
                     if routine is None:
+                        planner_name = getattr(getattr(b, "provider", None), "name", "")
+                        if (
+                            t.id in self.user_tasks
+                            and self.scroll_context.steps
+                            and planner_name.startswith("chatgpt:")
+                        ):
+                            b.revisit = await self.scroll_context.lookup(t.title)
+                        if (
+                            self.owner
+                            and t.id in self.user_tasks
+                            and self.mode in ("drive", "background")
+                            and planner_name.startswith("chatgpt:")
+                            and isinstance(b, SessionBrain)
+                        ):
+                            b.track(Progress(self, t.title))
                         result = await b.run(t.title)
                     else:
                         result = await routines.replay(b, routine)
@@ -1636,6 +1740,8 @@ class Session:
                         else f"not finished ({result.status})"
                     )
                 self.remember(t, outcome)
+                if getattr(b, "work", None) is not None:
+                    self.recent_work.finish(self, b.work, result.status)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status in ("done", "asked"):
@@ -1646,6 +1752,8 @@ class Session:
                     candidate = b.recording.candidate(result.status)
             else:
                 message = failure_message(result)
+                if getattr(b, "work", None) and b.work.actions and result.status in ("error", "timeout"):
+                    message += " Some steps ran. Check the current view before retrying."
                 if result.status == "timeout" or timed_out(result.error or ""):
                     message = with_hint(message, slow_local_hint(self.cfg, self.platform))
                 self.tasks.note(failure_note(result, message), t.id)
@@ -1654,6 +1762,10 @@ class Session:
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
             message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
+            if getattr(b, "work", None) and b.work.actions:
+                message += " Some steps ran. Check the current view before retrying."
+                self.recent_work.finish(self, b.work, "timeout")
+                self.remember(t, "not finished (timeout)")
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")
@@ -1789,7 +1901,21 @@ class Session:
                 )
                 code = why.split(":")[0]
                 hint = self.open_not_found_hint(intent) if code == "open_not_found" else None
-                why = hint or self.INSTANT_ERRORS.get(code, why)
+                # The immediate error may contain a target name. Keep a known
+                # category in History, even when this command skipped the planner.
+                declined = (
+                    b.gate.confirmation_failure
+                    if b.gate.asked_cmd is not None and b.gate.asked_cmd == getattr(self, "cmd_id", None)
+                    else None
+                )
+                reason = (
+                    declined
+                    or self.INSTANT_ERRORS.get(code)
+                    or refusal_reason(why, bool(failed and failed[0].extra.get("verdict") == "deny"))
+                )
+                if not b.cfg.guide:  # Guide already recorded the verb and refusal above.
+                    self.tasks.note(reason, t.id)
+                why = declined or hint or self.INSTANT_ERRORS.get(code, why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
                 status = "done"
@@ -1850,6 +1976,14 @@ class Session:
         if provider is not None and not isinstance(provider, str):
             raise ValueError("invalid live provider")
         spec = provider or cfg.live_provider
+        if spec == hands_free.PROVIDER:
+            try:
+                agent = hands_free.HandsFree(self)
+            except ValueError as exc:
+                await self.emit("live.state", on=False, provider=spec, error=str(exc))
+                raise LiveStartError(str(exc)) from None
+            await self.activate_live(agent, spec, 0)
+            return
         # The app that started the brain sends the user's Live choice; any
         # other client picks only what the brain's config allows (#957/#958).
         if provider and not self.owner:
@@ -1918,16 +2052,22 @@ class Session:
                 raise LiveStartError(first_reason) from None
         if n:
             log(f"Live: {redact(spec)} did not connect; using {backend.name} (same company)")
+        await self.activate_live(agent, backend.name, backend.max_fps)
+
+    async def activate_live(self, agent, name, fps):
         self.live = agent
         self.drop_audio()
         self.audio_overflow = False
-        await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
+        await self.emit("live.state", on=True, provider=name, fps=fps, audio_rate=24000)
         # Listening tells clients to drop pending commands and release held input.
         if not self.turn_busy():
             await self.label("Listening")
 
     async def live_stop(self, notify=True, *, disconnected=False, reason: str | None = None):
         agent, self.live = self.live, None
+        if isinstance(agent, hands_free.HandsFree):
+            self.scroll_context.clear()
+            self.recent_work.clear()
         if agent is None:
             return
         starts = self.live_starts
@@ -2059,6 +2199,9 @@ class Session:
         return self.job
 
     async def stop(self, notify=True):
+        self.scroll_context.clear()
+        self.recent_work.clear()
+        self.last_scroll = None
         self.stopping = True
         try:
             cancelled = []
@@ -2185,6 +2328,12 @@ class Session:
             case "set_mode":
                 self.idle()
                 self.validate_mode(args["mode"])
+                if args["mode"] != "drive" and isinstance(self.live, hands_free.HandsFree):
+                    await self.live_stop()
+                if self.mode != args["mode"]:
+                    self.last_scroll = None
+                    self.scroll_context.clear()
+                    self.recent_work.clear()
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":

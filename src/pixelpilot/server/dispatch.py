@@ -3,11 +3,14 @@
 import base64
 import math
 import os
+import sys
+import time
 import uuid
 from contextlib import suppress
+from dataclasses import replace
 from io import BytesIO
 
-from PIL import Image
+from PIL import Image, ImageChops
 from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.events import sync_held
@@ -29,6 +32,12 @@ from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
+from .progress import action_name
+
+
+def log(line: str) -> None:
+    """One line in brain.log (the brain's stderr). Verbs and reasons only, never typed text."""
+    print(line, file=sys.stderr, flush=True)
 
 
 def target(cmd, frame):
@@ -91,13 +100,13 @@ def crop_png(frame, a):
 READS_ITS_FRAME = frozenset({"inspect"})
 
 
-def stale(cmd, frame, latest, now):
+def stale(cmd, frame, latest, now, *, immediate=False):
     if cmd.verb in ELEMENT_REF_VERBS:
         return False  # the client re-reads the element itself before acting
     if cmd.verb in READS_ITS_FRAME:
         return False  # posts no input; its zoom comes from the turn's own frame (public #938)
     point = target(cmd, frame)
-    if not point or latest is frame or now - frame.t <= 1.5:
+    if not point or latest is frame or (not immediate and now - frame.t <= 1.5):
         return False
     if (frame.width, frame.height, frame.meta.get("display")) != (
         latest.width,
@@ -118,6 +127,37 @@ def stale(cmd, frame, latest, now):
     return pixels(frame) != pixels(latest)
 
 
+def selection_changed(frame, latest):
+    """A different list can have a toolbar button at the exact same point.
+
+    Compare the rest of the view too, including for keyboard input. Ignore
+    isolated blinking carets and compression noise. Never retain these samples.
+    """
+    if latest is None:
+        return True
+    if frame is latest:
+        return False
+    if (frame.width, frame.height, frame.meta.get("display")) != (
+        latest.width,
+        latest.height,
+        latest.meta.get("display"),
+    ):
+        return True
+    if frame.jpeg == latest.jpeg:
+        return False
+
+    def sample(f):
+        with Image.open(BytesIO(f.jpeg)) as im:
+            im.draft("L", (160, 100))
+            return im.convert("L").resize((160, 100), Image.Resampling.BOX)
+
+    try:
+        changed = ImageChops.difference(sample(frame), sample(latest)).histogram()
+        return sum(changed[16:]) >= 48
+    except (OSError, ValueError):
+        return True
+
+
 def _reported_name(name: str) -> str:
     """A client's held-key name as the gate names it: mouse_left -> mouse,
     ctrl -> control, alt -> option, win -> cmd, rightctrl -> control. A name
@@ -128,7 +168,27 @@ def _reported_name(name: str) -> str:
     return _unside(normalize_key(k) or k)
 
 
+def refusal_reason(error, denied=False):
+    """Stable categories only. Client error details can include typed or screen text."""
+    if error == NO_ACKNOWLEDGEMENT:
+        return "No reply from the app. Check what ran before retrying."
+    if error == STOPPED_BEFORE_SEND:
+        return "Interrupted before sending the command."
+    category = error.partition(":")[0] if isinstance(error, str) else ""
+    return {
+        "open_not_found": "App or location not found. Check the name or address.",
+        "off_target_app": "The selected app is not in front.",
+        "stale_target": "The target changed before the command could run.",
+        "no_accessibility": "Accessibility permission is missing.",
+        "permission_denied": "Permission denied by the system.",
+        "secure_input": "Secure input is active.",
+        "timeout": "The app did not respond in time.",
+    }.get(category, "Blocked by the safety check." if denied else "The app could not perform the command.")
+
+
 class WireGate(SafetyGate):
+    work = None
+
     def __init__(self, session, decider):
         self.s = session
         cfg = session.cfg
@@ -176,10 +236,12 @@ class WireGate(SafetyGate):
         return super().mouse_held(set(held) | self.reported_held())
 
     asked_cmd = None  # the last command the user was asked about
+    confirmation_failure = None
 
     async def ask(self, cmd, verdict):
         s = self.s
         self.asked_cmd = s.cmd_id
+        self.confirmation_failure = None
         key = uuid.uuid4().hex
         await s.label("Waiting for you")
         # A floor on the target names what the line lands on: `press space
@@ -194,20 +256,53 @@ class WireGate(SafetyGate):
         # asks even with confirmations off.
         if verdict.force and verdict.reason != target:
             what += f" ({verdict.reason})"
-        approved = await s.request(
-            key,
-            "confirm.request",
-            60,
-            confirm_id=key,
-            cmd_id=s.cmd_id,
-            summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
-            countdown_s=60,
-        )
+        # Hands-free answers by voice (audio/hands_free.py). A forced question
+        # (credentials, a signature, a payment) takes a spoken no, never a spoken yes.
+        work = getattr(self, "work", None)
+        if work and (not target or target == "the focused element is unknown") and not verdict.force:
+            if work.bulk and cmd.verb in ("click", "double"):
+                what = (
+                    "Review this click before changing multiple items (Check the highlighted target and selected rows.)"
+                )
+            elif work.search and action_name(cmd) == "Return":
+                what = "Press Return for search (Focus unverified. Check the search box. Return could send a message.)"
+        started = time.monotonic()
+        s.asking = (key, not verdict.force)
+        try:
+            approved = await s.request(
+                key,
+                "confirm.request",
+                60,
+                confirm_id=key,
+                cmd_id=s.cmd_id,
+                summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
+                countdown_s=60,
+                voice_allowed=not verdict.force,
+            )
+        finally:
+            s.asking = None
+        answer = "approved" if approved is True else "declined" if approved is False else "not answered"
+        if approved is not True:
+            self.confirmation_failure = "Confirmation declined." if approved is False else "Confirmation timed out."
+            if work:
+                work.blocked = action_name(cmd)
+        elapsed = round((time.monotonic() - started) * 1000)
+        log(f"asked before {cmd.verb}: {answer} (mode={getattr(s, 'mode', 'unknown')}, wait_ms={elapsed})")
         await s.label("Working")
         return approved is True
 
     async def finalize(self, cmd, v):
         v = self.ordered_verdict(cmd, v)
+        # An innocent-looking named checkbox can still widen a bulk selection.
+        # This can only raise the normal gate, never reduce a denial or forced approval.
+        if (
+            self.work
+            and self.work.bulk
+            and self.confirmations
+            and v.action == "allow"
+            and cmd.verb in ("click", "double", "el_press", "press", "type", "el_type", "drag")
+        ):
+            v = replace(v, action="confirm", reason="Review the selected items before changing them.")
         s = self.s
         await s.emit(
             "computer.safety.finished",
@@ -280,6 +375,8 @@ def scripted(spec: str | None) -> bool:
 
 
 class WireSink(Executor):
+    work = None
+
     def __init__(self, session, scripted=False):
         super().__init__(DryRunBackend(), session.clock)
         self.s = session
@@ -351,6 +448,14 @@ class WireSink(Executor):
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
+        if self.work and self.work.bulk and cmd.verb in MUTATING and not self.releasing():
+            if not self.work.current(s):
+                return ExecResult(cmd, error="off_target_app")
+            # The app may have changed while the user read the confirmation.
+            # Recheck the target after every await, immediately before posting.
+            latest = s.ring.newest()
+            if selection_changed(frame, latest) or stale(cmd, frame, latest, s.clock.now(), immediate=True):
+                return ExecResult(cmd, error="stale_target")
         s.sent_cmd_id = s.cmd_id
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if reply is None:
@@ -362,6 +467,8 @@ class WireSink(Executor):
             error = reply.get("error") if isinstance(reply, dict) else None
             return ExecResult(cmd, error=error or "refused by the app")
         if cmd.verb in MUTATING:
+            if self.work:
+                self.work.delivered(cmd, frame)
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))
             s.action_times.append(
@@ -379,6 +486,13 @@ class WireSink(Executor):
             await s.emit("say", text=CLIPBOARD_NOTICE)
         if cmd.verb == "scroll":  # "again" / "a little more" repeat it (instant.py)
             s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
+            trail = getattr(s, "scroll_context", None)
+            if trail is not None and cmd.args["dy"] and s.current in s.user_tasks:
+                trail.before(frame, "down" if cmd.args["dy"] > 0 else "up")
+        elif cmd.verb in ("open", "press", "click", "double", "el_press"):
+            if (trail := getattr(s, "scroll_context", None)) is not None:
+                trail.clear()
+            s.last_scroll = None
         at = reply.get("at")
         client_t = (
             float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None
@@ -508,6 +622,17 @@ def client_to_session(at, frame):
 
 
 class SessionBrain(Brain):
+    revisit = None  # an earlier view matched this user request
+    work = None
+
+    def track(self, work):
+        self.work = self.gate.work = self.executor.work = work
+        if hasattr(self.provider, "single_batch"):
+            self.provider.single_batch = True
+        if work.hint:
+            self.hints.append(work.hint)
+            self.private_hints.append(work.hint)
+
     recording: Recording | None = None
     _recoveries = 0
     _refused_line = None  # the last action line, when the client refused it
@@ -624,6 +749,51 @@ class SessionBrain(Brain):
         await self._start_cmd(cmd, frame)
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
+        if self.work and not self._stopping() and not self._releasing:
+            if self.work.bulk and not self.work.current(self.executor.s) and cmd.verb in MUTATING | {"done", "point"}:
+                if assessment:
+                    assessment.cancel()
+                self._not_run(cmd)
+                timing.extra["skipped"] = True
+                self._done_summary = None
+                self.killswitch.trigger("The app or selection changed. Please check the current view.")
+                return
+            why = self.work.before(cmd, frame)
+            if why:
+                if assessment:
+                    assessment.cancel()
+                self._not_run(cmd)
+                timing.extra["skipped"] = True
+                self._done_summary = None
+                self._refused_turn = True
+                self.feedback.append(why)
+                if cmd.verb != "wait":
+                    self.work.misses += 1
+                if self.work.misses >= 3:
+                    self.killswitch.trigger("Cannot verify the selected items. Please check the current view.")
+                else:
+                    self.interrupt("inspect the fresh view")
+                return
+        view = self.revisit
+        if view and not self._stopping() and (cmd.verb in MUTATING or cmd.verb in ("point", "done")):
+            trail = self.executor.s.scroll_context
+            expired = not trail.sync() or view.epoch != trail.epoch
+            if expired or view.refuses(cmd):
+                if assessment:
+                    assessment.cancel()
+                self._not_run(cmd)
+                timing.extra["skipped"] = True
+                self._done_summary = None
+                self._refused_turn = True
+                view.attempts += 1
+                if view.attempts >= 3:
+                    self.killswitch.trigger("Could not verify the requested item. Please identify it again.")
+                elif expired:
+                    self.killswitch.trigger("The view changed. Please identify the item again.")
+                else:
+                    self.feedback.append("Check the current screen before acting. Scroll once or ask which item.")
+                    self.interrupt("inspect the fresh view")
+                return
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
             # one comes back through this method (cmd id, gate, client ack).
@@ -653,13 +823,26 @@ class SessionBrain(Brain):
                 # takes the overlay back instead of leaving it on that target.
                 with suppress(Exception):
                     await s.emit("computer.safety.finished", cmd_id=s.cmd_id, withdrawn=True)
+        if (
+            view
+            and cmd.verb in MUTATING
+            and not timing.extra.get("error")
+            and not timing.extra.get("skipped")
+            and timing.extra.get("verdict") != "deny"
+        ):
+            if cmd.verb == "scroll":
+                view.scrolls += 1
+                view.moved = True
+                view.previous_image = hash(frame.jpeg)
+            else:
+                self.revisit = None
         timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         if timing.extra.get("repeat_skipped") and self._refused_line == cmd.as_written:
             # The app refused this same line last time: skipping it now and
             # taking the `done` after it would end the task as if it had run.
             self._done_summary = None
-            self.killswitch.trigger("command failed or denied")
+            self.killswitch.trigger("The same command was refused twice.")
             return
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
             # The repeat guard skipped it, or a stop landed while it was gated
@@ -689,7 +872,9 @@ class SessionBrain(Brain):
                 # a third time.
                 self._turn_actions.pop()
             self.interrupt("command rejected")
-            if held_back(error, s, frame):
+            if self.work and self.work.bulk and error in ("off_target_app", "stale_target"):
+                self.killswitch.trigger("The target changed. Check the selection before trying again.")
+            elif held_back(error, s, frame):
                 pass  # the next turn waits for the pictures, at most frames_held_max_s
             elif error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
@@ -707,7 +892,10 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger(timing.extra.get("stop_reason") or "command failed or denied")
+                confirmation = self.gate.confirmation_failure if self.gate.asked_cmd == s.cmd_id else None
+                reason = confirmation or refusal_reason(error, timing.extra.get("verdict") == "deny")
+                log(f"stopping the task: {cmd.verb} — {reason}")
+                self.killswitch.trigger(timing.extra.get("stop_reason") or reason)
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
@@ -747,7 +935,7 @@ class SessionBrain(Brain):
             self._recoveries += 1
             self.feedback.append(why)
         else:
-            self.killswitch.trigger("command failed or denied")
+            self.killswitch.trigger("The text is too long for one command.")
         return True
 
     async def report(self, timing):
@@ -783,7 +971,22 @@ class SessionBrain(Brain):
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
     async def _turn(self, turn):
-        result = await super()._turn(turn)
+        if self.work:
+            self.work.recheck = False
+        hint = None
+        if self.revisit:
+            frame = self.ring.newest()
+            hint = await self.revisit.prepare(frame)
+            # The planner gets only a direction and a match signal. Never
+            # replay a historical image as the current coordinate space.
+            self.hints.append(hint)
+            self.private_hints.append(hint)
+        try:
+            result = await super()._turn(turn)
+        finally:
+            if hint:
+                self.hints.remove(hint)
+                self.private_hints.remove(hint)
         await self.report_updates()
         return result
 

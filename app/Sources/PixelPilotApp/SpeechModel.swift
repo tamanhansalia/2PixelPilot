@@ -174,7 +174,10 @@ struct SpeechRecognitionSection: View {
     }
 
     var note: String {
-        state.speechModel.isEmpty
+        if state.offersHandsFree {
+            return "Hands-free uses the selected on-device model or another downloaded model if none is selected. Recognized requests and the task context go to ChatGPT. Download Parakeet v3 if no model is ready."
+        }
+        return state.speechModel.isEmpty
             ? "Your voice goes to a cloud service. Download a model below (from Hugging Face) to transcribe on this Mac instead, with no key."
             : "Used for the talk keys. Your voice stays on this Mac; the text of what you say still goes to your model. Live mode stays off while a model here is in use, because it streams your voice to its model."
     }

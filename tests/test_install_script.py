@@ -204,6 +204,15 @@ def test_missing_release_fails(tmp_path):
     assert not dest.exists()
 
 
+def test_empty_release_file_fails_before_install(tmp_path, linux_release):
+    (linux_release / APPIMAGE).write_bytes(b"")
+    write_sums(linux_release, {APPIMAGE: sha256(linux_release / APPIMAGE)})
+    dest = tmp_path / "bin"
+    r = run(tmp_path, linux_release, dest, PIXELPILOT_OS="Linux", PIXELPILOT_ARCH="x86_64")
+    assert r.returncode != 0 and "could not download" in r.stderr
+    assert not dest.exists() and not leftovers(tmp_path)
+
+
 def test_linux_good_hash_installs_the_appimage(tmp_path, linux_release):
     write_sums(linux_release, {APPIMAGE: sha256(linux_release / APPIMAGE)})
     dest = tmp_path / "bin"

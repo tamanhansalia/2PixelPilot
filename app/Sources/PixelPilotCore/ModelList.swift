@@ -15,7 +15,8 @@ public enum ModelList {
 
         public init(id: String, name: String? = nil, fast: Bool = false, tested: Bool = false) {
             self.id = id
-            self.name = name ?? id
+            let label = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.name = label.isEmpty ? id : label
             self.fast = fast
             self.tested = tested
         }

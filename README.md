@@ -178,6 +178,28 @@ pixelpilot notes                                                         # list 
 pixelpilot notes remove Mail                                             # or: pixelpilot notes clear
 ```
 
+## Hands-free Drive with a ChatGPT plan
+
+Select **ChatGPT plan**, sign in to Codex and enable **Drive**. Under **Settings > Voice**, download an on-device speech model such as Parakeet v3. In the command box, turn on **Hands-free**. This requires the local brain started by the Mac app and microphone permission. No Gemini or OpenAI voice API key is needed.
+
+Say **“read the title of this window”** and pause. No wake word is needed. You can still start with **“Pilot”**. Say **“stop”**, use **Stop** or press **Esc twice** to stop the task and close the microphone. Switching off Hands-free, leaving Drive or disconnecting also ends listening.
+
+- While Drive is working, it holds one follow-up on this Mac for 45 seconds. A newer request replaces it. When ready, say **“run next”** to submit it against the current screen or **“discard next”** to clear it. Held requests never run automatically.
+- During a confirmation, answer **“yes”** or **“no”** before the countdown ends. Wait until the question closes before giving another request. Sensitive actions such as payments require a click to approve.
+- The Mac transcribes audio locally. Codex receives submitted requests and the screen context shared for each task. Nearby speech can start a task or answer a question, so turn Hands-free off during calls, video playback or when you leave. Cloud Live is separate.
+
+### Return to a result after scrolling
+
+In Drive with the ChatGPT plan, try **“scroll it”**, then **“open the Interstellar trailer I saw earlier”**. “Scroll it” continues a recent scroll for 15 seconds, otherwise it scrolls down. **“Scroll back”** reverses a recent scroll. These short scroll commands run locally.
+
+With **Memory** enabled, the Mac app reports the direction of manual vertical scrolling as well. Drive checks text on the last shared view with Apple Vision and keeps word matches for up to six scrolls or 90 seconds. That temporary record stays in memory. No earlier screenshot, OCR transcript or old click location is added to the model request. The planner receives a direction and a match hint along with the current screen. After scrolling it must look again before clicking. If titles repeat, include the channel or another identifying detail.
+
+Say **“forget this page”** to clear recent scrolls. Stop, switching apps, leaving Drive, a screen privacy hold or turning off Memory also clears this context. This does not erase saved tasks. A picture with no readable title, a missed scroll or a page that has rearranged can still require clarification.
+
+### Follow up on a search
+
+With Memory on, Drive and Background can use recent steps to interpret a follow-up such as “select all and delete it.” The ChatGPT planner checks the current results and asks for approval as needed. Review the selected rows before approving. See [how follow-ups, approvals and interrupted searches work](docs/task-progress.md).
+
 ## Live mode (preview)
 
 Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.
@@ -247,7 +269,7 @@ In Drive and Dry-run, moving the mouse or typing can interrupt a request while t
 
 In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown pill with Cancel and Now:
 
-The companion shows what 2PixelPilot is doing at a glance:
+The companion waits at the bottom of the main screen and never trails your pointer, unless you turn on Settings > General > Follow my cursor when idle. It shows what 2PixelPilot is doing at a glance:
 
 In Background mode, 2PixelPilot checks that Cmd+A selected the entire text field before replacing its contents.
 

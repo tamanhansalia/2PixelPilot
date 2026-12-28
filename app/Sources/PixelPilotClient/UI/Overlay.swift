@@ -109,6 +109,8 @@ struct OverlayRootView: View {
                         .position(x: x, y: center.y)
                         .allowsHitTesting(false)
                 }
+            }
+            if model.showsPill && onThisScreen {
                 // Pill: centred on the body centre, its centre 22 pt + half height below it.
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
@@ -272,6 +274,11 @@ public final class OverlayController {
         for p in panels {
             p.orderOut(nil)
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: false)  // the number may go to another window of ours
+        }
+        // The companion waits on the main display, above the Dock.
+        if let main = NSScreen.screens.first {
+            let v = main.visibleFrame
+            model.home = BuddyModel.homeTip(in: CGRect(origin: Displays.toAppKit(CGPoint(x: v.minX, y: v.maxY)), size: v.size))
         }
         panels = NSScreen.screens.map { screen in
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()

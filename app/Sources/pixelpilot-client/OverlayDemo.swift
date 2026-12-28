@@ -51,7 +51,7 @@ enum OverlayDemo {
         overlay.setVisibleToCapture(true)  // demo only: let screencapture see it
         keep.append(overlay)
         let m = overlay.model
-        m.followPointer = false
+        m.home = nil  // stay where the script leaves it
 
         // Stage geometry in Quartz points.
         let mainH = CGDisplayBounds(CGMainDisplayID()).height
