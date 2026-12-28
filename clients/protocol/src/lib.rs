@@ -18,6 +18,8 @@ pub const DEFAULT_BRAIN_URL: &str = "ws://127.0.0.1:8765/v1/session";
 pub mod ev {
     // client -> brain
     pub const SESSION_CREATE: &str = "session.create";
+    /// The user began a request; optional, and this client does not send it yet.
+    pub const INPUT_TEXT_START: &str = "input.text.start";
     pub const INPUT_TEXT_APPEND: &str = "input.text.append";
     pub const INPUT_AUDIO_END: &str = "input.audio.end";
     pub const COMMAND_RESULTS: &str = "computer.command.results";
@@ -58,8 +60,9 @@ pub mod ev {
     pub const MEMORY_UPDATED: &str = "memory.updated";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 19] = [
+pub const CLIENT_TO_BRAIN: [&str; 20] = [
     ev::SESSION_CREATE,
+    ev::INPUT_TEXT_START,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
     ev::COMMAND_RESULTS,

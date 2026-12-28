@@ -139,6 +139,12 @@ pub struct TaskAction {
 pub struct ConfirmReply {
     pub confirm_id: String,
     pub approved: bool,
+    /// Nobody answered in time: no answer, not a "no".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timed_out: Option<bool>,
+    /// With `approved`: the client went ahead after the request's `auto_s`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -184,6 +190,9 @@ pub struct ClientState {
     /// While the client reads a reply aloud with the hands-free microphone open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaking: Option<bool>,
+    /// One scroll by the user's own hand in Drive, "up" or "down": a hint, never a request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_scroll: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -284,6 +293,9 @@ pub struct AxResult {
     pub windows: Option<Vec<[i64; 4]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<[u32; 2]>,
+    /// The query's point, echoed: `elements` is then what sits under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[i64; 2]>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -376,6 +388,7 @@ pub struct DrawEvent {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientEvent {
     SessionCreate(SessionCreate),
+    InputTextStart,
     InputTextAppend(InputTextAppend),
     InputAudioEnd,
     CommandResults(CommandResults),
@@ -414,6 +427,7 @@ impl ClientEvent {
         }
         Ok(match kind {
             ev::SESSION_CREATE => ClientEvent::SessionCreate(d(kind, data)?),
+            ev::INPUT_TEXT_START => d::<Empty>(kind, data).map(|_| ClientEvent::InputTextStart)?,
             ev::INPUT_TEXT_APPEND => ClientEvent::InputTextAppend(d(kind, data)?),
             ev::INPUT_AUDIO_END => d::<Empty>(kind, data).map(|_| ClientEvent::InputAudioEnd)?,
             ev::COMMAND_RESULTS => ClientEvent::CommandResults(d(kind, data)?),
@@ -441,6 +455,7 @@ impl ClientEvent {
     pub fn kind(&self) -> &'static str {
         match self {
             ClientEvent::SessionCreate(_) => ev::SESSION_CREATE,
+            ClientEvent::InputTextStart => ev::INPUT_TEXT_START,
             ClientEvent::InputTextAppend(_) => ev::INPUT_TEXT_APPEND,
             ClientEvent::InputAudioEnd => ev::INPUT_AUDIO_END,
             ClientEvent::CommandResults(_) => ev::COMMAND_RESULTS,
