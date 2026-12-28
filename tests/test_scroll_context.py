@@ -1,4 +1,5 @@
 """Scroll context tests with synthetic frames, no user input or model access."""
+
 import asyncio
 import json
 from unittest.mock import AsyncMock
@@ -19,21 +20,37 @@ TITLE = sc.fingerprints("Interstellar Official Trailer")
 OTHER = sc.fingerprints("Mars Mission")
 
 
-@pytest.mark.parametrize("phrase,prior,dy", [
-    ("scroll it", None, 360), ("Scroll it down.", None, 360), ("please scroll it up", None, -360),
-    ("scroll this a little", None, 120), ("scroll it", (8, 0, -240), -240),
-    ("scroll it back", (8, 0, -240), 240), ("scroll back", (8, 0, 360), -360),
-    ("scroll it again", (8, 0, -240), -240), ("scroll it", (1, 0, -240), 360),
-])
+@pytest.mark.parametrize(
+    "phrase,prior,dy",
+    [
+        ("scroll it", None, 360),
+        ("Scroll it down.", None, 360),
+        ("please scroll it up", None, -360),
+        ("scroll this a little", None, 120),
+        ("scroll it", (8, 0, -240), -240),
+        ("scroll it back", (8, 0, -240), 240),
+        ("scroll back", (8, 0, 360), -360),
+        ("scroll it again", (8, 0, -240), -240),
+        ("scroll it", (1, 0, -240), 360),
+    ],
+)
 def test_short_scroll_requests(phrase, prior, dy):
     intent = instant.match(phrase, now=20, last_scroll=prior)
     assert instant.plan(intent, 1280, 800) == [f"scroll 640 400 0 {dy}"]
 
 
-@pytest.mark.parametrize("request_text", [
-    TASK, "open the Interstellar video", "open the video above", "open the previous result",
-    "scroll it and click the first result", "scroll it until you see Interstellar", "scroll back",
-])
+@pytest.mark.parametrize(
+    "request_text",
+    [
+        TASK,
+        "open the Interstellar video",
+        "open the video above",
+        "open the previous result",
+        "scroll it and click the first result",
+        "scroll it until you see Interstellar",
+        "scroll back",
+    ],
+)
 def test_contextual_requests_are_not_shortcuts(request_text):
     assert instant.match(request_text) is None
 
@@ -63,9 +80,22 @@ async def seen(s, monkeypatch):
     assert "user_scroll" not in s.state
 
 
-@pytest.mark.parametrize("boundary", [
-    "stop", "expiry", "app", "unknown", "memory", "hold", "mode", "consent", "clear", "display", "resize",
-])
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "stop",
+        "expiry",
+        "app",
+        "unknown",
+        "memory",
+        "hold",
+        "mode",
+        "consent",
+        "clear",
+        "display",
+        "resize",
+    ],
+)
 def test_previous_views_do_not_cross_boundaries(monkeypatch, boundary):
     async def run():
         s = session()
@@ -97,11 +127,13 @@ def test_previous_views_do_not_cross_boundaries(monkeypatch, boundary):
         else:
             from io import BytesIO
             from PIL import Image
+
             buf = BytesIO()
             Image.new("RGB", (64, 96)).save(buf, "JPEG")
             s.media(HEADER.pack(1, 1.0, 3) + buf.getvalue())
         assert await trail.lookup(TASK) is None
         await s.close()
+
     asyncio.run(run())
 
 
@@ -125,6 +157,7 @@ def test_ambiguous_and_named_followups(monkeypatch):
         assert named.refuses(parse_line("scroll 20 20 0 50", width=128, height=96))
         assert not named.refuses(parse_line("scroll 20 20 0 -50", width=128, height=96))
         await s.close()
+
     asyncio.run(run())
 
 
@@ -142,6 +175,7 @@ def test_no_ocr_without_a_valid_scroll_and_changed_frame(monkeypatch):
         s.media(frame(4, "red"))
         assert not calls and not s.scroll_context.steps
         await s.close()
+
     asyncio.run(run())
 
 
@@ -149,13 +183,16 @@ def test_no_ocr_without_a_valid_scroll_and_changed_frame(monkeypatch):
 def test_return_to_named_video_uses_only_the_fresh_screen(monkeypatch, manual):
     # The first response also tries to click an obsolete location. The only
     # click reaching the simulated client must be on the next observation.
-    planner = FakeProvider(script=['scroll 62 45 0 -360\nclick 10 10\ndone "stale"\n',
-                                   'click 94 28\n', 'done "Now playing"\n'], chunk=256)
+    planner = FakeProvider(
+        script=['scroll 62 45 0 -360\nclick 10 10\ndone "stale"\n', "click 94 28\n", 'done "Now playing"\n'], chunk=256
+    )
     planner.name = "chatgpt:test"
     planner.close_after_done = True
     monkeypatch.setattr(Session, "warm_provider", AsyncMock())
     monkeypatch.setattr(Session, "planner", lambda *args: planner)
-    monkeypatch.setattr(sc, "read_labels", lambda jpeg: (OTHER,) if jpeg == frame(1, "blue")[HEADER.size:] else (TITLE,))
+    monkeypatch.setattr(
+        sc, "read_labels", lambda jpeg: (OTHER,) if jpeg == frame(1, "blue")[HEADER.size :] else (TITLE,)
+    )
 
     async def run():
         async with client("drive", provider="chatgpt:test", decider="local") as (ws, s):
@@ -197,6 +234,7 @@ def test_return_to_named_video_uses_only_the_fresh_screen(monkeypatch, manual):
             assert len(planner.calls) == 3
             assert "matched text seen before scrolling" in planner.calls[0]["messages"][-1].content
             assert all(call["images"] == 1 for call in planner.calls)
+
     asyncio.run(run())
 
 
@@ -209,6 +247,7 @@ def test_duplicate_titles_require_clarification_and_no_click(monkeypatch):
         assert "More than one" in await view.prepare(s.ring.newest())
         assert view.refuses(parse_line("click 10 10", width=128, height=96))
         await s.close()
+
     asyncio.run(run())
 
 
@@ -227,4 +266,5 @@ def test_matching_name_after_clarification_and_bounded_context(monkeypatch):
         assert len(trail.steps) == sc.MAX_SCROLLS
         assert s.last_scroll[-1] < 0
         await s.close()
+
     asyncio.run(run())

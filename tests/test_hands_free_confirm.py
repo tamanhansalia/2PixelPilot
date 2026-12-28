@@ -88,7 +88,9 @@ async def run(lines, monkeypatch, *, timeout=False, expected_reason=None):
                             await speak(ws, 1 + len(asked))
                     elif ev["type"] == "computer.commands":
                         for c in d["cmds"]:
-                            await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+                            await send(
+                                ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)]
+                            )
                     elif ev["type"] == "task.updated" and d.get("state") in ("done", "stopped", "failed"):
                         if expected_reason:
                             assert expected_reason in str(d["notes"])

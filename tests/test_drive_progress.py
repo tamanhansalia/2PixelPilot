@@ -296,6 +296,7 @@ def test_a_waiting_request_starts_when_the_task_ends_and_never_cancels_it(monkey
 
     asyncio.run(run())
 
+
 def test_a_held_modifier_is_not_the_one_action_of_a_view():
     # Shift going down changes nothing by itself. Counted as the view's one
     # action, the click it was for was refused and Shift-click never selected.
