@@ -1,127 +1,406 @@
 import AppKit
+import os
 import PixelPilotClient
 import PixelPilotCore
 import SwiftUI
 
-// How the command pill comes and goes. It opens from the Dock: the mark flies
-// out of the Dock icon and lands where the pill has it, and the pill unfolds
-// around it. Close is the way back. With Reduce Motion nothing flies: the pill
-// is there, or gone.
+// How the command pill comes and goes. Opened from the Dock, the glass pill
+// itself rises directly out of this app's Dock icon and sweeps smoothly to the
+// top centre — starting as a compact capsule around the two-pointer mark,
+// widening symmetrically into the full bar as it settles, and fading its
+// controls in cleanly once there is room. Close sweeps it back into the same
+// Dock icon. Opened from the menu bar or shortcut, it blooms cleanly in place.
+// With Reduce Motion nothing moves: it is there, or gone.
 
-/// How much of the pill shows. Everything, unless its controller is opening
-/// or closing it.
+/// Live presentation state of the command pill during open and close motion.
+/// At rest everything is full width, full scale, and visible.
 final class PillStage: ObservableObject {
-    /// The full pill; else only the circle round the mark.
-    @Published var unfolded = true
-    /// The glass itself.
-    @Published var surface = true
-    /// The mark in the pill, hidden while the flying one stands in for it.
-    @Published var mark = true
-    /// The field and the buttons.
-    @Published var content = true
-    /// What is under the row: there at once, never sliding out over the row.
+    /// Current rendered width of the glass pill (compact capsule -> full `barWidth`).
+    @Published var width: CGFloat = PopoverView.barWidth
+    /// Uniform scale of the pill around its centre.
+    @Published var scale: CGFloat = 1
+    /// Opacity of the input field and action buttons inside the pill.
+    @Published var content: Double = 1
+    /// Cards below the main row (notices, answers): revealed smoothly once landed.
     @Published var cards = true
 
-    func set(unfolded: Bool, surface: Bool, mark: Bool, content: Bool) {
-        (self.unfolded, self.surface, self.mark, self.content, self.cards) = (unfolded, surface, mark, content, content)
+    /// Horizontal shift that keeps `PilotMark` centred inside the compact capsule
+    /// and glides it cleanly to its resting leading seat as the pill widens.
+    var markShift: CGFloat {
+        Self.markShift(for: width)
+    }
+
+    static func markShift(for width: CGFloat, compact: CGFloat = PillTrajectory.compactWidth,
+                          full: CGFloat = PopoverView.barWidth,
+                          restCenter: CGFloat = PopoverView.barMarkCenter.x) -> CGFloat {
+        let span = max(1, full - compact)
+        let expand = min(max((width - compact) / span, 0), 1)
+        return (compact / 2 - restCenter) * (1 - expand)
+    }
+
+    func apply(_ pose: PillPose, cards: Bool) {
+        width = pose.width
+        scale = pose.scale
+        content = pose.content
+        self.cards = cards
+    }
+
+    func setRest() {
+        width = PopoverView.barWidth
+        scale = 1
+        content = 1
+        cards = true
     }
 }
 
-/// Seconds from the click.
+/// Durations in seconds for each command-pill transition.
 enum PillTiming {
-    static let flight = 0.5, unfold = 0.4, content = 0.5
-    /// Closing: the mark turns round while the pill folds, then flies.
-    static let turn = 0.16, fold = 0.18, back = 0.42
+    static let dockOpen = 0.52
+    static let dockClose = 0.38
+    static let barOpen = 0.26
+    static let barClose = 0.18
 }
 
-/// The way from the Dock icon to the mark's place in the pill: one curve that
-/// lands in the direction the mark points at rest (up and to the left), so it
-/// needs no turn at the end. Points have y growing downwards.
-struct PillPath: Equatable {
-    var start, control, end: CGPoint
+/// Snapshot of the pill's geometry and visibility at one instant.
+/// `center` is the visual centre of the top pill row in AppKit screen points.
+struct PillPose: Equatable {
+    var center: CGPoint
+    var width: CGFloat
+    var scale: CGFloat
+    var alpha: CGFloat
+    var content: Double
+}
 
-    init(from start: CGPoint, to end: CGPoint) {
-        self.start = start
-        self.end = end
-        // The last stretch comes in along the mark's own diagonal.
-        let k = 0.42 * hypot(end.x - start.x, end.y - start.y)
-        control = CGPoint(x: end.x + k, y: end.y + k)
+/// Pure-math trajectory for the command pill: rising directly out of this app's
+/// Dock icon to the top centre (and sweeping back into it on close), or
+/// blooming/dismissing in place when opened from the menu bar or shortcut.
+struct PillTrajectory: Equatable {
+    enum Kind: Equatable { case dockOpen, dockClose, barOpen, barClose }
+
+    /// Compact capsule width at the Dock icon (`64 * 0.72 ≈ 46 pt`, closely
+    /// matching a macOS Dock icon tile while keeping comfortable pill height).
+    static let compactWidth: CGFloat = 64
+    static let dockStartScale: CGFloat = 0.72
+    static let dockEndScale: CGFloat = 0.72
+    static let barCompactWidth: CGFloat = 200
+    static let barStartScale: CGFloat = 0.92
+    static let barLift: CGFloat = 10
+
+    var kind: Kind
+    var start: PillPose
+    var end: PillPose
+    var duration: Double
+
+    /// Rising directly out of the Dock icon up to the top-centre bar.
+    static func dockOpen(from icon: CGPoint, to rest: CGPoint, barWidth: CGFloat = PopoverView.barWidth) -> PillTrajectory {
+        let launch = liftedStart(from: icon, toward: rest, by: 10)
+        return PillTrajectory(
+            kind: .dockOpen,
+            start: PillPose(center: launch, width: compactWidth, scale: dockStartScale, alpha: 0, content: 0),
+            end: PillPose(center: rest, width: barWidth, scale: 1, alpha: 1, content: 1),
+            duration: PillTiming.dockOpen
+        )
     }
 
-    struct Sample: Equatable {
-        var point: CGPoint
-        /// Turn of the mark (radians, clockwise); 0 is how it rests in the pill.
-        var angle: Double
+    /// Sweeping back down into the Dock icon from wherever the pill currently is
+    /// (resting or interrupted mid-rise).
+    static func dockClose(from current: PillPose, to icon: CGPoint) -> PillTrajectory {
+        let target = liftedStart(from: icon, toward: current.center, by: 8)
+        return PillTrajectory(
+            kind: .dockClose,
+            start: current,
+            end: PillPose(center: target, width: compactWidth, scale: dockEndScale, alpha: 0, content: 0),
+            duration: PillTiming.dockClose
+        )
     }
 
-    private func point(_ e: Double) -> CGPoint {
-        let a = (1 - e) * (1 - e), b = 2 * (1 - e) * e, c = e * e
-        return CGPoint(x: a * start.x + b * control.x + c * end.x, y: a * start.y + b * control.y + c * end.y)
+    /// Opened from the menu bar or shortcut: rises gently and widens symmetrically in place.
+    static func barOpen(at rest: CGPoint, barWidth: CGFloat = PopoverView.barWidth) -> PillTrajectory {
+        let launch = CGPoint(x: rest.x, y: rest.y - barLift)
+        return PillTrajectory(
+            kind: .barOpen,
+            start: PillPose(center: launch, width: barCompactWidth, scale: barStartScale, alpha: 0, content: 0),
+            end: PillPose(center: rest, width: barWidth, scale: 1, alpha: 1, content: 1),
+            duration: PillTiming.barOpen
+        )
     }
 
-    /// The mark's tip points up-left at rest: -135 degrees.
-    private func angle(_ e: Double) -> Double {
-        let dx = (1 - e) * (control.x - start.x) + e * (end.x - control.x)
-        let dy = (1 - e) * (control.y - start.y) + e * (end.y - control.y)
-        return atan2(dy, dx) + 0.75 * .pi
+    /// Dismissed after an in-place open: softens, contracts slightly, and settles down.
+    static func barClose(from current: PillPose) -> PillTrajectory {
+        let endCenter = CGPoint(x: current.center.x, y: current.center.y - 8)
+        return PillTrajectory(
+            kind: .barClose,
+            start: current,
+            end: PillPose(center: endCenter, width: barCompactWidth, scale: barStartScale, alpha: 0, content: 0),
+            duration: PillTiming.barClose
+        )
     }
 
-    /// `count` + 1 places, the same distance apart along the way, with the
-    /// mark pointing where it flies.
-    func samples(_ count: Int = 48) -> [Sample] {
-        let fine = 400
-        var length = [0.0], last = start
-        for i in 1...fine {
-            let p = point(Double(i) / Double(fine))
-            length.append(length[i - 1] + hypot(p.x - last.x, p.y - last.y))
-            last = p
+    /// Moves `icon` slightly inward toward `target` so the emerging pill sits
+    /// cleanly on the icon without starting half-clipped behind the screen edge.
+    static func liftedStart(from icon: CGPoint, toward target: CGPoint, by offset: CGFloat) -> CGPoint {
+        let dx = target.x - icon.x, dy = target.y - icon.y
+        let d = hypot(dx, dy)
+        guard d > 1 else { return icon }
+        let step = min(offset, d * 0.25)
+        return CGPoint(x: icon.x + dx / d * step, y: icon.y + dy / d * step)
+    }
+
+    func finished(at elapsed: Double) -> Bool { elapsed >= duration }
+
+    func pose(at elapsed: Double) -> PillPose {
+        let u = Self.clamp(elapsed / max(duration, 0.001))
+        if u <= 0 { return start }
+        if u >= 1 { return end }
+
+        switch kind {
+        case .dockOpen:
+            // Lifts straight out of the Dock icon while already opaque, then
+            // sweeps smoothly along a clean arc into the top-centre bar slot.
+            // Leading on the primary axis keeps takeoff visibly anchored to the icon.
+            let verticalPrimary = abs(end.center.y - start.center.y) >= abs(end.center.x - start.center.x)
+            let lead = Self.cubicBezier(u, 0.24, 0.08, 0.18, 1.0)
+            let follow = Self.cubicBezier(Self.clamp((u - 0.06) / 0.90), 0.30, 0.0, 0.22, 1.0)
+            let px = verticalPrimary ? follow : lead
+            let py = verticalPrimary ? lead : follow
+            let pw = Self.cubicBezier(Self.clamp((u - 0.16) / 0.56), 0.20, 0.0, 0.16, 1.0)
+            let ps = Self.easeOutCubic(Self.clamp(u / 0.75))
+            let pa = Self.smoothstep(0.0, 0.10, u)
+            let pc = Self.smoothstep(0.58, 0.88, u)
+            return PillPose(
+                center: CGPoint(x: Self.lerp(start.center.x, end.center.x, px),
+                                y: Self.lerp(start.center.y, end.center.y, py)),
+                width: Self.lerp(start.width, end.width, pw),
+                scale: Self.lerp(start.scale, end.scale, ps),
+                alpha: Self.lerp(start.alpha, end.alpha, pa),
+                content: Self.lerp(start.content, end.content, pc)
+            )
+
+        case .dockClose:
+            // Controls clear while the bar folds into the compact capsule, then
+            // it sweeps across and tucks straight back into the Dock icon.
+            let verticalPrimary = abs(end.center.y - start.center.y) >= abs(end.center.x - start.center.x)
+            let primary = Self.cubicBezier(Self.clamp((u - 0.08) / 0.92), 0.42, 0.0, 0.28, 1.0)
+            let secondary = Self.cubicBezier(Self.clamp((u - 0.08) / 0.82), 0.35, 0.0, 0.25, 1.0)
+            let px = verticalPrimary ? secondary : primary
+            let py = verticalPrimary ? primary : secondary
+            let pw = Self.easeInOutCubic(Self.clamp(u / 0.58))
+            let ps = Self.easeInOutCubic(u)
+            let pa = Self.smoothstep(0.76, 1.0, u)
+            let pc = Self.smoothstep(0.0, 0.24, u)
+            return PillPose(
+                center: CGPoint(x: Self.lerp(start.center.x, end.center.x, px),
+                                y: Self.lerp(start.center.y, end.center.y, py)),
+                width: Self.lerp(start.width, end.width, pw),
+                scale: Self.lerp(start.scale, end.scale, ps),
+                alpha: Self.lerp(start.alpha, end.alpha, pa),
+                content: Self.lerp(start.content, end.content, pc)
+            )
+
+        case .barOpen:
+            let p = Self.critSpring(u, omega: 8.5)
+            let pa = Self.smoothstep(0.0, 0.35, u)
+            let pc = Self.smoothstep(0.25, 0.82, u)
+            return PillPose(
+                center: CGPoint(x: Self.lerp(start.center.x, end.center.x, p),
+                                y: Self.lerp(start.center.y, end.center.y, p)),
+                width: Self.lerp(start.width, end.width, p),
+                scale: Self.lerp(start.scale, end.scale, p),
+                alpha: Self.lerp(start.alpha, end.alpha, pa),
+                content: Self.lerp(start.content, end.content, pc)
+            )
+
+        case .barClose:
+            let p = Self.easeInOutCubic(u)
+            let pa = Self.smoothstep(0.15, 1.0, u)
+            let pc = Self.smoothstep(0.0, 0.40, u)
+            return PillPose(
+                center: CGPoint(x: Self.lerp(start.center.x, end.center.x, p),
+                                y: Self.lerp(start.center.y, end.center.y, p)),
+                width: Self.lerp(start.width, end.width, p),
+                scale: Self.lerp(start.scale, end.scale, p),
+                alpha: Self.lerp(start.alpha, end.alpha, pa),
+                content: Self.lerp(start.content, end.content, pc)
+            )
         }
-        var out: [Sample] = [], j = 0
-        for i in 0...count {
-            let want = length[fine] * Double(i) / Double(count)
-            while j < fine, length[j] < want { j += 1 }
-            let e = Double(j) / Double(fine)
-            var a = angle(e)
-            if let before = out.last?.angle {  // the short way round, never a full turn
-                while a - before > .pi { a -= 2 * .pi }
-                while a - before < -.pi { a += 2 * .pi }
+    }
+
+    // MARK: - Curves
+
+    private static func clamp(_ x: Double) -> Double { min(max(x, 0), 1) }
+
+    private static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat {
+        a + (b - a) * CGFloat(t)
+    }
+
+    private static func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double {
+        a + (b - a) * t
+    }
+
+    private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        let t = clamp((x - edge0) / max(edge1 - edge0, 0.0001))
+        return t * t * (3 - 2 * t)
+    }
+
+    private static func easeOutCubic(_ t: Double) -> Double {
+        let inv = 1 - t
+        return 1 - inv * inv * inv
+    }
+
+    private static func easeInOutCubic(_ t: Double) -> Double {
+        t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+    }
+
+    /// Standard CSS / CoreAnimation cubic-bezier easing curve `(p1x, p1y, p2x, p2y)`.
+    private static func cubicBezier(_ t: Double, _ p1x: Double, _ p1y: Double, _ p2x: Double, _ p2y: Double) -> Double {
+        var lo = 0.0, hi = 1.0
+        for _ in 0..<18 {
+            let m = 0.5 * (lo + hi)
+            let inv = 1 - m
+            let x = 3 * inv * inv * m * p1x + 3 * inv * m * m * p2x + m * m * m
+            if x < t { lo = m } else { hi = m }
+        }
+        let m = 0.5 * (lo + hi), inv = 1 - m
+        return 3 * inv * inv * m * p1y + 3 * inv * m * m * p2y + m * m * m
+    }
+
+    /// Normalized critically-damped spring: C1-smooth takeoff, brisk middle,
+    /// silky deceleration with zero overshoot.
+    private static func critSpring(_ u: Double, omega: Double) -> Double {
+        let raw: (Double) -> Double = { t in 1 - (1 + omega * t) * exp(-omega * t) }
+        return raw(u) / raw(1)
+    }
+}
+
+/// Drives a `PillTrajectory` synchronized to the display's refresh rate
+/// (120 Hz on ProMotion, 60 Hz otherwise) so the window position, width, scale,
+/// and opacity stay locked to one clock with zero handoff or frame drift.
+///
+/// Uses capped per-frame `dt` accumulation so an initial Metal/Liquid Glass
+/// first-commit stall never skips the takeoff frames out of the Dock icon.
+final class PillAnimator: NSObject {
+    private let trajectory: PillTrajectory
+    private let onFrame: (PillPose) -> Void
+    private let onComplete: () -> Void
+    private var displayLink: CADisplayLink?
+    private var fallbackTimer: Timer?
+    private var lastTick: CFTimeInterval?
+    private var elapsed: Double = 0
+    private var stopped = false
+
+    init(trajectory: PillTrajectory, screen: NSScreen?, onFrame: @escaping (PillPose) -> Void, onComplete: @escaping () -> Void) {
+        self.trajectory = trajectory
+        self.onFrame = onFrame
+        self.onComplete = onComplete
+        super.init()
+        if let screen {
+            let link = screen.displayLink(target: self, selector: #selector(tickLink(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else {
+            let t = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+                self?.step(now: CACurrentMediaTime())
             }
-            out.append(Sample(point: point(e), angle: a))
+            RunLoop.main.add(t, forMode: .common)
+            fallbackTimer = t
         }
-        // It rests exactly as the pill draws it.
-        let turns = ((out[count].angle / (2 * .pi)).rounded()) * 2 * .pi
-        return out.map { Sample(point: $0.point, angle: $0.angle - turns) }
+    }
+
+    deinit {
+        displayLink?.invalidate()
+        fallbackTimer?.invalidate()
+    }
+
+    func cancel() {
+        guard !stopped else { return }
+        stopped = true
+        displayLink?.invalidate()
+        displayLink = nil
+        fallbackTimer?.invalidate()
+        fallbackTimer = nil
+    }
+
+    @objc private func tickLink(_ link: CADisplayLink) {
+        step(now: link.targetTimestamp > 0 ? link.targetTimestamp : CACurrentMediaTime())
+    }
+
+    private func step(now: CFTimeInterval) {
+        guard !stopped else { return }
+        if let prev = lastTick {
+            let dt = min(max(now - prev, 1.0 / 240.0), 1.0 / 30.0)
+            elapsed += dt
+        } else {
+            // First VSync tick: advance a single tiny beat so the pill starts visibly at the icon.
+            elapsed = 0.012
+        }
+        lastTick = now
+        if trajectory.finished(at: elapsed) {
+            let done = onComplete
+            cancel()
+            onFrame(trajectory.end)
+            done()
+        } else {
+            onFrame(trajectory.pose(at: elapsed))
+        }
     }
 }
 
 /// Where this app's icon sits in the Dock.
 enum DockIcon {
-    /// The icon's centre on screen (AppKit points), or the best guess: the
-    /// pointer when it is on the Dock (the click that opened the pill), else
-    /// the middle of the Dock's edge of `screen`.
+    /// Cached last-found Dock tile frame on screen (AppKit points), so closing
+    /// or rapid clicks keep the icon's exact position even while the Dock animates.
+    private static var lastFrame: CGRect?
+
+    /// The icon's centre on screen (AppKit points): live Dock tile via
+    /// Accessibility first, then cached tile, then the pointer near the Dock
+    /// edge, else the middle of the Dock's edge of `screen`.
     static func center(on screen: NSScreen, pointer: CGPoint? = nil) -> CGPoint {
-        if let f = frame(), screen.frame.insetBy(dx: -80, dy: -80).contains(CGPoint(x: f.midX, y: f.midY)) {
-            // A hidden Dock keeps its icons just past the edge.
-            return CGPoint(x: min(max(f.midX, screen.frame.minX), screen.frame.maxX),
-                           y: min(max(f.midY, screen.frame.minY), screen.frame.maxY))
+        if let f = frame() {
+            lastFrame = f
+            if screen.frame.insetBy(dx: -80, dy: -80).contains(CGPoint(x: f.midX, y: f.midY)) {
+                return clamp(CGPoint(x: f.midX, y: f.midY), to: screen.frame)
+            }
+        }
+        if let f = lastFrame, screen.frame.insetBy(dx: -80, dy: -80).contains(CGPoint(x: f.midX, y: f.midY)) {
+            return clamp(CGPoint(x: f.midX, y: f.midY), to: screen.frame)
         }
         return guess(frame: screen.frame, visible: screen.visibleFrame, pointer: pointer)
+    }
+
+    private static func clamp(_ p: CGPoint, to f: CGRect) -> CGPoint {
+        CGPoint(x: min(max(p.x, f.minX), f.maxX), y: min(max(p.y, f.minY), f.maxY))
     }
 
     static func guess(frame f: CGRect, visible v: CGRect, pointer: CGPoint?) -> CGPoint {
         let left = v.minX - f.minX, right = f.maxX - v.maxX, bottom = v.minY - f.minY
         if left > max(right, bottom), left > 0 {
-            if let p = pointer, f.contains(p), p.x < v.minX { return p }
+            if let p = pointer, f.contains(p) {
+                if p.x < v.minX { return p }
+                if p.x < v.minX + 56 { return CGPoint(x: f.minX + left / 2, y: p.y) }
+            }
             return CGPoint(x: f.minX + left / 2, y: f.midY)
         }
         if right > bottom, right > 0 {
-            if let p = pointer, f.contains(p), p.x > v.maxX { return p }
+            if let p = pointer, f.contains(p) {
+                if p.x > v.maxX { return p }
+                if p.x > v.maxX - 56 { return CGPoint(x: f.maxX - right / 2, y: p.y) }
+            }
             return CGPoint(x: f.maxX - right / 2, y: f.midY)
         }
-        // The usual place; hidden, it slides up from the same edge.
-        if let p = pointer, f.contains(p), p.y < max(v.minY, f.minY + 4) { return p }
+        // Bottom Dock (visible or auto-hidden). Allow a generous margin above
+        // `v.minY` for magnified icons, auto-hidden Dock reveal, or slight upward
+        // pointer motion between the click and the reopen Apple Event.
+        if let p = pointer, f.contains(p) {
+            if p.y < max(v.minY, f.minY + 4) { return p }
+            let band = max(bottom, 64) + 56
+            if p.y < f.minY + band {
+                return CGPoint(x: p.x, y: bottom > 0 ? f.minY + bottom / 2 : f.minY + 24)
+            }
+        }
         return CGPoint(x: f.midX, y: f.minY + bottom / 2)
     }
+
+    static let log = Logger(subsystem: "io.github.tamanhansalia.pixelpilot", category: "dock")
 
     /// The icon's frame (AppKit points), read from the Dock through
     /// Accessibility; nil without that permission.
@@ -129,150 +408,64 @@ enum DockIcon {
         guard AXIsProcessTrusted(),
               let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
         let app = AXNode.application(pid: dock.processIdentifier)
-        AXUIElementSetMessagingTimeout(app.element, 0.2)
-        let items = app.children.first { $0.role == kAXListRole }?.children ?? []
-        let mine = Bundle.main.bundleURL.standardizedFileURL.path
-        let item = items.first { ($0.attr(kAXURLAttribute) as? URL)?.standardizedFileURL.path == mine }
-        guard let f = item?.frame, let main = NSScreen.screens.first else { return nil }
-        return CGRect(x: f.minX, y: main.frame.maxY - f.maxY, width: f.width, height: f.height)
-    }
-}
+        AXUIElementSetMessagingTimeout(app.element, 0.4)
+        let listItems = app.children.filter { $0.role == kAXListRole }.flatMap(\.children)
+        let mine = normalizedPath(Bundle.main.bundleURL)
+        let names = appCandidateNames()
 
-/// The flying mark: a window over the pill's screen that takes no clicks and
-/// draws only the mark. Core Animation moves it, so it stays smooth while the
-/// app connects and opens the microphone.
-final class PillFlight {
-    private let window: NSPanel
-    /// Its y grows downwards, as the mark's outline has it. A layer of its own:
-    /// AppKit sets the direction of a view's layer itself.
-    private let canvas = CALayer()
-    private let mark = CAShapeLayer()
-    private let bounds: CGRect
+        func match(in candidates: [AXNode]) -> AXNode? {
+            candidates.first { urlPath(of: $0) == mine }
+                ?? candidates.first {
+                    ($0.subrole == "AXApplicationDockItem" || $0.role == "AXDockItem")
+                        && (names.contains($0.title) || names.contains($0.label))
+                }
+        }
 
-    init(on screen: NSScreen) {
-        bounds = screen.frame
-        window = NSPanel(contentRect: bounds, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.ignoresMouseEvents = true
-        window.isReleasedWhenClosed = false
-        window.hidesOnDeactivate = false
-        window.level = .statusBar  // over the Dock: the mark comes out of its icon
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        window.setAccessibilityElement(false)
-        let view = NSView(frame: CGRect(origin: .zero, size: bounds.size))
-        view.wantsLayer = true
-        canvas.frame = view.bounds
-        canvas.isGeometryFlipped = true
-        view.layer?.addSublayer(canvas)
-        window.contentView = view
-        mark.bounds = CGRect(x: 0, y: 0, width: 16, height: 16)
-        mark.path = PilotShape().path(in: mark.bounds).cgPath
-        mark.fillColor = NSColor(P.canopy).cgColor
-        mark.contentsScale = screen.backingScaleFactor
-        canvas.addSublayer(mark)
+        var item = match(in: listItems)
+        if item == nil {
+            // Fallback for nested Dock hierarchies: walk a bounded tree for AXDockItems.
+            var found: [AXNode] = []
+            var stack = app.children
+            var seen = 0
+            while let n = stack.popLast(), seen < 300 {
+                seen += 1
+                if n.role == "AXDockItem" {
+                    found.append(n)
+                } else {
+                    stack.append(contentsOf: n.children)
+                }
+            }
+            item = match(in: found)
+        }
+        guard let item, let f = item.frame, f.width >= 4, f.height >= 4, let main = NSScreen.screens.first else {
+            log.debug("DockIcon.frame: miss mine=\(mine, privacy: .public)")
+            return nil
+        }
+        let appKit = CGRect(x: f.minX, y: main.frame.maxY - f.maxY, width: f.width, height: f.height)
+        log.debug("DockIcon.frame: hit title=\(item.title, privacy: .public) rect=\(NSStringFromRect(appKit), privacy: .public)")
+        return appKit
     }
 
-    var windowNumber: Int { window.windowNumber }
-
-    /// A screen point (AppKit) in this window, y growing downwards.
-    private func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - bounds.minX, y: bounds.maxY - p.y) }
-
-    /// Out of the Dock icon and up to the pill.
-    func arrive(from icon: CGPoint, to place: CGPoint) {
-        show()
-        let way = PillPath(from: local(icon), to: local(place)).samples()
-        fly(way, duration: PillTiming.flight, delay: 0, timing: CAMediaTimingFunction(controlPoints: 0.35, 0, 0.2, 1))
-        fade(from: 0, to: 1, at: 0, duration: 0.05)
+    private static func normalizedPath(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
-    /// Turns round, back down the same way, and the Dock icon catches it.
-    func leave(from place: CGPoint, to icon: CGPoint) {
-        show()
-        let out = PillPath(from: local(icon), to: local(place)).samples()
-        // The same way in reverse, the tip in front again: half a turn.
-        let way = out.reversed().map { PillPath.Sample(point: $0.point, angle: $0.angle + .pi) }
-        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
-        turn.fromValue = 0
-        turn.toValue = Double.pi
-        turn.duration = PillTiming.turn
-        turn.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        turn.fillMode = .forwards
-        turn.isRemovedOnCompletion = false
-        mark.position = way[0].point
-        mark.add(turn, forKey: "turn")
-        fly(way, duration: PillTiming.back, delay: PillTiming.turn,
-            timing: CAMediaTimingFunction(controlPoints: 0.5, 0, 0.75, 0.6))
-        fade(from: 1, to: 0, at: PillTiming.turn + PillTiming.back - 0.04, duration: 0.06)
-        catchRing(at: local(icon), delay: PillTiming.turn + PillTiming.back - 0.02)
+    private static func urlPath(of node: AXNode) -> String? {
+        guard let raw = node.attr(kAXURLAttribute) else { return nil }
+        if let u = raw as? URL { return normalizedPath(u) }
+        if let s = raw as? String, let u = URL(string: s) { return normalizedPath(u) }
+        return nil
     }
 
-    /// When `leave` is over, the ring included.
-    static let leaveDuration = PillTiming.turn + PillTiming.back + 0.3
-
-    func end() {
-        window.orderOut(nil)  // not close(): the app hands the keyboard back when a window closes
-        OwnWindows.set(window.windowNumber, ignoresMouseEvents: false)  // the number may go to another window of ours
-    }
-
-    private func show() {
-        window.orderFrontRegardless()
-        OwnWindows.set(window.windowNumber, ignoresMouseEvents: true)
-    }
-
-    private func fly(_ way: [PillPath.Sample], duration: Double, delay: Double, timing: CAMediaTimingFunction) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        let position = CAKeyframeAnimation(keyPath: "position")
-        position.values = way.map { NSValue(point: $0.point) }
-        let angle = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-        angle.values = way.map(\.angle)
-        let both = CAAnimationGroup()
-        both.animations = [position, angle]
-        both.duration = duration
-        both.timingFunction = timing
-        both.beginTime = delay > 0 ? CACurrentMediaTime() + delay : 0
-        both.fillMode = .forwards
-        both.isRemovedOnCompletion = false
-        if delay == 0 { mark.position = way[0].point }
-        mark.add(both, forKey: "fly")
-    }
-
-    private func fade(from: Float, to: Float, at delay: Double, duration: Double) {
-        let f = CABasicAnimation(keyPath: "opacity")
-        f.fromValue = from
-        f.toValue = to
-        f.duration = duration
-        f.beginTime = delay > 0 ? CACurrentMediaTime() + delay : 0
-        f.fillMode = .forwards
-        f.isRemovedOnCompletion = false
-        mark.add(f, forKey: "fade")
-    }
-
-    /// A soft ring round the Dock icon: the mark is back in it.
-    private func catchRing(at p: CGPoint, delay: Double) {
-        let ring = CAShapeLayer()
-        ring.bounds = CGRect(x: 0, y: 0, width: 52, height: 52)
-        ring.position = p
-        ring.path = CGPath(ellipseIn: ring.bounds.insetBy(dx: 1, dy: 1), transform: nil)
-        ring.fillColor = nil
-        ring.strokeColor = mark.fillColor
-        ring.lineWidth = 2
-        ring.opacity = 0
-        canvas.addSublayer(ring)
-        let grow = CABasicAnimation(keyPath: "transform.scale")
-        grow.fromValue = 0.35
-        grow.toValue = 1
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.7
-        fade.toValue = 0
-        let both = CAAnimationGroup()
-        both.animations = [grow, fade]
-        both.duration = 0.28
-        both.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        both.beginTime = CACurrentMediaTime() + delay
-        ring.add(both, forKey: "catch")
+    private static func appCandidateNames() -> Set<String> {
+        let info = Bundle.main.infoDictionary
+        let raw: [String?] = [
+            AppIdentity.current.name,
+            info?["CFBundleDisplayName"] as? String,
+            info?["CFBundleName"] as? String,
+            NSRunningApplication.current.localizedName,
+            Bundle.main.bundleURL.deletingPathExtension().lastPathComponent,
+        ]
+        return Set(raw.compactMap { $0 }.filter { !$0.isEmpty })
     }
 }

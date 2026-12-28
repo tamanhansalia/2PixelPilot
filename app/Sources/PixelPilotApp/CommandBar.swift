@@ -9,8 +9,8 @@ import SwiftUI
 /// 2PixelPilot works the row shows the current step. One thing that needs
 /// attention and the latest answer drop under the row, on the same surface.
 ///
-/// Hands-free lives here: a click on the Dock icon flies the pill in with the
-/// microphone on, Close turns it off and the pill flies back
+/// Hands-free lives here: a click on the Dock icon rises the pill up from the
+/// Dock with the microphone on, and Close turns it off and glides the pill back
 /// (CommandBarController, PillMotion.swift).
 ///
 /// Its surface is the system's glass or material (`floatingSurface`) and its
@@ -29,26 +29,29 @@ extension PopoverView {
     var bar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                barMark.opacity(stage.mark ? 1 : 0)
+                barMark
+                    .offset(x: stage.markShift)
                 barRowContent
-                    .opacity(stage.content ? 1 : 0)
-                    .allowsHitTesting(stage.content)
+                    .opacity(stage.content)
+                    .scaleEffect(0.96 + 0.04 * stage.content, anchor: .center)
+                    .allowsHitTesting(stage.content > 0.9)
             }
             .frame(width: Self.barWidth, height: Self.barRow, alignment: .leading)
             .contextMenu { barOptions }
             if stage.cards, barHasCards {
                 Divider()
                 barCards.padding(.horizontal, 14).padding(.vertical, 9)
+                    .transition(.opacity)
             }
         }
-        .frame(width: Self.barWidth)
+        .frame(width: Self.barWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        // Folded, only the circle round the mark is left of it.
-        .frame(width: stage.unfolded ? Self.barWidth : Self.barRow, alignment: .leading)
+        // Compact capsule while rising or dismissing, expanding symmetrically to full width.
+        .frame(width: stage.width, alignment: .leading)
         .clipShape(Self.barShape)
         .floatingSurface(Self.barShape, material: .regularMaterial)
-        .opacity(stage.surface ? 1 : 0)
-        .frame(width: Self.barWidth, alignment: .leading)
+        .scaleEffect(stage.scale, anchor: .center)
+        .frame(width: Self.barWidth, alignment: .center)
         .padding(Self.barMargin)
         .tint(P.action)
         .onExitCommand(perform: close)
