@@ -2031,7 +2031,12 @@ class Session:
                 moved = True
                 if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
                     moved = await b.screen_moved()
-            self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
+            if intent.kind == "say" and ran:
+                # An answer, shown and kept as the planner's answers are.
+                self.tasks.note(intent.text, t.id)
+                self.asked.add(t.id)
+            else:
+                self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             if ran and moved is not True:
                 self.stopped.add(t.id)
                 status = "no_change" if moved is False else "unchecked"

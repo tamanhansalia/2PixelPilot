@@ -11,6 +11,14 @@
                                -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+z
                                   (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
                                   all but undo only in a known browser (is_browser)
+    go down | go up [a bit | a lot | more]
+                               -> the same scroll as "scroll down|up", in a known browser
+    open <site> in a new tab   -> open "<its address>"   (a well-known site or an address)
+    hello | are you there | can you hear me
+                               -> say "I'm here. ..."   (no model: the app is listening)
+    okay, ... | now ... | I want you to ... | can you ...
+                               -> the command after the lead-in, when it opens, scrolls
+                                  or presses a key (never a click at the pointer or typed text)
     press <key chord>          -> press <chord>
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
@@ -38,7 +46,7 @@ from .audio.utterance import SPOKEN_NAME
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
-from .open_links import instant_link, link_error
+from .open_links import instant_link, known_site, link_error
 
 REPEAT_WINDOW_S = 15.0
 NOTCH_PX = 120  # one scroll notch: 3 lines of 40 px in screenshot space
@@ -58,6 +66,30 @@ _POLITE = re.compile(rf"^(?:please\s+|(?:hey\s+)?{SPOKEN_NAME}[,\s]+|can you\s+|
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
+# How people start a spoken command ("Okay, go down.", "I want you to
+# refresh this page.", both sent to the model before, 2 to 5 s each). The
+# command after it runs only when it opens something, scrolls or presses a
+# key: a sentence cut short after "I want you to click" or "now type" must
+# not click at the pointer or type, so those still go to the model.
+_LEAD_IN = re.compile(
+    r"^(?:(?:ok(?:ay)?|alright|all\s+right|now|so|well|and|then|yes|yeah)[,.\s]+|"
+    r"i\s+want\s+(?:you\s+)?to\s+|i\s+need\s+you\s+to\s+|i(?:\s+would|['’]d)\s+like\s+(?:you\s+)?to\s+|"
+    r"(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+)+",
+    re.I,
+)
+LED_KINDS = frozenset({"open", "scroll", "press", "repeat"})
+# "Hello?", "Are you there?": the user checks that the app hears them. The
+# model took 2.5 to 7.7 s to say hello back; this answers at once.
+_HELLO = re.compile(
+    r"^(?:(?:hello|hi|hey)(?:\s+there)?|(?:(?:hello|hi|hey)[,.?!\s]+)?"
+    r"(?:are\s+you\s+(?:still\s+)?(?:there|here|listening)|can\s+you\s+hear\s+me|you\s+there))$",
+    re.I,
+)
+HELLO_REPLY = "I'm here. What would you like me to do?"
+# "go down", "go up a bit": a scroll, where nothing else can be meant (a
+# browser; in Finder or an editor "go up" may be the folder above or a line).
+_GO_SCROLL = re.compile(r"^go\s+(up|down)(?:\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$", re.I)
+_IN_NEW_TAB = re.compile(r"^(.+?)\s+in\s+(?:a\s+|the\s+)?new\s+tab$", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(?:(?:it|this|the page|back)\s+)?(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
@@ -168,8 +200,8 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat
-    text: str = ""  # open: the name; type: the text
+    kind: str  # open | scroll | press | click | type | repeat | say
+    text: str = ""  # open: the name; type: the text; say: the reply
     keys: tuple[str, ...] = ()
     dx: int = 0
     dy: int = 0
@@ -209,7 +241,12 @@ def match(
         return None
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
+    if _HELLO.match(text.strip().rstrip(" .!?").replace("’", "'")):
+        return Intent("say", text=HELLO_REPLY)
     request = _POLITE.sub("", text.strip())
+    if (lead := _LEAD_IN.match(request)) and lead.end() < len(request):
+        led = match(request[lead.end() :], last_scroll=last_scroll, now=now, platform=platform, app=app)
+        return led if led is not None and led.kind in LED_KINDS else None
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
@@ -276,6 +313,13 @@ def match(
             return None
         return Intent("type", text=body)
 
+    if verb == "open" and rest and (tab := _IN_NEW_TAB.match(rest)):
+        # "Open YouTube in new tab": a site, so its address (the browser
+        # opens an address in a new tab). An app name or anything else that
+        # is no address goes to the model, as before.
+        site = known_site(tab[1]) or (instant_link(tab[1]) if not any(c.isspace() for c in tab[1]) else None)
+        return Intent("open", text=site) if site and site.startswith("https://") else None
+
     if verb == "open" and rest:
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
         name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
@@ -319,6 +363,12 @@ def match(
             word = m.group(3)
             notches = 8 if "lot" in word else DEFAULT_NOTCHES if word == "more" else 1
         return Intent("scroll", dy=sign * notches * NOTCH_PX)
+
+    m = _GO_SCROLL.match(low)
+    if m and is_browser(app):
+        word = m.group(2) or ""
+        notches = 8 if "lot" in word else 1 if word and word != "more" else DEFAULT_NOTCHES
+        return Intent("scroll", dy=(1 if m.group(1) == "down" else -1) * notches * NOTCH_PX)
 
     m = _PAGE_SCROLL.match(low)
     if m:
@@ -413,6 +463,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return ["press " + "+".join(intent.keys)]
     if k == "type":
         return ["type " + quote(intent.text)]
+    if k == "say":
+        return ["say " + quote(intent.text)]
     if k == "open":
         if error := link_error(intent.text):
             raise InstantError(error)

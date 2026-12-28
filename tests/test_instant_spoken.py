@@ -1,0 +1,176 @@
+"""Instant commands for how people really say them.
+
+From the app's own task history (28 Dec 2026): "Go down." and "Okay, go
+down." went to the model (2.5 to 5.6 s) while "Scroll up." ran at once;
+"I want to open Gmail." took 17 s; "Open YouTube in New Tab." 11.7 s;
+"Hello?" and "Are you there?" 2.5 to 7.7 s for a greeting back. None of
+them needs the screen read."""
+
+import asyncio
+
+import pytest
+
+from pixelpilot import instant
+from test_instant import NoNetwork, ack, client, page_moved, send, until
+
+CHROME = "Google Chrome"
+
+
+def m(text, app=CHROME):
+    return instant.match(text, platform="macos", app=app)
+
+
+def test_go_down_is_a_scroll_in_a_browser():
+    assert m("Go down.") == m("scroll down") == instant.Intent("scroll", dy=360)
+    assert m("go up") == m("scroll up")
+    assert m("Go down a bit.") == m("scroll down a bit") and m("go down a lot") == m("scroll down a lot")
+    assert m("go down more") == m("scroll down more")
+    # Anywhere else it may mean the folder above or the next line: the model reads the screen.
+    for app in ("Finder", "Xcode", "Mail", None):
+        assert m("go down", app) is None and m("go up", app) is None
+    # A longer sentence is a task.
+    for task in ("go down to the comments", "go up and click the first one", "go down the list", "go downstairs"):
+        assert m(task) is None
+
+
+@pytest.mark.parametrize(
+    "said,same_as",
+    [
+        ("Okay, go down.", "go down"),
+        ("Okay scroll down", "scroll down"),
+        ("Now scroll down.", "scroll down"),
+        ("So, scroll up", "scroll up"),
+        ("Alright, next tab", "next tab"),
+        ("I want you to refresh this page.", "refresh this page"),
+        ("I want to go back", "go back"),
+        ("I'd like you to zoom in", "zoom in"),
+        ("Would you please scroll down a lot", "scroll down a lot"),
+        ("Okay, now I want you to scroll down", "scroll down"),
+        ("Well, new tab", "new tab"),
+        ("Okay, press enter", "press enter"),
+        ("Okay, undo", "undo"),
+        ("I want to open Gmail.", "open Gmail"),
+        ("Okay, open Chrome", "open Chrome"),
+        ("I want you to open YouTube.com.", "open YouTube.com."),
+    ],
+)
+def test_a_spoken_lead_in_does_not_send_a_command_to_the_model(said, same_as):
+    assert m(same_as) is not None and m(said) == m(same_as)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        # A sentence cut short after these would click where the pointer is, or type.
+        "I want you to click",
+        "Okay, click",
+        "Now double click",
+        "Okay, type hello",
+        "I want you to type hello",
+        # Only a lead-in, or a lead-in before a task.
+        "Okay.",
+        "So",
+        "Now",
+        "Yes",
+        "I want you to",
+        "I want you to play beast mode",
+        "Okay, open the settings and turn on dark mode",
+        "Now search for 4K videos",
+        "I want you to go to Chrome and open YouTube in a new tab",
+    ],
+)
+def test_a_lead_in_never_clicks_types_or_guesses(said):
+    assert m(said) is None
+
+
+def test_the_same_commands_without_a_lead_in_are_as_before():
+    assert m("click") == instant.Intent("click") and m("type hello") == instant.Intent("type", text="hello")
+
+
+def test_open_a_site_in_a_new_tab_opens_its_address():
+    assert m("Open YouTube in New Tab.") == instant.Intent("open", text="https://www.youtube.com")
+    assert m("open gmail in a new tab") == instant.Intent("open", text="https://mail.google.com")
+    assert m("open example.com in a new tab") == instant.Intent("open", text="https://example.com")
+    assert m("I want you to open YouTube in a new tab") == m("open YouTube in new tab")
+    # Not a site this knows, a file, or more than that: the model.
+    for task in (
+        "open Slack in a new tab",
+        "open my report in a new tab",
+        "open the first result in a new tab",
+        "open this link in a new tab",
+        "open YouTube in a new tab and search for cats",
+        "open file:///etc/passwd in a new tab",
+    ):
+        assert m(task) is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["Hello?", "Hello", "hello there", "Hi", "Hey there.", "Are you there?", "Hey, are you there?", "Can you hear me?"]
+    + ["are you listening", "Hello, are you still there?", "you there?"],
+)
+def test_a_greeting_is_answered_at_once(said):
+    assert m(said) == instant.Intent("say", text=instant.HELLO_REPLY)
+    assert m(said, app=None) == m(said)
+    assert instant.plan(m(said), 128, 96) == ['say "I\'m here. What would you like me to do?"']
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Hello world",
+        "Hi Maya, are you free on Thursday?",
+        "say hello",
+        "type hello",
+        "Hello, open Chrome",
+        "Are you sure?",
+    ]
+    + ["Can you hear the video?", "Is anyone there?", "hey"[:0]],
+)
+def test_other_sentences_with_hello_in_them_are_not_a_greeting(said):
+    got = m(said)
+    assert got is None or got.kind != "say"
+
+
+def test_hello_is_answered_with_no_model_and_shown_as_an_answer(monkeypatch):
+    for name in ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    net = NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            await send(ws, "input.text.append", text="Hello?")
+            said = await until(ws, "say")
+            assert said["text"] == instant.HELLO_REPLY
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"].startswith("say ")
+            await ack(ws, c)
+            await until(ws, "computer.label.updated", label="Listening")
+            await asyncio.wait_for(s.job, 1)
+            task = s.tasks.list()[-1]
+            assert s.tasks.notes(task.id) == [instant.HELLO_REPLY] and task.id in s.asked and task.id not in s.stopped
+
+    asyncio.run(run())
+    assert net.calls == []
+
+
+def test_go_down_scrolls_with_no_model(monkeypatch):
+    for name in ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    net = NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            await send(ws, "client.state", held=[], pointer=dict(x=110, y=60), frontmost_app=CHROME)
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="Okay, go down.")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "scroll 64 48 0 360"
+            await ack(ws, c)
+            await page_moved(ws, s, "gray")
+            await until(ws, "computer.label.updated", label="Listening")
+            await asyncio.wait_for(s.job, 1)
+            assert s.tasks.list()[-1].id not in s.stopped
+
+    asyncio.run(run())
+    assert net.calls == []
