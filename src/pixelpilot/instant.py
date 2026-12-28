@@ -109,6 +109,17 @@ def app_named(said: str, apps: Iterable[str]) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+def sure_open(said: str, name: str, apps: Iterable[str]) -> bool:
+    """`name` (from "open <name>", said as `said`) can only be an address, a
+    well-known site, an app this session has seen in front, or was called an app."""
+    return bool(
+        name.startswith(("https://", "mailto:"))
+        or known_site(name)
+        or app_named(name, apps)
+        or re.search(r"\s(?:app|application)[.!]*$", said.strip(), re.I)
+    )
+
+
 _IN_NEW_TAB = re.compile(r"^(.+?)\s+in\s+(?:a\s+|the\s+)?new\s+tab$", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(?:(?:it|this|the page|back)\s+)?(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
@@ -248,6 +259,7 @@ def match(
     platform: str | None = None,
     app: str | None = None,
     apps: Iterable[str] = (),
+    spoken: bool = True,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -259,17 +271,26 @@ def match(
     tab match only when it is a known browser (BROWSER_ONLY).
     `apps`: the apps this session has seen in front, as the client names
     them; "go to <one of them>" opens it.
+    `spoken`: also the commands as people say them (a greeting, a lead-in,
+    "go down", "go to <app>", "open <site> in a new tab"). False for a
+    request that arrives while a task runs: those wait for it, as before.
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
-    if _HELLO.match(text.strip().rstrip(" .!?").replace("’", "'")):
+    if spoken and _HELLO.match(text.strip().rstrip(" .!?").replace("’", "'")):
         return Intent("say", text=HELLO_REPLY)
     request = _POLITE.sub("", text.strip())
-    if (lead := _LEAD_IN.match(request)) and lead.end() < len(request):
-        led = match(request[lead.end() :], last_scroll=last_scroll, now=now, platform=platform, app=app, apps=apps)
-        return led if led is not None and led.kind in LED_KINDS else None
+    if spoken and (lead := _LEAD_IN.match(request)) and lead.end() < len(request):
+        said = request[lead.end() :]
+        led = match(said, last_scroll=last_scroll, now=now, platform=platform, app=app, apps=apps)
+        if led is None or led.kind not in LED_KINDS:
+            return None
+        # "I want to open my email" is a sentence about the screen more often
+        # than a name: after a lead-in, only a name that is surely an app, a
+        # site or an address opens. The rest goes to the model, as before.
+        return led if led.kind != "open" or sure_open(said, led.text, apps) else None
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
@@ -336,7 +357,7 @@ def match(
             return None
         return Intent("type", text=body)
 
-    if verb == "open" and rest and (tab := _IN_NEW_TAB.match(rest)):
+    if spoken and verb == "open" and rest and (tab := _IN_NEW_TAB.match(rest)):
         # "Open YouTube in new tab": a site, so its address (the browser
         # opens an address in a new tab). An app name or anything else that
         # is no address goes to the model, as before.
@@ -388,7 +409,7 @@ def match(
         return Intent("scroll", dy=sign * notches * NOTCH_PX)
 
     m = _GO_SCROLL.match(low)
-    if m and is_browser(app):
+    if spoken and m and is_browser(app):
         word = m.group(2) or ""
         notches = 8 if "lot" in word else 1 if word and word != "more" else DEFAULT_NOTCHES
         return Intent("scroll", dy=(1 if m.group(1) == "down" else -1) * notches * NOTCH_PX)
@@ -447,7 +468,7 @@ def match(
         return Intent("click")
 
     m = _GO_TO.match(s)
-    if m and (name := app_named(m.group(1), apps)):
+    if spoken and m and (name := app_named(m.group(1), apps)):
         return Intent("open", text=name)
 
     m = _REPEAT.match(low)

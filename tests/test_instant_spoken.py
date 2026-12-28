@@ -7,6 +7,7 @@ down." went to the model (2.5 to 5.6 s) while "Scroll up." ran at once;
 them needs the screen read."""
 
 import asyncio
+import json
 
 import pytest
 
@@ -16,8 +17,11 @@ from test_instant import NoNetwork, ack, client, page_moved, send, until
 CHROME = "Google Chrome"
 
 
-def m(text, app=CHROME):
-    return instant.match(text, platform="macos", app=app)
+SEEN = ("Google Chrome", "Finder", "Code", "T3 Code (Nightly)", "System Settings", "Microsoft Edge")
+
+
+def m(text, app=CHROME, apps=SEEN):
+    return instant.match(text, platform="macos", app=app, apps=apps)
 
 
 def test_go_down_is_a_scroll_in_a_browser():
@@ -133,8 +137,9 @@ def test_other_sentences_with_hello_in_them_are_not_a_greeting(said):
 
 
 def test_hello_is_answered_with_no_model_and_shown_as_an_answer(monkeypatch):
-    for name in ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+    for name in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")  # a model is set up; it is not called
     net = NoNetwork(monkeypatch)
 
     async def run():
@@ -176,7 +181,33 @@ def test_go_down_scrolls_with_no_model(monkeypatch):
     assert net.calls == []
 
 
-SEEN = ("Google Chrome", "Finder", "Code", "T3 Code (Nightly)", "System Settings", "Microsoft Edge")
+@pytest.mark.parametrize(
+    "said",
+    [
+        # The bare "open inbox" has always tried an app or folder of that name.
+        # As a sentence it is about the screen, and the model reads the screen.
+        "I want to open my email",
+        "I want to open the settings",
+        "Okay, open inbox",
+        "Well, open the cart",
+        "I'd like to open my profile",
+        "Now open the file menu",
+        "Okay, open Blender",  # an app, but not one this session has seen in front
+        "I want to open the Downloads folder",
+    ],
+)
+def test_after_a_lead_in_only_a_sure_name_opens(said):
+    assert m(said) is None
+    bare = said.split("open", 1)[1]
+    assert m("open" + bare) is not None  # the command itself is as before
+
+
+def test_after_a_lead_in_a_sure_name_opens():
+    assert m("I want to open Gmail.") == instant.Intent("open", text="Gmail")  # a well-known site
+    assert m("Okay, open chrome") == instant.Intent("open", text="chrome")  # seen in front
+    assert m("Okay, open chrome", apps=()) is None
+    assert m("Could you open the Notes app") == instant.Intent("open", text="Notes")  # called an app
+    assert m("I want you to open github.com/trending") == instant.Intent("open", text="https://github.com/trending")
 
 
 def test_go_to_an_app_that_was_in_front_opens_it():
@@ -226,3 +257,61 @@ def test_a_session_remembers_the_apps_that_were_in_front(monkeypatch):
 
     asyncio.run(run())
     assert net.calls == []
+
+
+def test_hello_with_no_key_still_says_the_key_is_missing(monkeypatch):
+    """As before: "I'm here" would hide that no model is set up."""
+    for name in ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            assert not s.planner_ready()
+            await send(ws, "input.text.append", text="Hello?")
+            async with asyncio.timeout(3):
+                while True:
+                    event = json.loads(await ws.recv())
+                    assert event["type"] not in ("say", "computer.commands"), event
+                    if event["type"] == "error":
+                        assert event["data"]["code"] == "missing_key"
+                        break
+            # The commands themselves need no key, as before.
+            await send(ws, "input.text.append", text="Okay, scroll down.")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "scroll 64 48 0 360"
+            await ack(ws, c)
+
+    asyncio.run(run())
+
+
+NEW_FORMS = ("Hello?", "Are you there?", "Okay, go down.", "go down", "I want you to refresh this page.")
+NEW_FORMS += ("Go to Chrome.", "Open YouTube in New Tab.", "Okay, scroll down", "I want to open Gmail.")
+
+
+def test_while_a_task_runs_the_new_forms_wait_as_before():
+    """A request said while a task runs is queued behind it (Session.plain_request).
+    The commands as people say them stay requests there; only the commands
+    themselves ("scroll down") never waited."""
+    for said in NEW_FORMS:
+        assert instant.match(said, platform="macos", app=CHROME, apps=SEEN) is not None, said
+        assert instant.match(said, platform="macos", app=CHROME, apps=SEEN, spoken=False) is None, said
+    for said in ("scroll down", "next tab", "open Chrome", "press enter", "go back", "click", "type hello"):
+        was = instant.match(said, platform="macos", app=CHROME, apps=SEEN)
+        assert was is not None and instant.match(said, platform="macos", app=CHROME, apps=SEEN, spoken=False) == was
+
+
+def test_a_new_form_said_while_a_task_runs_is_queued(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            await send(ws, "client.state", held=[], pointer=dict(x=110, y=60), frontmost_app=CHROME)
+            await asyncio.sleep(0.05)
+            for said in NEW_FORMS:
+                assert s.plain_request(said), said
+            for said in ("scroll down", "next tab", "open Chrome"):
+                assert not s.plain_request(said), said
+
+    asyncio.run(run())

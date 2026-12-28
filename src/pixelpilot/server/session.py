@@ -1451,6 +1451,16 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
+    def planner_ready(self):
+        """A request would reach a real model: not the scripted demo, and its key is set."""
+        if scripted(self.cfg.provider):
+            return False
+        try:
+            self.require_key(self.cfg.provider)
+        except MissingKey:
+            return False
+        return True
+
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, carry=None):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1530,6 +1540,10 @@ class Session:
                     and text.strip(" .!?").lower().endswith((" it", " that"))
                 ):
                     intent = None
+            if intent is not None and intent.kind == "say" and not self.planner_ready():
+                # No key, or the scripted demo model: the model path explains
+                # that (missing key, dry-run only), which "I'm here" would hide.
+                intent = None
             if intent is not None:
                 if intent.kind == "type":
                     # "type hunter2": the task title holds the value; it is stored as its length.
@@ -1622,9 +1636,11 @@ class Session:
         front = self.state.get("frontmost_app")
         app = self.target_app or (front if isinstance(front, str) else None)
         now = self.clock.now()
-        seen = tuple(self.seen_apps)
+        # spoken=False: "okay, go down" or "hello" said while a task runs
+        # waits for it like any other request, as it did before those ran
+        # at once; only the commands themselves ("scroll down") do not wait.
         return (
-            instant.match(text, last_scroll=self.last_scroll, now=now, platform=self.platform, app=app, apps=seen)
+            instant.match(text, last_scroll=self.last_scroll, now=now, platform=self.platform, app=app, spoken=False)
             is None
         )
 
