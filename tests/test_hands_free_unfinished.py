@@ -217,6 +217,45 @@ def test_the_other_half_said_during_a_slow_first_recognition(drive):  # noqa: F8
     asyncio.run(run())
 
 
+def test_the_wait_goes_on_while_they_talk(drive, quick):  # noqa: F811
+    async def run():
+        live = await listen(drive, "I want you to open the", "Calculator app.")
+        await utterance(drive)
+        speech, silence = b"\x00\x20" * 2400, bytes(4800)
+        for _ in range(4):  # still talking when the wait would have ended
+            live.feed_audio(speech)
+            await asyncio.sleep(0.03)
+        drive.start.assert_not_called()
+        for _ in range(20):
+            live.feed_audio(silence)
+        await settled(live)
+        assert started(drive) == ["I want you to open the Calculator app."]
+        await drive.close()
+
+    asyncio.run(run())
+
+
+def test_stop_said_while_the_unfinished_request_is_sent(drive, quick):  # noqa: F811
+    async def run():
+        live = await listen(drive, "Check any comments is", "Stop.")
+        sending, release = asyncio.Event(), asyncio.Event()
+
+        async def start(*a, **k):
+            sending.set()
+            await release.wait()
+
+        drive.start = AsyncMock(side_effect=start)
+        await utterance(drive)
+        await asyncio.wait_for(sending.wait(), 2)
+        job = utterance(drive)
+        assert live.pending
+        release.set()
+        await job
+        assert drive.live is None
+
+    asyncio.run(run())
+
+
 def test_only_for_english(drive):  # noqa: F811
     async def run():
         drive.cfg.stt_language = "de"

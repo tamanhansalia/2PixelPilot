@@ -212,7 +212,6 @@ class HandsFree:
             self.early.feed(payload, self.vad.utterance)
         for event in events:
             if event.kind == "start":
-                self.stop_waiting()  # the other half may have begun; its end decides
                 self.busy, self.question = s.turn_busy(), s.asking
                 if not self.busy and not self.question:
                     s.prime_planner()  # someone began to talk: the request can find its turn open
@@ -226,8 +225,6 @@ class HandsFree:
                 if len(event.pcm) >= self.vad.max_utterance_s * RATE * 2:
                     if early:
                         early.cancel()
-                    if self.partial:
-                        self.wait_for_rest()
                     continue
                 if early:
                     early.feed(payload, event.pcm)
@@ -260,8 +257,8 @@ class HandsFree:
         self.rest = None
         if not self.partial or not self.active():
             return
-        if self.job is not None and not self.job.done():
-            self.wait_for_rest()  # a phrase is still being written down: it may be the other half
+        if self.vad.utterance() or (self.job is not None and not self.job.done()):
+            self.wait_for_rest()  # someone is talking, or a phrase is being written down: it may be the other half
             return
         self.job = asyncio.create_task(self.submit_partial())
 
@@ -275,6 +272,10 @@ class HandsFree:
                 await self.submit(text, busy)
         except Exception as exc:
             await self.failed(exc)
+            return
+        if self.pending:  # said while this was sent: "stop" must not wait for a next phrase
+            phrase, self.pending = self.pending, None
+            await self.recognize(phrase)
 
     async def failed(self, exc: Exception):
         note(f"voice input failed ({type(exc).__name__})")
@@ -425,8 +426,8 @@ class HandsFree:
                             await self.submit(later, True)
                     elif ready := await self.whole(heard, text, busy):
                         await self.submit(*ready)
-                if self.partial and not self.rest and not self.vad.utterance():
-                    self.wait_for_rest()  # unless they are talking again already: that phrase's end decides
+                if self.partial and not self.rest:
+                    self.wait_for_rest()
                 if self.pending is None:
                     return
                 phrase, self.pending = self.pending, None
