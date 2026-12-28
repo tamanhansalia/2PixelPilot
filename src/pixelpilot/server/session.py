@@ -2366,7 +2366,13 @@ class Session:
         # can act on its own). Those words are checked too (targets).
         if any(m.get("role") not in AT_LABEL_ROLES for m, _ in chain[:at]):
             return []
-        return [clean(c, cbox), clean(e, box)]
+        control, inner = clean(c, cbox), clean(e, box)
+        words = inner.get("title") or inner.get("value") or inner.get("label")
+        if words and not any(control.get(k) for k in ("title", "label", "value")):
+            # A button that only its own text names: "Delete" on it counts as
+            # its name, or it would run without asking.
+            control["title"] = words
+        return [control, inner]
 
     @staticmethod
     def row_at(chain) -> dict | None:

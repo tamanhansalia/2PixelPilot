@@ -16,9 +16,10 @@ from pixelpilot.live.fake import FakeLiveBackend
 from pixelpilot.server.session import HEADER, Session
 
 
-def act(monkeypatch, lines, said=(), *, late=0.0, age=0.0, placed=False):
+def act(monkeypatch, lines, said=(), *, late=0.0, age=0.0, placed=False, under=None):
     """(lines that reached the client, lines that asked) for one `act` call.
-    `placed`: the lines as they are after @"target" became a point."""
+    `placed`: the lines as they are after @"target" became a point.
+    `under`: what the Mac's Accessibility finds at any point."""
     monkeypatch.setattr(live, "make_backend", lambda *a, **k: FakeLiveBackend())
     ran, asked = [], []
 
@@ -44,6 +45,13 @@ def act(monkeypatch, lines, said=(), *, late=0.0, age=0.0, placed=False):
                 loop.call_soon(lambda: loop.create_task(answer("confirm.reply", confirm_id=ident, approved=False)))
 
         s.emit = emit
+        if under is not None:
+            s.capabilities.add("ax.at")
+
+            async def ax_at(x, y):
+                return {"at": [x, y], "frame": [320, 200], "elements": under}
+
+            s.ax_at = ax_at
         buf = BytesIO()
         Image.new("RGB", (320, 200), "white").save(buf, "JPEG")
         s.media(HEADER.pack(1, s.clock.now(), 1) + buf.getvalue())
@@ -109,3 +117,46 @@ def test_the_words_never_make_the_gate_laxer(monkeypatch):
 def test_old_words_stop_counting(monkeypatch):
     ran, asked = act(monkeypatch, WIPE, ["Delete all of my notes."], age=61)
     assert len(ran) == 2 and not asked
+
+
+def in_row(words, role="AXRow"):
+    box = {"x": 0, "y": 80, "w": 320, "h": 40}
+    return [{"role": "AXStaticText", "value": words, **box}, {"role": role, **box}]
+
+
+def test_a_list_row_the_user_asked_for_opens_without_asking(monkeypatch):
+    ran, asked = act(
+        monkeypatch, ["click 100 100"], ["Open the email from Maya."], placed=True, under=in_row("Maya Chen")
+    )
+    assert ran and not asked
+    # With no words from the user it still asks: nothing says what it is for.
+    ran, asked = act(monkeypatch, ["click 100 100"], placed=True, under=in_row("Maya Chen"))
+    assert asked and not ran
+
+
+@pytest.mark.parametrize("words", ["Delete account", "Pay now", "Send", "Empty Trash", "Place order"])
+def test_a_risky_row_still_asks(monkeypatch, words):
+    ran, asked = act(monkeypatch, ["click 100 100"], ["Open the first one."], placed=True, under=in_row(words))
+    assert asked and not ran
+
+
+@pytest.mark.parametrize("under", [in_row("Maya Chen", "AXGroup"), in_row("➤"), [], in_row("Maya Chen")[1:]])
+def test_a_place_that_no_words_name_still_asks(monkeypatch, under):
+    ran, asked = act(monkeypatch, ["click 100 100"], ["Open the email from Maya."], placed=True, under=under)
+    assert asked and not ran
+
+
+@pytest.mark.parametrize("said", ["Delete the email from Maya.", "Pay Maya.", "Send it to Maya."])
+def test_a_row_asks_when_the_request_itself_is_risky(monkeypatch, said):
+    ran, asked = act(monkeypatch, ["click 100 100"], [said], placed=True, under=in_row("Maya Chen"))
+    assert asked and not ran
+
+
+@pytest.mark.parametrize("said", [(), ["Open the first one."]])
+@pytest.mark.parametrize("words", ["Delete account", "Pay now", "Place order"])
+def test_a_button_named_only_by_the_text_on_it_asks_when_risky(monkeypatch, words, said):
+    """It ran: only the button's own title was read, and it had none."""
+    ran, asked = act(monkeypatch, ["click 100 100"], said, placed=True, under=in_row(words, "AXButton"))
+    assert asked and not ran
+    ran, asked = act(monkeypatch, ["click 100 100"], said, placed=True, under=in_row("Next page", "AXButton"))
+    assert ran and not asked
