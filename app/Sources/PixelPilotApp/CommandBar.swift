@@ -3,184 +3,364 @@ import PixelPilotClient
 import PixelPilotCore
 import SwiftUI
 
-/// The command bar: the ask field as one narrow bar at the top centre of the
-/// screen, in place of the whole box under the menu-bar icon. One row: the
-/// mark, the request field, the mode (with Hands-free, History and Settings
-/// in its menu) and the talk button. While a task runs the row shows its
-/// current step and Stop. Anything that needs attention and the latest
-/// answer drop under the row, on the same surface.
+/// The command pill: 2PixelPilot on screen as one small row at the top centre,
+/// in place of the whole box under the menu-bar icon. The mark, the request
+/// field, one round button (talk, send or stop), Settings and Close. While
+/// 2PixelPilot works the row shows the current step. One thing that needs
+/// attention and the latest answer drop under the row, on the same surface.
 ///
-/// The system's own parts throughout: its glass or material surface
-/// (`floatingSurface`), its text styles, its menu and its buttons, so the bar
-/// follows light and dark, the accent colour, Reduce Transparency and
-/// Increase Contrast like the rest of the app.
+/// Hands-free lives here: a click on the Dock icon flies the pill in with the
+/// microphone on, Close turns it off and the pill flies back
+/// (CommandBarController, PillMotion.swift).
+///
+/// Its surface is the system's glass or material (`floatingSurface`) and its
+/// colours follow light and dark, the accent colour, Reduce Transparency and
+/// Increase Contrast like the rest of the app. The round buttons are drawn
+/// here: the system's prominent button turns grey whenever another app is in
+/// front, which is where the user is while the pill listens.
 extension PopoverView {
-    static let barWidth: CGFloat = 440
-    static let barRow: CGFloat = 48
-    /// Clear room around the bar inside its window: the shadow is drawn there.
+    static let barWidth: CGFloat = 300
+    static let barRow: CGFloat = 38
+    /// Clear room around the pill inside its window: the shadow is drawn there.
     static let barMargin = EdgeInsets(top: 6, leading: 24, bottom: 30, trailing: 24)
+    /// The mark's centre, from the pill's left and top edges.
+    static let barMarkCenter = CGPoint(x: 19, y: barRow / 2)
 
     var bar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if let t = state.current { barTask(t) } else { barAsk }
+            HStack(spacing: 0) {
+                barMark.opacity(stage.mark ? 1 : 0)
+                barRowContent
+                    .opacity(stage.content ? 1 : 0)
+                    .allowsHitTesting(stage.content)
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 8)
-            .frame(height: Self.barRow)
-            if barHasCards {
+            .frame(width: Self.barWidth, height: Self.barRow, alignment: .leading)
+            .contextMenu { barOptions }
+            if stage.cards, barHasCards {
                 Divider()
-                barCards.padding(.horizontal, 14).padding(.vertical, 12)
+                barCards.padding(.horizontal, 14).padding(.vertical, 9)
             }
         }
         .frame(width: Self.barWidth)
         .fixedSize(horizontal: false, vertical: true)
-        .floatingSurface(RoundedRectangle(cornerRadius: Self.barRow / 2, style: .continuous), material: .regularMaterial)
+        // Folded, only the circle round the mark is left of it.
+        .frame(width: stage.unfolded ? Self.barWidth : Self.barRow, alignment: .leading)
+        .clipShape(Self.barShape)
+        .floatingSurface(Self.barShape, material: .regularMaterial)
+        .opacity(stage.surface ? 1 : 0)
+        .frame(width: Self.barWidth, alignment: .leading)
         .padding(Self.barMargin)
         .tint(P.action)
         .onExitCommand(perform: close)
         .onAppear { askFocused = true }
     }
 
+    private static var barShape: RoundedRectangle { RoundedRectangle(cornerRadius: barRow / 2, style: .continuous) }
+
     // MARK: - The row
 
     /// The mark: the window is dragged by it, and it says what is shared.
     var barMark: some View {
-        PilotMark(size: 18)
-            .frame(width: 26, height: Self.barRow)
+        PilotMark(size: 16)
+            .frame(width: Self.barMarkCenter.x * 2, height: Self.barRow)
             .background(WindowDragHandle())
             .help(state.status == .connected ? state.sendingText : statusText.0)
     }
 
-    var barPrompt: String {
-        if state.listening { return "Listening…" }
-        if state.status != .connected { return statusText.0 }
-        return "Ask, or hold \(state.companion.talk.display) to talk"
-    }
-
-    private var barDraft: String { state.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    var barAsk: some View {
-        HStack(spacing: 8) {
-            barMark
-            TextField(barPrompt, text: $state.draft)
-                .textFieldStyle(.plain)
-                .font(.title3)
-                .focused($askFocused)
-                .onSubmit { state.ask(state.draft) }
-                .accessibilityLabel("Ask 2PixelPilot to do something")
-            barMenu
-            barTalk
-        }
-    }
-
-    /// The mode, and behind it everything else the box had: Hands-free (or
-    /// Live), History, Settings and Quit.
-    var barMenu: some View {
-        Menu {
-            Picker("Mode", selection: modeChoice) {
-                ForEach(InputMode.allCases, id: \.self) { m in
-                    Text(m == .drive && !state.driveConsent ? "Drive (off)" : m.title).tag(m)
+    var barRowContent: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                if barWorking {
+                    barStep
+                } else {
+                    TextField(barPrompt, text: $state.draft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .focused($askFocused)
+                        .onSubmit { state.ask(state.draft) }
+                        .accessibilityLabel("Ask 2PixelPilot to do something")
+                    if barHears { MicBars(model: state.overlay.model) }
                 }
             }
-            .pickerStyle(.inline)
-            Divider()
-            Toggle(state.offersHandsFree ? "Hands-free" : "Live",
-                   isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
-            Divider()
-            Button("History…", action: openHistory).keyboardShortcut("y")
-            Button("Settings…", action: openSettings).keyboardShortcut(",")
-            Divider()
-            Button("Quit \(AppIdentity.current.name)") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        } label: {
-            Text(state.mode.title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            barTalk
+            Button(action: openSettings) { Image(systemName: "gearshape") }
+                .buttonStyle(PillIcon())
+                .accessibilityLabel("Settings")
+                .help("Settings. Right-click for the mode and History.")
+            Button(action: close) { Image(systemName: "xmark") }
+                .buttonStyle(PillIcon(size: 11, weight: .semibold))
+                .accessibilityLabel(state.live ? "Close and stop listening" : "Close")
+                .help(state.live ? "Stop listening and go back to the Dock" : "Back to the Dock")
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help(modeNote)
-        .accessibilityLabel("Mode: \(state.mode.title). Hands-free, History and Settings")
+        .padding(.trailing, 6)
     }
 
-    /// Talk, or send once something is typed.
-    var barTalk: some View {
-        let typed = !barDraft.isEmpty
-        return Button {
-            if typed {
-                state.ask(state.draft)
-            } else if state.listening {
-                state.stopListening()
+    /// The microphone is open: Hands-free, Live or push to talk.
+    private var barHears: Bool { state.listening || (state.live && state.liveRan) }
+
+    var barPrompt: String {
+        if barHears { return "Listening…" }
+        if state.live { return "Starting…" }
+        if state.status != .connected { return statusText.0 }
+        return "Ask, or hold \(state.companion.talk.display)"
+    }
+
+    /// A request is being thought about, carried out, or waits for an answer.
+    var barWorking: Bool {
+        state.current != nil || (state.status == .connected && CommandBarController.busy(state.label))
+    }
+
+    /// The running task in place of the field: its current step, and the
+    /// countdown while it waits for an answer.
+    var barStep: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            let step = state.current?.steps.last { $0.status == .active || $0.status == .waiting }
+            HStack(spacing: 6) {
+                StepGlyph(status: step?.status ?? .active)
+                Text(step?.text ?? state.current?.title ?? "\(state.label.word)…")
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(state.current.map { "\($0.title) · \(elapsed($0.duration))" } ?? "")
+                if step?.status == .waiting {
+                    Text("\(state.countdown) s").font(.system(size: 12).monospacedDigit()).foregroundStyle(P.holdText)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    // MARK: - The round button
+
+    enum BarAction: Equatable { case talk, send, stopListening, stopTask }
+
+    /// What the round button does now.
+    var barAction: BarAction {
+        if barWorking { return .stopTask }
+        if !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .send }
+        return state.live || state.listening ? .stopListening : .talk
+    }
+
+    func perform(_ action: BarAction) {
+        switch action {
+        case .stopTask: state.stop()
+        case .send: state.ask(state.draft)
+        case .stopListening: state.live ? state.setLive(false) : state.stopListening()
+        case .talk:
+            // Hands-free where it is offered; once it has failed, push to talk still works.
+            if state.offersHandsFree, state.liveError == nil {
+                state.setLive(true)
+                if state.live { state.returnFocus() }  // what is said is for the user's app
             } else {
                 state.startListening()
             }
-        } label: {
-            Image(systemName: typed ? "arrow.up" : state.listening ? "stop.fill" : "mic.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 16, height: 16)
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
-        .accessibilityLabel(typed ? "Send" : state.listening ? "Stop listening" : "Talk")
-        .help(typed ? "Send" : "Talk: hold \(state.companion.talk.display)")
     }
 
-    /// The running task: its current step, how long it has run, and Stop.
-    func barTask(_ t: TaskRecord) -> some View {
-        let step = t.steps.last { $0.status == .active || $0.status == .waiting }
-        return TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            HStack(spacing: 8) {
-                barMark
-                StepGlyph(status: step?.status ?? .active)
-                Text(step?.text ?? t.title)
-                    .font(.title3)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(t.title)
-                if step?.status == .waiting {
-                    Text("in \(state.countdown) s").font(.callout.monospacedDigit()).foregroundStyle(P.holdText)
-                } else {
-                    Text(elapsed(t.duration)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                Button(role: .destructive) { state.stop() } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(P.cutaway)
-                        .frame(width: 16, height: 16)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .accessibilityLabel("Stop task")
-                .help("Stop")
-            }
-            .accessibilityElement(children: .contain)
+    var barTalk: some View {
+        let action = barAction
+        let (symbol, label) = switch action {
+        case .talk: ("mic.fill", "Talk")
+        case .send: ("arrow.up", "Send")
+        case .stopListening: ("stop.fill", "Stop listening")
+        case .stopTask: ("stop.fill", "Stop task")
         }
+        return Button { perform(action) } label: { Image(systemName: symbol) }
+            .buttonStyle(PillAction(fill: action == .stopTask ? P.cutaway : P.action))
+            .accessibilityLabel(label)
+            .help(action == .talk ? "Talk, or hold \(state.companion.talk.display) from any app" : label)
+    }
+
+    /// Everything else the box had, on a right-click: the mode, Hands-free
+    /// (or Live), History, Settings and Quit.
+    @ViewBuilder var barOptions: some View {
+        Picker("Mode", selection: modeChoice) {
+            ForEach(InputMode.allCases, id: \.self) { m in
+                Text(m == .drive && !state.driveConsent ? "Drive (off)" : m.title).tag(m)
+            }
+        }
+        .pickerStyle(.inline)
+        Divider()
+        Toggle(state.offersHandsFree ? "Hands-free" : "Live",
+               isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
+        Divider()
+        Button("History…", action: openHistory)
+        Button("Settings…", action: openSettings)
+        Divider()
+        Button("Quit \(AppIdentity.current.name)") { NSApp.terminate(nil) }
     }
 
     // MARK: - Under the row
 
-    /// Why Live or Hands-free is off again (a missing key, a closed session).
-    private var barLiveError: String? { state.live ? nil : state.liveError }
+    /// Why Live or Hands-free is off again (a missing key, a closed session),
+    /// unless the answer under the row already says so.
+    private var barLiveError: String? { state.live || state.liveError == state.answer ? nil : state.liveError }
 
     var barHasCards: Bool {
         hasNotices || barLiveError != nil || state.answer != nil || state.memoryNotice != nil
     }
 
     var barCards: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            notices
-            if let error = barLiveError {
-                Notice(symbol: "exclamationmark.triangle.fill", tint: P.cutaway) {
-                    Text(error).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                }
-            }
-            if let a = state.answer { answerCard(a) }
+        VStack(alignment: .leading, spacing: 9) {
+            barNotice
+            if let a = state.answer { barAnswer(a) }
             if let n = state.memoryNotice { memoryRow(n) }
+        }
+        .font(.system(size: 12))
+        .controlSize(.small)
+    }
+
+    /// The one thing that needs attention first, in one row; the next shows
+    /// once it is dealt with.
+    @ViewBuilder private var barNotice: some View {
+        if let first = missing.first {
+            barNotice("lock.shield", P.holdText, "Needs \(missing.map(\.title).joined(separator: " and "))") {
+                Button("Allow…") { PermissionsModel.open(first.pane) }.accessibilityLabel("Allow \(first.title)")
+            }
+        } else if let note = state.brainNote, state.status != .connected {
+            if case .unreachable = state.status {
+                barNotice("exclamationmark.triangle.fill", P.cutaway, note) { Button("Retry") { state.connect() } }
+            } else {
+                barNotice(nil, P.ink2, note) { ProgressView().controlSize(.mini) }
+            }
+        } else if let offer = state.modelOffer {
+            barNotice("exclamationmark.triangle.fill", P.holdText, offer.note) {
+                Button(offer.title) { if !state.acceptModelOffer() { openSettings() } }
+            }
+            .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
+        } else if let error = barLiveError {
+            barNotice("exclamationmark.triangle.fill", P.cutaway, error) { barDismiss { state.liveError = nil } }
+        } else if let note = state.talkMovedNote {
+            barNotice("keyboard", P.holdText, note) { Button("OK") { state.talkMovedNote = nil } }
+        } else if let note = state.shortcutNote {
+            barNotice("keyboard", P.holdText, note) { Button("Change…", action: openSettings) }
+        } else if let note = state.updateNote {
+            barNotice("arrow.down.circle", P.accentText, note) {
+                Button("Download…") { state.openUpdate() }
+                barDismiss { state.updateNote = nil }
+            }
+        }
+    }
+
+    private func barNotice(_ symbol: String?, _ tint: Color, _ text: String,
+                           @ViewBuilder _ buttons: () -> some View) -> some View {
+        let mark = symbol.map { Image(systemName: $0).foregroundStyle(tint).accessibilityHidden(true) }
+        // On one line with its button; a longer one gets the whole width and the button under it.
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                mark
+                Text(text).foregroundStyle(tint).lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+                buttons()
+            }
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    mark
+                    Text(text).foregroundStyle(tint)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 6) { buttons() }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func barDismiss(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: "xmark").foregroundStyle(P.ink2) }
+            .buttonStyle(.borderless).accessibilityLabel("Dismiss")
+    }
+
+    /// The latest answer: copy it, type it into the field you were in, or put it away.
+    private func barAnswer(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text)
+                .font(.system(size: 13))
+                .lineSpacing(2)
+                .lineLimit(9)  // as many words as the six lines of the wider box
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Button("Copy") { state.copyAnswer() }
+                if !state.answerIsProblem {  // an error is for reading, never for typing into an app
+                    Button("Insert") { state.insertAnswer() }
+                        .help("Types the answer into the field you were in, through the safety checks, in the current mode.")
+                } else {
+                    Button("Copy a Report") { state.copyReport() }.help(DiagnosticReport.contents)
+                }
+                if let note = state.answerNote {
+                    Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(note)
+                }
+                Spacer(minLength: 0)
+                Button("Done") { state.answer = nil }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(state.answerIsProblem ? "What happened" : "Answer")
+    }
+}
+
+/// The pill's round button in colour, 26 pt.
+private struct PillAction: ButtonStyle {
+    var fill: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(fill))
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .contentShape(Circle())
+    }
+}
+
+/// Settings and Close: a quiet symbol, 24 pt round, that lights up under the pointer.
+private struct PillIcon: ButtonStyle {
+    var size: CGFloat = 13
+    var weight: Font.Weight = .regular
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, size: size, weight: weight) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let size: CGFloat
+        let weight: Font.Weight
+        @ViewState private var inside = false
+        var body: some View {
+            configuration.label
+                .font(.system(size: size, weight: weight))
+                .foregroundStyle(inside ? .primary : .secondary)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(P.ink.opacity(configuration.isPressed ? 0.16 : inside ? 0.08 : 0)))
+                .contentShape(Circle())
+                .onHover { inside = $0 }
         }
     }
 }
 
-/// Dragging here moves the window (the bar has no title bar to drag).
+/// Four bars that follow the voice, so it is plain that the microphone is
+/// open and hears. Only the level is watched: the overlay's model changes
+/// with every frame.
+private struct MicBars: View {
+    let model: BuddyModel
+    @ViewState private var level = 0.0
+    private static let reach = [0.6, 1.0, 0.8, 0.5]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Self.reach.indices, id: \.self) { i in
+                Capsule().fill(P.canopy).frame(width: 2.5, height: 4 + 11 * min(1, level * Self.reach[i]))
+            }
+        }
+        .frame(width: 16, height: 16)
+        .animation(Theme.Motion.reduce ? nil : .easeOut(duration: 0.1), value: level)
+        .onReceive(model.$micLevel) { level = $0 }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Dragging here moves the window (the pill has no title bar to drag).
 struct WindowDragHandle: NSViewRepresentable {
     final class Handle: NSView {
         override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }

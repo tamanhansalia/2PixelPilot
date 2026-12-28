@@ -28,10 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
-    /// The command box as one narrow bar at the top centre of the screen
+    /// The command box as one small pill at the top centre of the screen
     /// (CommandBar.swift), in place of the popover unless it is turned off.
     lazy var commandBar = CommandBarController(state: state, openSettings: { [weak self] in self?.show("settings") },
-                                               openHistory: { [weak self] in self?.show("history") })
+                                               openHistory: { [weak self] in self?.show("history") },
+                                               giveBack: { [weak self] in self?.returnFocusIfDone() })
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/pixelpilot/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
@@ -68,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                popoverShown: self.popover.isShown, windowsOpen: open) {
                 self.focus.giveBack()
             }
+            if !open { self.commandBar.dropKeyboard() }
         }
     }
 
@@ -75,7 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let atLogin = LaunchReason.isLoginItem(NSAppleEventManager.shared().currentAppleEvent)
         focus.start()
         if AppIdentity.current.isDev { NSApp.dockTile.badgeLabel = "DEV" }  // same icon as the installed app
-        state.returnFocus = { [weak self] in self?.focus.giveBack() }
+        state.returnFocus = { [weak self] in
+            self?.focus.giveBack()
+            self?.commandBar.dropKeyboard()
+        }
         closeWatch = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -114,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 // Published emits before the properties are set.
                 DispatchQueue.main.async { self?.refreshIndicator() }
             }
-        _ = commandBar  // follows tasks from now on: it steps aside while one runs
+        _ = commandBar  // follows tasks from now on: it hands the keyboard back when one begins
         state.showDisclosure = { [weak self] in
             guard let self, self.windows["onboarding"]?.isVisible != true else { return }
             self.show("disclosure")
@@ -135,12 +140,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         } else {
             // Opened by the user: show that it runs. A moment later, once the menu-bar icon has its place.
             if !atLogin {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.openCommandBox() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.openFromDock(listen: false) }
             }
             state.pickFirstModel { [weak self] in
                 guard let self else { return }
                 if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
                 self.state.connect()
+                // Opened by a click, as a click on the Dock icon later on: it listens.
+                // Not after a restart of its own (an update, a new permission).
+                if !atLogin, !LaunchReason.isRelaunch(), CommandBarController.enabled { self.commandBar.startHandsFree() }
             }
         }
     }
@@ -154,11 +162,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         show("onboarding")
     }
 
-    /// Opening 2PixelPilot again (Dock, Finder, Spotlight) opens the command box,
-    /// so it is reachable even when the menu-bar icon hides behind the notch.
+    /// A click on the Dock icon (or opening 2PixelPilot again from Finder or
+    /// Spotlight) flies the command pill out of it and starts Hands-free, so
+    /// it is reachable even when the menu-bar icon hides behind the notch.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !state.onboarded { show("onboarding") } else { openCommandBox() }
+        if !state.onboarded { show("onboarding") } else { openFromDock() }
         return false
+    }
+
+    /// The pill, listening where Hands-free is offered (`listen`); the
+    /// popover, when the pill is turned off, only opens.
+    func openFromDock(listen: Bool = true) {
+        guard CommandBarController.enabled else { return openCommandBox() }
+        popover.performClose(nil)
+        commandPanel?.close()
+        commandBar.openFromDock(listen: listen)
     }
 
     /// The command box: the popover under the menu-bar icon when the icon is

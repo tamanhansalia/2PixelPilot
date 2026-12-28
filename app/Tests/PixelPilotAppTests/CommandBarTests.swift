@@ -4,8 +4,8 @@ import SwiftUI
 import Testing
 @testable import PixelPilotApp
 
-/// The command bar: one narrow row at the top centre of the screen, which
-/// grows downwards for an answer and steps aside while a task runs.
+/// The command pill: one small row at the top centre of the screen, which
+/// grows downwards for an answer.
 @MainActor
 @Test func theCommandBarIsOneRowAndGrowsDownwardsForAnAnswer() async throws {
     _ = NSApplication.shared
@@ -42,11 +42,11 @@ import Testing
     #expect(host.sizeThatFits(in: CGSize(width: width, height: 2000)).width == width)
 }
 
-@Test func theCommandBarStepsAsideOnlyWhileATaskRuns() {
+@Test func thePillShowsAStepOnlyWhileATaskRuns() {
     for label in [BuddyState.thinking, .working, .waiting, .paused] {
         #expect(CommandBarController.busy(label))
     }
-    // At rest, while only listening, and once it ended, the bar stays or comes back.
+    // At rest, while only listening, and once it ended, the field is there.
     for label in [BuddyState.idle, .listening, .done, .error] {
         #expect(!CommandBarController.busy(label))
     }

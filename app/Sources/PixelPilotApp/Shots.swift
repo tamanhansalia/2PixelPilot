@@ -50,10 +50,20 @@ enum Shots {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.contentView = host
-        case "bar", "bar-task", "bar-answer":  // the real command bar, where the app opens it
+        case "bar", "bar-task", "bar-listening", "bar-answer", "bar-notice", "bar-permission", "bar-flight":
+            // The real command pill, where the app opens it.
+            (state.provider, state.model) = ("OpenAI", "gpt-6-luna")
+            state.readPermissions = { .init(screenRecording: name != "bar-permission", accessibility: true, microphone: .allowed) }
             if name != "bar-task" { (state.tasks, state.label, state.memoryNotice) = ([], .idle, nil) }
             if name == "bar-answer" { state.answer = "One result: Jev Lindqvist, in Directory." }
+            if name == "bar-notice" { state.liveError = "Microphone unavailable. Check Settings > Voice." }
+            if name == "bar-listening" { (state.live, state.liveRan) = (true, true); state.overlay.model.micLevel = 0.7 }
             let bar = CommandBarController(state: state, openSettings: {}, openHistory: {})
+            if name == "bar-flight", let i = argv.firstIndex(of: "--frames"), i + 1 < argv.count {
+                keep.append(bar)
+                flight(bar, to: URL(fileURLWithPath: argv[i + 1]))
+                app.run()
+            }
             bar.show(takingKeyboard: false)
             guard let panel = bar.panel else { exit(2) }
             keep.append(bar)
@@ -98,6 +108,28 @@ enum Shots {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
         app.run()
+    }
+
+    /// The pill opening from the Dock and going back, one picture every
+    /// 40 ms (`out-0400.png` is 0.4 s after the click). Only this app's own windows are read.
+    static func flight(_ bar: CommandBarController, to dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func film(_ name: String, _ seconds: Double, then next: @escaping () -> Void) {
+            let began = CACurrentMediaTime()
+            Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { t in
+                let ms = Int((CACurrentMediaTime() - began) * 1000)
+                let png = MainActor.assumeIsolated { AppRender.ownWindowsPNG() }
+                try? png?.write(to: dir.appendingPathComponent(String(format: "%@-%04d.png", name, ms)))
+                if Double(ms) > seconds * 1000 { t.invalidate(); next() }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            bar.openFromDock(listen: false)
+            film("in", 1.3) {
+                bar.close()
+                film("out", 1.0) { exit(0) }
+            }
+        }
     }
 
     /// Sample tasks shaped like the design mock. Never saved to disk.

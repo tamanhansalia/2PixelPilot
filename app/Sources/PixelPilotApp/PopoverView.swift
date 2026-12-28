@@ -16,10 +16,12 @@ struct PopoverView: View {
     @ViewState private var activityHeight: CGFloat = 0
     /// The real app only: previews and layout tests have no permissions to ask for.
     var asksForPermissions = false
-    /// The command bar (CommandBar.swift): one narrow row at the top centre
+    /// The command pill (CommandBar.swift): one small row at the top centre
     /// of the screen, in place of the whole box.
     var compact = false
-    /// Closes the command bar (Esc).
+    /// How much of the pill shows while it opens and closes (PillMotion.swift).
+    @ObservedObject var stage = PillStage()
+    /// Closes the pill (its Close button, Esc).
     var close: () -> Void = {}
     /// Rechecked each second while the box is open; nil before the first check.
     @ViewState private var checkedMissing: [PermissionKind]?
@@ -398,7 +400,7 @@ struct PopoverView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Undo") { state.undoMemory() }.controlSize(.small)
                 .accessibilityHint("2PixelPilot forgets what it just saved")
-            Button { state.memoryNotice = nil } label: { Image(systemName: "xmark") }
+            Button { state.memoryNotice = nil } label: { Image(systemName: "xmark").foregroundStyle(P.ink2) }
                 .buttonStyle(.borderless).controlSize(.small).accessibilityLabel("Dismiss")
         }
     }

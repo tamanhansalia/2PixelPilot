@@ -151,6 +151,18 @@ enum AppRender {
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 
+    /// All of this app's own windows on the main display, as they lie on it.
+    static func ownWindowsPNG() -> Data? {
+        typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { return nil }
+        let capture = unsafeBitCast(sym, to: Capture.self)
+        var ids = NSApp.windows.filter { $0.isVisible && $0.windowNumber > 0 }.sorted { $0.level.rawValue > $1.level.rawValue }
+            .map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
+        guard !ids.isEmpty, let list = CFArrayCreate(nil, &ids, ids.count, nil),
+              let image = capture(CGDisplayBounds(CGMainDisplayID()), list, 1 << 4)?.takeRetainedValue() else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+
     /// The view's layers drawn into a 2x bitmap: AppKit draws filled
     /// (accent) buttons into layers that `cacheDisplay` does not read.
     static func png(of view: NSView) -> Data? {

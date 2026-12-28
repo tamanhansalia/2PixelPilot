@@ -564,7 +564,7 @@ struct SettingsView: View {
             }
             if state.offersHandsFree {
                 Section {
-                    Text("Speak without a wake word. While busy, Drive holds one follow-up for 45 seconds. When ready, say “run next” or “discard next”. Say “stop” to cancel and close the mic.")
+                    Text("Click 2PixelPilot in the Dock to start, and close the pill to stop. Speak without a wake word. While busy, Drive holds one follow-up for 45 seconds. When ready, say “run next” or “discard next”. Say “stop” to cancel and close the mic.")
                 } header: {
                     Text("Hands-free Drive")
                 } footer: {
@@ -596,7 +596,7 @@ struct SettingsView: View {
         } header: {
             Text("Live Mode")
         } footer: {
-            Text("While Live is on, your voice and screen stream to \(choice.company == "Gemini" ? "Google" : "OpenAI"). Cloud Live requires its own API key. For Drive with your ChatGPT plan, use Hands-free in the command box. Speech stays on this Mac.")
+            Text("While Live is on, your voice and screen stream to \(choice.company == "Gemini" ? "Google" : "OpenAI"). Cloud Live requires its own API key. For Drive with your ChatGPT plan, click 2PixelPilot in the Dock to start Hands-free. Speech stays on this Mac.")
         }
     }
 
