@@ -9,8 +9,9 @@ final class FakeSpeech: SpeechEngine {
     let name = "fake"
     var spoken: [String] = []
     var stops = 0
-    func speak(_ text: String) { spoken.append(text) }
-    func stop() { stops += 1 }
+    var isSpeaking = false
+    func speak(_ text: String) { spoken.append(text); isSpeaking = true }
+    func stop() { stops += 1; isSpeaking = false }
 }
 
 /// Records streamed PCM chunks; never makes a sound.
@@ -22,6 +23,7 @@ final class FakeSink: PCMSink {
     var flushes: Int { lock.lock(); defer { lock.unlock() }; return _flushes }
     func play(_ pcm: Data) { lock.lock(); _chunks.append(pcm); lock.unlock() }
     func flush() { lock.lock(); _flushes += 1; lock.unlock() }
+    var isPlaying: Bool { false }
 }
 
 /// Everything offline: no capture, no microphone, no sound, no posted events.
@@ -221,6 +223,98 @@ final class FakeSink: PCMSink {
         #expect(fake.spoken.isEmpty)
     }
 
+    static func handsFree(_ on: Bool = true, aloud: Bool? = true) -> Envelope {
+        var d: [String: JSONValue] = ["on": .bool(on), "provider": .string(ClientSession.handsFreeProvider)]
+        if let aloud { d["replies_aloud"] = .bool(aloud) }
+        return Envelope(type: EventType.liveState, ts: 0, data: .object(d))
+    }
+
+    static func heard(_ text: String) -> Envelope {
+        Envelope(type: EventType.liveTranscript, ts: 0, data: ["role": "user", "text": .string(text), "final": true])
+    }
+
+    /// Hands-free is a "live" session that only listens: before this, every
+    /// reply in it stayed silent, whichever voice was picked.
+    @MainActor @Test func handsFreeRepliesAreReadAloudAndTheBrainIsTold() async {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        s.handle(Self.handsFree())
+        s.handle(sayEnvelope("Which song?"))
+        #expect(fake.spoken == ["Which song?"])
+        #expect(s.replyingAloud && s.lastState?.speaking == true)
+        // Told again only when the voice has really ended.
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        #expect(s.replyingAloud)
+        fake.isSpeaking = false
+        await waitUntil { !s.replyingAloud }
+        #expect(!s.replyingAloud && s.lastState?.speaking == nil)
+        // A spoken "stop" ends hands-free on the brain: silent at once.
+        s.handle(sayEnvelope("A long reply."))
+        s.handle(Self.handsFree(false))
+        #expect(!fake.isSpeaking && !s.replyingAloud)
+    }
+
+    @MainActor @Test func anOlderBrainKeepsHandsFreeSilent() {
+        // It would take the app's own voice for the next request.
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        s.handle(Self.handsFree(aloud: nil))
+        s.handle(sayEnvelope("Which song?"))
+        #expect(fake.spoken.isEmpty && !s.replyingAloud)
+    }
+
+    @MainActor @Test func answersAndResultsAreReadAloud() {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        var n = 0
+        func run(_ line: String, ok: Bool = true) {
+            n += 1
+            let cmd = WireCommand(cmdID: "c_\(n)", line: line)
+            s.inFlight = cmd
+            s.finish(cmd, ExecOutcome(ok: ok, via: "noop"))
+        }
+        run("answer \"## Mail\\n- You have **two** new messages\"")
+        #expect(fake.spoken == ["Mail. You have two new messages."])
+        run("done \"Checked the mail.\"")  // typed: the result stays on screen
+        #expect(fake.spoken.count == 1)
+        s.handle(Self.handsFree())
+        s.handle(Self.heard("Go to YouTube."))
+        run("open \"YouTube\"")
+        run("done \"Opened YouTube.\"", ok: false)
+        #expect(fake.spoken.count == 1)
+        run("done \"Opened YouTube.\"")
+        run("done \"Opened YouTube.\"")  // once per request
+        #expect(fake.spoken.suffix(1) == ["Opened YouTube."] && fake.spoken.count == 2)
+        s.handle(Self.heard("Hello?"))
+        s.handle(sayEnvelope("Hello! How can I help?"))
+        run("done \"Greeted the user.\"")  // the reply was the answer
+        #expect(fake.spoken.last == "Hello! How can I help?" && fake.spoken.count == 3)
+    }
+
+    /// macOS says nothing is spoken until its voice has started.
+    @Test func theMacsVoiceCountsAsSpeakingFromTheFirstMoment() throws {
+        let voice = SystemSpeech()
+        #expect(!voice.isSpeaking)
+        let u = try #require(voice.utterance("Hello"))
+        u.volume = 0
+        voice.play(u)
+        #expect(voice.isSpeaking)
+        voice.stop()
+        #expect(!voice.synth.isSpeaking && !voice.isSpeaking)
+    }
+
+    @Test func spokenAnswersAreShortAndPlain() {
+        #expect(SpokenText.of("Press `Save` in [Settings](https://example.com).") == "Press Save in Settings.")
+        #expect(SpokenText.of("1. Open Mail\n2. Press Send\n\n---") == "1. Open Mail. 2. Press Send.")
+        let long = SpokenText.of(String(repeating: "This is one sentence. ", count: 40))
+        #expect(long.count <= SpokenText.limit && long.hasSuffix("sentence."))
+        #expect(SpokenText.of(String(repeating: "word ", count: 200)).count <= SpokenText.limit)
+        #expect(SpokenText.of("") == "")
+    }
+
     // MARK: Cloud voice, streamed
 
     /// A fetch that yields `chunks` one by one, waiting `gap` between them.
@@ -315,6 +409,7 @@ final class FakeSink: PCMSink {
                 add("play \(pcm.first ?? 0)")
             }
             func flush() { add("flush") }
+            var isPlaying: Bool { false }
         }
         let sink = SlowSink()
         let tts = OpenAISpeech(key: "k", sink: sink, fetch: { req in
@@ -362,6 +457,7 @@ final class FakeSink: PCMSink {
                 lock.lock(); log.append("play \(pcm.first ?? 0)"); lock.unlock()
             }
             func flush() { lock.lock(); log.append("flush"); lock.unlock() }
+            var isPlaying: Bool { false }
         }
         let sink = HeldSink()
         let tts = OpenAISpeech(key: "k", sink: sink, fetch: { _ in

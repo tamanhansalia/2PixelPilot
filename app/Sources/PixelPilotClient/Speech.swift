@@ -14,6 +14,8 @@ public protocol SpeechEngine: AnyObject {
     func speak(_ text: String)
     /// Stop now and drop everything queued.
     func stop()
+    /// A line is playing or queued.
+    var isSpeaking: Bool { get }
 }
 
 /// What the user picked in Settings > Voice.
@@ -56,6 +58,33 @@ public enum Speech {
     }
 }
 
+/// The words of a written answer card as they are read aloud: no Markdown
+/// signs, and only its first sentences, since the whole text is on screen.
+public enum SpokenText {
+    public static let limit = 400
+
+    public static func of(_ answer: String, limit: Int = SpokenText.limit) -> String {
+        let lines = answer.components(separatedBy: .newlines).compactMap { raw -> String? in
+            var t = raw.trimmingCharacters(in: .whitespaces)
+            t = t.replacingOccurrences(of: #"^(#{1,6}|[-*•>])\s+"#, with: "", options: .regularExpression)
+            t = t.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
+            t = t.replacingOccurrences(of: #"\*\*|__|`"#, with: "", options: .regularExpression)
+            guard t.rangeOfCharacter(from: .alphanumerics) != nil else { return nil }
+            // A heading or a list line ends without a stop: the voice would run on.
+            return t.last.map { ".!?:;,…。！？".contains($0) } == true ? t : t + "."
+        }
+        let text = lines.joined(separator: " ")
+        guard text.count > limit else { return text }
+        let head = String(text.prefix(limit))
+        var end: String.Index?
+        head.enumerateSubstrings(in: head.startIndex..., options: [.bySentences, .substringNotRequired]) { _, r, _, _ in
+            if r.upperBound < head.endIndex { end = r.upperBound }
+        }
+        let cut = end ?? head.lastIndex(of: " ") ?? head.endIndex
+        return head[..<cut].trimmingCharacters(in: .whitespaces)
+    }
+}
+
 // MARK: - On-device
 
 public final class SystemSpeech: SpeechEngine {
@@ -83,10 +112,34 @@ public final class SystemSpeech: SpeechEngine {
 
     public func speak(_ text: String) {
         guard let u = utterance(text) else { return }
+        play(u)
+    }
+
+    func play(_ u: AVSpeechUtterance) {
+        lock.withLock { startsBy = Date() + Self.slowestStart }
         synth.speak(u)  // queued after anything still speaking
     }
 
-    public func stop() { synth.stopSpeaking(at: .immediate) }
+    public func stop() {
+        lock.withLock { startsBy = nil }
+        synth.stopSpeaking(at: .immediate)
+    }
+
+    /// macOS reports a line only once its voice has started, a moment after
+    /// `speak` and later on a busy Mac. Until then it counts as speaking:
+    /// hands-free must not listen to the reply it is about to hear.
+    public var isSpeaking: Bool {
+        let now = synth.isSpeaking
+        return lock.withLock {
+            if now { startsBy = nil }
+            return now || startsBy.map { Date() < $0 } == true
+        }
+    }
+
+    /// A voice that has not started by then will not.
+    static let slowestStart: TimeInterval = 3
+    private let lock = NSLock()
+    private var startsBy: Date?
 
     /// Installed voices for the Settings picker: (identifier, "Name (language)").
     public static var voices: [(id: String, name: String)] {
@@ -102,6 +155,8 @@ public final class SystemSpeech: SpeechEngine {
 public protocol PCMSink: AnyObject {
     func play(_ pcm: Data)
     func flush()
+    /// Audio handed over is still being heard.
+    var isPlaying: Bool { get }
 }
 
 extension VoicePlayer: PCMSink {}
@@ -183,6 +238,10 @@ public final class OpenAISpeech: SpeechEngine {
         sink.flush()
         output.unlock()
         fallback?.stop()
+    }
+
+    public var isSpeaking: Bool {
+        lock.withLock { worker != nil } || sink.isPlaying || fallback?.isSpeaking == true
     }
 
     /// Hands a chunk to the sink unless its line was stopped.
