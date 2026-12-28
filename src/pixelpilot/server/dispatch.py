@@ -735,6 +735,9 @@ class SessionBrain(Brain):
     revisit = None  # an earlier view matched this user request
     work = None
 
+    async def _show_held(self, text):
+        await self.s.emit("say", text=text)
+
     def track(self, work):
         self.work = self.gate.work = self.executor.work = work
         if hasattr(self.provider, "single_batch"):

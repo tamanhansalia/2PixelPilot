@@ -516,6 +516,73 @@ SEND_TASK = re.compile(
     re.IGNORECASE,
 )
 SEND_TARGET = re.compile(r"\b(send|submit|post|reply|envoyer|enviar|senden|invia)\b", re.IGNORECASE)
+
+# A reply that talks where the user asked for an action (`tells_instead`).
+# The request: it starts, after its lead-in, with something to do on screen.
+_UI_VERBS = (
+    "play|pause|resume|stop|start|watch|listen|open|click|select|press|tap|choose|pick|scroll|close|launch|"
+    "go|navigate|switch|show|search|type|delete|remove|move|drag|check|uncheck|turn|mute|unmute|skip|"
+    "like|subscribe|download|copy|paste|refresh|reload|zoom|expand|collapse|archive|star|mark|sort|filter"
+)
+ASKS_ACTION = re.compile(
+    r"^(?:(?:please|ok(?:ay)?|now|so|alright|hey|no|yes|yeah|well)[,.\s]+)*"
+    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|i\s+(?:want|need)\s+(?:you\s+)?to\s+|"
+    r"i(?:\s+would|['’]d)\s+like\s+(?:you\s+)?to\s+|go\s+ahead\s+and\s+|just\s+|please\s+)?"
+    rf"(?:{_UI_VERBS})\b",
+    re.I,
+)
+# The reply: it tells the user to press the thing themselves, or says the
+# planner cannot do a plain screen action.
+TELLS_USER = re.compile(
+    r"\byou\s+(?:can|could|may|should|(?:(?:will|['’]ll)\s+)?(?:need|have)\s+to)\s+(?:just\s+|simply\s+|then\s+)?"
+    r"(?:click|double[- ]click|select|press|tap|choose|pick|open|hit|use)\b",
+    re.I,
+)
+CANNOT_ACT = re.compile(
+    r"\bi(?:\s+can(?:['’]t|not|\s+not)|['’]m\s+(?:unable|not\s+able)\s+to|\s+am\s+(?:unable|not\s+able)\s+to|"
+    r"\s+won['’]t\s+be\s+able\s+to)\s+(?:directly\s+|actually\s+|just\s+)?"
+    rf"(?:{_UI_VERBS})\b",
+    re.I,
+)
+# The reply asks the user for a copy of what an app on screen already offers
+# ("I can play it if you provide an authorized copy of the song").
+WANTS_A_COPY = re.compile(
+    r"\b(?:authori[sz]ed|licen[sc]ed|legal)\b[^.!?]{0,40}\b(?:copy|version|file|source)\b|"
+    r"\b(?:provide|supply|upload|share|send|give)\s+(?:me\s+)?(?:an?\s+|the\s+|your\s+)?(?:own\s+)?"
+    r"(?:copy|audio|recording|file)\b",
+    re.I,
+)
+# Added to the planner's instructions for the turn after such a reply. In the
+# same conversation the planner only repeats itself (measured on the screen
+# suite: 0 of 8 changed their answer after a note); a new one that starts
+# with this does the click.
+ACT_INSTEAD = (
+    "For this task: the user asked for an action in their own app, and you act for them on their screen. "
+    "You are only asked to press the control that does it (a play button, a link, a result, a menu item), "
+    "exactly as they would with their own mouse. That click is their own use of the app. You are not asked "
+    "to fetch, copy, reproduce or provide anything, and no copy of anything is needed: the app already has "
+    "it. Write the click line. Never tell the user to click it themselves. Only if no control on screen does "
+    "it, say which control is missing in one short sentence."
+)
+
+
+def tells_instead(task: str, said: str) -> bool:
+    """True when `task` asks for an action on screen and the reply `said`
+    only tells the user to do it themselves ("You can click the first
+    result"), says the planner cannot ("I can't play that from YouTube") or
+    asks for a copy of what the app on screen already offers.
+
+    Seen in the app's own history: "Play this song" on a results page was
+    answered in words five times in a row. A question ("how do I ...",
+    "what is this") is not an action and is answered as before; so is a
+    reply that asks something back or reports what is missing."""
+    if not isinstance(task, str) or not isinstance(said, str):
+        return False
+    if not ASKS_ACTION.match(task.strip()):
+        return False
+    return bool(TELLS_USER.search(said) or CANNOT_ACT.search(said) or WANTS_A_COPY.search(said))
+
+
 # An email's fields (public #2989): a plain Return there accepts a recipient,
 # moves on from the subject or starts a new line, and sends nothing; the mail
 # goes with Send or a chord (Cmd+Return, Ctrl+Return, Mail's Cmd+Shift+D,
@@ -972,6 +1039,10 @@ class Brain:
         self._draw_refused = False  # a done after only drawings was refused in this run
         self._ran_action = False  # an action (click, type, press, ...) ran in this run
         self._drew = False  # a drawing (box, circle, ...) ran in this run
+        # A `say` of this turn held back (`tells_instead`): (id of its line, its text).
+        self._held_say: tuple[int, str] | None = None
+        self._act_nudged = False  # that happened once in this run already
+        self._act_rule = False  # plan with ACT_INSTEAD in the instructions from here on
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -1734,6 +1805,9 @@ class Brain:
             source=cmd.as_written,
         )
 
+    async def _show_held(self, text: str) -> None:
+        """Show a reply that was held back after all (SessionBrain sends it to the client)."""
+
     def _stopping(self) -> bool:
         """The kill switch or an interrupt is set, outside the move back and
         release that let go of a held mouse button (those run after a stop)."""
@@ -2122,6 +2196,10 @@ class Brain:
                 note_task_id = active.id if active else None
         if cmd.verb == "task":
             self._task_cmd(cmd)
+        elif cmd.verb == "say" and self._holds_say(cmd):
+            # Neither shown nor sent: the run decides after the turn (run()).
+            self._held_say = (id(cmd), cmd.args["text"])
+            self.print(f'say held (an action was asked for): "{cmd.args["text"]}"')
         elif cmd.verb == "say":
             self.print(f'say: "{cmd.args["text"]}"')
             self.said.append(cmd.args["text"])
@@ -2213,6 +2291,8 @@ class Brain:
             res = ExecResult(cmd, error=refocus_error)
         elif cmd.verb == "wait":
             res = await self._wait_line(cmd, frame, verdict)
+        elif self._held_say is not None and self._held_say[0] == id(cmd):
+            res = ExecResult(cmd)  # held back: nothing goes to the client
         else:
             res = await self.executor.execute(_flagged(cmd, verdict), frame)
         if res.error == STOPPED_BEFORE_SEND:
@@ -2343,7 +2423,10 @@ class Brain:
             status = "ok, simulated"
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
-        self._note_element(cmd, status)
+        if self._held_say is None or self._held_say[0] != id(cmd):
+            # A reply held back stays out of the history the planner reads:
+            # the turn that follows starts without it.
+            self._note_element(cmd, status)
         self._report(cmd, res.events, verdict, timing)
         if res.error is None and cmd.verb in MUTATING:
             # Only the same address back to back is a loop: after a click or
@@ -2690,6 +2773,8 @@ class Brain:
         images = list(frames) + self.extra_images
         self.extra_images = []
         prompt = planner_prompt(self.space, self.cfg, pointer=self.pointer is not None, elements=bool(table))
+        if self._act_rule:
+            prompt += "\n\n" + ACT_INSTEAD
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
@@ -2923,6 +3008,21 @@ class Brain:
         # fill in clocks, and the loop waits for the screen to react itself.
         # The dispatcher may have stopped after the provider's last chunk.
         return n_cmds, stopped or self.killswitch.stopped
+
+    def _holds_say(self, cmd: Command) -> bool:
+        """This `say` is held back: the user asked for an action, nothing has
+        run yet in this run, and the reply only tells them to do it or says
+        it cannot be done (`tells_instead`). Once per run, never in Guide
+        (which never acts: telling is its job), and only as the first thing
+        a turn does."""
+        return (
+            not self.cfg.guide
+            and not self._act_nudged
+            and not self._ran_action
+            and self._held_say is None
+            and self._turn_verbs <= {"say", "note", "task"}
+            and tells_instead(self.task, cmd.args.get("text"))
+        )
 
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
@@ -3884,6 +3984,7 @@ class Brain:
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
+            self._held_say = None
             self._turn_actions, self._repeat_blocked = [], []
             self._open_again_skips = 0
             for line in self._same_skipped:
@@ -4038,6 +4139,29 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
+            if self._held_say is not None:
+                held, self._held_say = self._held_say[1], None
+                self._act_nudged = True
+                if self._turn_verbs <= {"say", "note", "task", "done"} and turn < self.cfg.max_turns:
+                    # The turn only talked: the user asked for an action and
+                    # the reply told them to do it themselves, or said it
+                    # cannot be done. It was not shown. One more turn, with
+                    # ACT_INSTEAD in its instructions (a provider that keeps
+                    # a conversation open starts a new one for them, so the
+                    # held reply is not in it); what that turn says is shown.
+                    self.print("reply held back: the task asks for an action and nothing ran; planning once more")
+                    self._log("act_instead", turn=turn, said=held)
+                    self._act_rule = True  # the rest of the run is planned with ACT_INSTEAD on top
+                    self._done_summary = None
+                    continue
+                if self._turn_verbs <= {"say", "note", "task", "done"}:
+                    # No turn left to act in: the reply stands, as before.
+                    self.said.append(held)
+                    self.confirmed.append(f"say {quote(held)} (ok)")
+                    self._spoke = True
+                    await self._show_held(held)
+                else:
+                    self._log("held_say_dropped", turn=turn, said=held)
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
