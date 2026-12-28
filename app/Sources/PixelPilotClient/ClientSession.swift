@@ -262,7 +262,7 @@ public final class ClientSession {
 
     /// Swap the voice (Settings > Voice changed): stops the old one first.
     public func setSpeech(_ settings: SpeechSettings?, key: () -> String?) {
-        speaker?.stop()
+        stopSpeaking()
         speaker = settings.flatMap { Speech.make($0, openAIKey: key) }
         if let cloud = speaker as? OpenAISpeech {
             cloud.onError = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
@@ -270,7 +270,61 @@ public final class ClientSession {
     }
 
     /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
-    public func stopSpeaking() { speaker?.stop() }
+    public func stopSpeaking() {
+        speaker?.stop()
+        endReplyAloud()
+    }
+
+    // MARK: Replies read aloud
+
+    /// The user asked by voice and has heard nothing back yet.
+    private var owesSpokenReply = false
+    /// A reply is being read aloud while the hands-free microphone is open.
+    /// The brain knows (`client.state.speaking`) and acts on "stop" alone, so
+    /// it never takes the app's own voice for a request.
+    private(set) var replyingAloud = false
+    private var replyWatch: Timer?
+    /// No reply is this long: an engine that never says it ended would
+    /// otherwise leave hands-free listening for "stop" alone.
+    static let longestReply: TimeInterval = 90
+
+    /// Cloud Live talks itself. Hands-free only listens, so its replies are
+    /// read aloud like any other, once the brain can tell them from a request.
+    private var mayReadAloud: Bool {
+        guard let live else { return true }
+        return live.provider == Self.handsFreeProvider && live.replies_aloud == true
+    }
+
+    func readAloud(_ text: String) {
+        guard !stopped, mayReadAloud, let speaker,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        owesSpokenReply = false
+        if live != nil { beginReplyAloud() }  // told first, then heard
+        speaker.speak(text)
+    }
+
+    private func beginReplyAloud() {
+        let began = Date()
+        replyWatch?.invalidate()
+        let watch = Timer(timeInterval: 0.1, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            if Date().timeIntervalSince(began) > Self.longestReply { self.stopSpeaking() }
+            if self.speaker?.isSpeaking != true { self.endReplyAloud() }
+        }
+        RunLoop.main.add(watch, forMode: .common)
+        replyWatch = watch
+        guard !replyingAloud else { return }
+        replyingAloud = true
+        publishState(force: true)
+    }
+
+    private func endReplyAloud() {
+        replyWatch?.invalidate()
+        replyWatch = nil
+        guard replyingAloud else { return }
+        replyingAloud = false
+        publishState(force: true)
+    }
 
     /// One Esc: stop talking and wipe the drawings (the brain hears it).
     /// Esc twice still stops everything.
@@ -805,6 +859,7 @@ public final class ClientSession {
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
         talk.end()
+        owesSpokenReply = true
         let p = Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
     }
@@ -1116,6 +1171,7 @@ public final class ClientSession {
             frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
+        s.speaking = replyingAloud ? true : nil
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
@@ -1201,14 +1257,19 @@ public final class ClientSession {
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
+                let wasHandsFree = live?.provider == Self.handsFreeProvider
                 live = l.on ? l : nil
-                if !l.on { voice.flush() }
+                if !l.on {
+                    voice.flush()
+                    if wasHandsFree { stopSpeaking() }  // "stop", or the switch: quiet at once
+                }
                 overlay?.model.set(state: l.on && config.sendsMicrophone ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
+                if t.role == "user", t.final == true, live?.provider == Self.handsFreeProvider { owesSpokenReply = true }
                 if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
                 events.liveTranscript(t)
             }
@@ -1307,7 +1368,7 @@ public final class ClientSession {
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped { speaker?.speak(text) }
+        readAloud(text)
         events.say(text)
     }
 
@@ -1589,6 +1650,17 @@ public final class ClientSession {
         return CommandResult(cmdID: cmd.cmd_id, ok: out.ok, at: out.postedAt ?? clock.now(), error: out.error, observed: obs)
     }
 
+    /// What a finished line tells the user, read aloud: a written answer, or
+    /// what was done ("Opened YouTube.") when they asked by voice and nothing
+    /// else was said.
+    private func readOutcome(_ cmd: WireCommand) {
+        switch CommandParser.parse(cmd.line)?.command {
+        case .draw(let d)? where d.shape == .answer: readAloud(SpokenText.of(d.text ?? ""))
+        case .done(let text)? where owesSpokenReply: readAloud(text)
+        default: break
+        }
+    }
+
     func finish(_ cmd: WireCommand, _ out: ExecOutcome) {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
         inFlight = nil
@@ -1602,6 +1674,7 @@ public final class ClientSession {
             events.log("cmd \(cmd.cmd_id): \(note)")
             if let o = overlay { o.model.showError(o.visibleToCapture ? "Blocked by another app" : note) }
         }
+        if out.ok { readOutcome(cmd) }
         events.commandDone(cmd, out)
         if !queue.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.pump() }

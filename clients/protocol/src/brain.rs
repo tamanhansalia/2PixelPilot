@@ -181,6 +181,9 @@ pub struct ClientState {
     pub frames_held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    /// While the client reads a reply aloud with the hands-free microphone open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaking: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -571,6 +574,9 @@ pub struct LiveState {
     pub audio_rate: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Hands-free: this brain honors `ClientState::speaking`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replies_aloud: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

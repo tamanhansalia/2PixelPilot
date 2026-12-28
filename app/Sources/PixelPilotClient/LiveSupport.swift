@@ -378,6 +378,12 @@ public final class VoicePlayer {
 
     static func clock() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    /// Something is still waiting to be heard. A buffer whose handler never
+    /// came does not count for long (as in `play`).
+    public var isPlaying: Bool {
+        listLock.withLock { waiting.contains { $0.ends == 0 || $0.ends > Self.clock() - 2 } }
+    }
+
     private func schedule(_ id: Int, _ buf: AVAudioPCMBuffer, _ scheduledIn: Int) {
         listLock.withLock {
             guard let i = waiting.firstIndex(where: { $0.id == id }) else { return }

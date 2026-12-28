@@ -1127,6 +1127,10 @@ class Session:
                 if previous_app != d.get("frontmost_app"):
                     self.last_scroll = None
                 gesture = d.pop("user_scroll", None)
+                # Never kept in `state`: it is about the microphone, not the screen.
+                speaking = d.pop("speaking", None) is True
+                if isinstance(self.live, hands_free.HandsFree):
+                    self.live.speaking(speaking)
                 # And for a hold: the model reads the state as a hint, and a
                 # window that is back is not away any more.
                 self.state.pop("frames_held", None)
@@ -2251,7 +2255,10 @@ class Session:
         self.live = agent
         self.drop_audio()
         self.audio_overflow = False
-        await self.emit("live.state", on=True, provider=name, fps=fps, audio_rate=24000)
+        # The app reads its replies aloud in hands-free only when this brain
+        # says it can tell them from a request (HandsFree.speaking).
+        aloud = dict(replies_aloud=True) if isinstance(agent, hands_free.HandsFree) else {}
+        await self.emit("live.state", on=True, provider=name, fps=fps, audio_rate=24000, **aloud)
         # Listening tells clients to drop pending commands and release held input.
         if not self.turn_busy():
             await self.label("Listening")

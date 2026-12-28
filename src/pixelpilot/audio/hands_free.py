@@ -49,6 +49,9 @@ ANSWER_WORDS = 5
 # Silence that ends a request, and the shorter one that ends an answer (ms).
 HANGOVER_MS, ANSWER_HANGOVER_MS = 680, 500
 HOLD_SECONDS = 45
+# How long after a spoken reply ends its last sound can still reach the
+# microphone (a Bluetooth speaker plays about a quarter second late).
+REPLY_TAIL_MS = 300
 
 # A request cut off by a pause ("I want to search the song and the name is"):
 # how much longer to listen for its other half, and for how many halves.
@@ -155,6 +158,11 @@ class Phrase:
     busy: bool
     question: tuple[str, bool] | None
     early: EarlyTranscriber | None = None
+    # Recorded while the app read a reply aloud, so it may be the app's own
+    # voice; `user_spoke`: someone surely talked too (they began before the
+    # reply or went on after it).
+    over_reply: bool = False
+    user_spoke: bool = False
 
 
 class HandsFree:
@@ -178,6 +186,14 @@ class HandsFree:
         self.busy = False
         self.question = None
         self.use_early = check_mode(session.cfg.stt_early) != "off"  # this recognizer always runs locally
+        # The app is reading a reply aloud (client.state `speaking`), with the
+        # microphone open: until `reply_tail` samples after it ends, a phrase
+        # counts only when it is a stop word. Matching its words against the
+        # reply is not enough: the recognizer misheard about one in ten of the
+        # app's own lines ("Opened YouTube" as "Welcome to YouTube").
+        self.replying = False
+        self.reply_tail = 0
+        self.over_reply = self.user_spoke = False  # the open phrase
         self.early: EarlyTranscriber | None = None
         self.decoding: EarlyTranscriber | None = None
         self.pending: Phrase | None = None
@@ -202,10 +218,38 @@ class HandsFree:
         s = self.session
         return s.live is self and not s.closing and s.mode == "drive" and s.consent and not s.guard_tripped()
 
+    def speaking(self, on: bool):
+        """The app began (or ended) reading a reply aloud."""
+        if on:
+            if self.vad.utterance() and not self.over_reply:
+                self.over_reply = self.user_spoke = True  # they were already talking
+            self.replying, self.reply_tail = True, 0
+        elif self.replying and not self.reply_tail:
+            self.reply_tail = REPLY_TAIL_MS * RATE // 1000
+
+    def reply_heard(self, samples: int):
+        """Count down the tail after a reply; at its end, listen afresh, so the
+        answer said next is not joined to the reply's own last words."""
+        if not self.reply_tail:
+            return
+        self.reply_tail = max(0, self.reply_tail - samples)
+        if self.reply_tail:
+            return
+        self.replying = False
+        if self.vad.utterance() and self.vad.voiced:
+            self.user_spoke = True  # the reply is over and someone still talks
+            return
+        if self.early:
+            self.early.cancel()
+            self.early = None
+        self.over_reply = self.user_spoke = False
+        self.vad = EnergyVAD(rate=RATE, hangover_ms=HANGOVER_MS, noise_db=self.vad.noise_db)
+
     def feed_audio(self, payload: bytes):
         if not self.active():
             return
         s = self.session
+        self.reply_heard(len(payload) // 2)
         self.vad.hangover_ms = ANSWER_HANGOVER_MS if s.asking else HANGOVER_MS
         events = self.vad.feed(payload, emit_speech=False)
         if not events and self.early:
@@ -213,7 +257,8 @@ class HandsFree:
         for event in events:
             if event.kind == "start":
                 self.busy, self.question = s.turn_busy(), s.asking
-                if not self.busy and not self.question:
+                self.over_reply, self.user_spoke = self.replying, False
+                if not self.busy and not self.question and not self.replying:
                     s.prime_planner()  # someone began to talk: the request can find its turn open
                 if self.use_early and (self.job is None or self.job.done()):
                     # Use the quiet tail to decode locally. EarlyTranscriber throws
@@ -228,7 +273,10 @@ class HandsFree:
                     continue
                 if early:
                     early.feed(payload, event.pcm)
-                phrase = Phrase(event.pcm, self.busy or s.turn_busy(), self.question, early)
+                phrase = Phrase(
+                    event.pcm, self.busy or s.turn_busy(), self.question, early, self.over_reply, self.user_spoke
+                )
+                self.over_reply = self.user_spoke = False
                 if self.job is None or self.job.done():
                     self.decoding = early
                     self.job = asyncio.create_task(self.recognize(phrase))
@@ -374,6 +422,11 @@ class HandsFree:
             heard = await self.recognizer.transcribe(phrase.pcm, RATE)
         wait = (time.perf_counter() - began) * 1000
         note(f"{len(phrase.pcm) / 2 / RATE:.1f} s of sound, {wait:.0f} ms after end of speech")
+        if phrase.over_reply and not is_stop(command(heard)):
+            note("not acted on: heard while a reply was read aloud")
+            if phrase.user_spoke and command(heard) and self.active():
+                await self.notice("I was still talking. Please say that again.")
+            return ""
         return heard
 
     async def recognize(self, phrase: Phrase):
@@ -441,6 +494,7 @@ class HandsFree:
             if early:
                 early.cancel()
         self.early = self.decoding = self.pending = None
+        self.over_reply = self.user_spoke = False
         self.vad = EnergyVAD(rate=RATE, hangover_ms=HANGOVER_MS)
         if self.job and self.job is not asyncio.current_task() and not self.job.done():
             self.job.cancel()
