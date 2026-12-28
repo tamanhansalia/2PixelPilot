@@ -74,6 +74,19 @@ enum DrawMetrics {
         return CGSize(width: answerWidth, height: min(answerMaxHeight, t.height + 60 + 8 * CGFloat(text.filter { $0 == "\n" }.count)))
     }
 
+    /// Where every card sits, in global points. Answers without a target share
+    /// the top-right corner; `frames` gives the real height of one already laid out.
+    static func cardRects(_ items: [DrawItem], bounds: CGRect, pointer: CGPoint, frames: [String: CGRect] = [:]) -> [String: CGRect] {
+        var out: [String: CGRect] = [:]
+        for it in items where it.isCard && !it.inCorner { out[it.id] = cardRect(for: it, bounds: bounds, pointer: pointer) }
+        let corner = items.filter(\.inCorner)
+        let sizes = corner.map { it in
+            CGSize(width: answerWidth, height: frames[it.id]?.height ?? answerEstimate(it.spec.text ?? "").height)
+        }
+        for (it, r) in zip(corner, OverlayGeometry.stackCards(sizes, in: bounds)) { out[it.id] = r }
+        return out
+    }
+
     /// Where a card or the answer sits, in global points.
     static func cardRect(for item: DrawItem, bounds: CGRect, pointer: CGPoint) -> CGRect {
         let text = item.spec.text ?? ""
@@ -175,11 +188,15 @@ struct DrawLayerContent: View {
     let bounds: CGRect
     var hover: String?
     var pointer: CGPoint = .zero
+    /// Cards as last laid out: the next answer goes under the real one.
+    var cardFrames: [String: CGRect] = [:]
     var reduceMotion = Theme.Motion.reduce
     var onDismiss: (String) -> Void = { _ in }
+    var onPin: (String, Bool) -> Void = { _, _ in }
     var onCardFrame: (String, CGRect) -> Void = { _, _ in }
 
     var body: some View {
+        let rects = DrawMetrics.cardRects(items, bounds: bounds, pointer: pointer, frames: cardFrames)
         ZStack(alignment: .topLeading) {
             Color.clear
             Canvas { ctx, _ in
@@ -188,18 +205,17 @@ struct DrawLayerContent: View {
                     DrawRenderer.draw(item, in: &ctx, time: time, bounds: bounds, hover: hover == item.id, reduce: reduceMotion)
                 }
                 for item in items where item.isCard && (item.spec.element != nil || !item.spec.nums.isEmpty) {
-                    DrawRenderer.connector(item, card: DrawMetrics.cardRect(for: item, bounds: bounds, pointer: pointer),
-                                           in: &ctx, time: time)
+                    DrawRenderer.connector(item, card: rects[item.id] ?? .zero, in: &ctx, time: time)
                 }
             }
             .allowsHitTesting(false)
             ForEach(items.filter(\.isCard)) { item in
-                let r = DrawMetrics.cardRect(for: item, bounds: bounds, pointer: pointer)
+                let r = rects[item.id] ?? .zero
                 let k = item.progress(at: time, reduceMotion: reduceMotion)
                 Group {
                     if item.spec.shape == .answer {
-                        AnswerCard(text: item.spec.text ?? "", icon: item.spec.icon, accent: item.color,
-                                   onClose: { onDismiss(item.id) })
+                        AnswerCard(text: item.spec.text ?? "", icon: item.spec.icon, accent: item.color, pinned: item.stays,
+                                   onPin: { onPin(item.id, !item.stays) }, onClose: { onDismiss(item.id) })
                     } else {
                         NoteCard(text: item.spec.text ?? "", icon: item.spec.icon, accent: item.color)
                             .frame(width: r.width, alignment: .leading)
@@ -207,8 +223,10 @@ struct DrawLayerContent: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .background(GeometryReader { g in
-                    Color.clear.onAppear { onCardFrame(item.id, g.frame(in: .named("draw")).offsetBy(dx: bounds.minX, dy: bounds.minY)) }
-                        .onChange(of: g.size) { _ in onCardFrame(item.id, g.frame(in: .named("draw")).offsetBy(dx: bounds.minX, dy: bounds.minY)) }
+                    // Its place too, not only its size: a card moves up when the one over it closes.
+                    let f = g.frame(in: .named("draw")).offsetBy(dx: bounds.minX, dy: bounds.minY)
+                    Color.clear.onAppear { onCardFrame(item.id, f) }
+                        .onChange(of: f) { now in onCardFrame(item.id, now) }
                 })
                 .opacity(item.opacity(at: time))
                 .scaleEffect(reduceMotion ? 1 : 0.96 + 0.04 * k, anchor: .topLeading)
@@ -378,6 +396,8 @@ struct CardButton: View {
     let title: String?
     let symbol: String
     let help: String
+    /// Switched on (the pin): filled in, not only another symbol.
+    var on = false
     let action: () -> Void
     @ViewState private var hover = false
 
@@ -386,10 +406,10 @@ struct CardButton: View {
             Image(systemName: symbol).font(.system(size: 10, weight: .bold))
             if let title { Text(title).font(Theme.Typography.caption) }
         }
-        .foregroundStyle(Theme.Palette.ink2)
+        .foregroundStyle(on ? Theme.Palette.surface : Theme.Palette.ink2)
         .padding(.horizontal, title == nil ? 6 : 8)
         .frame(height: 22)
-        .background(Capsule().fill(Theme.Palette.ink.opacity(hover ? 0.12 : 0.06)))
+        .background(Capsule().fill(Theme.Palette.ink.opacity(on ? 0.8 : hover ? 0.12 : 0.06)))
         .contentShape(Capsule())
         .onHover { hover = $0 }
         .onTapGesture(perform: action)
@@ -429,11 +449,14 @@ struct NoteCard: View {
 }
 
 /// The written answer: headings, steps, lists and code; scrolls when long;
-/// Copy and close at the top. A click on the card dismisses it.
+/// Copy, the pin and close at the top. It closes by itself once there was time
+/// to read it (AnswerTime), or on a click; pinned, only its close button does.
 struct AnswerCard: View {
     let text: String
     let icon: String?
     let accent: Color
+    var pinned = false
+    var onPin: () -> Void = {}
     var onClose: () -> Void = {}
     @ViewState private var copied = false
 
@@ -449,6 +472,8 @@ struct AnswerCard: View {
                     NSPasteboard.general.setString(AnswerBlock.plain(text), forType: .string)
                     copied = true
                 }
+                CardButton(title: nil, symbol: pinned ? "pin.fill" : "pin",
+                           help: pinned ? "Unpin: the answer closes by itself again" : "Pin: keep this answer open", on: pinned, action: onPin)
                 CardButton(title: nil, symbol: "xmark", help: "Dismiss the answer (Esc)", action: onClose)
             }
             .padding(.horizontal, 14)
@@ -463,7 +488,7 @@ struct AnswerCard: View {
         .frame(width: DrawMetrics.answerWidth, alignment: .leading)
         .floatingSurface(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture(perform: onClose)
+        .onTapGesture { if !pinned { onClose() } }
         // Belt and braces with attributed(): no URL ever opens from the card.
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .accessibilityElement(children: .contain)

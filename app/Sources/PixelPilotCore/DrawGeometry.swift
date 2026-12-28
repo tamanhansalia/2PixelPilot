@@ -277,6 +277,23 @@ public enum DrawWords {
 
 // MARK: - The board: every drawing on screen, with its limits
 
+/// How long a written answer stays on screen by itself: long enough to read
+/// it, by its length.
+public enum AnswerTime {
+    public static let shortest = 8.0, longest = 30.0
+    /// What is left at least once the pointer went off it, or it has been read aloud.
+    public static let after = 3.0
+    /// An answer is not held longer than this for a voice that never ends.
+    public static let longestAloud = 90.0
+
+    public static func life(_ text: String) -> Double {
+        // Words as the system counts them: Japanese or Chinese has no spaces to count.
+        var words = 0
+        text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in words += 1 }
+        return min(longest, max(shortest, 4 + 0.3 * Double(words)))
+    }
+}
+
 public struct DrawItem: Identifiable, Equatable, Sendable {
     public var id: String
     public var spec: DrawSpec
@@ -290,19 +307,31 @@ public struct DrawItem: Identifiable, Equatable, Sendable {
     public var window: UInt32?
     /// Follows an accessibility element (the client re-reads its frame).
     public var onElement = false
+    /// The user pinned this answer: only the user takes it off the screen.
+    public var pinned = false
+    /// The request an answer belongs to: the answers of one request show together.
+    public var request: String?
     public var name: String? { spec.id }
     public var keep: Bool { until == .infinity }
+    public var isAnswer: Bool { spec.shape == .answer }
+    /// Kept open by the user's pin or the model's `keep`: the next answer leaves it there.
+    public var stays: Bool { pinned || spec.keep }
+    /// An answer in the corner of the display, not beside something on screen.
+    public var inCorner: Bool { isAnswer && spec.nums.isEmpty && spec.element == nil }
 
-    public init(id: String = UUID().uuidString, spec: DrawSpec, place: DrawPlacement, start: Double, life: Double = DrawLimits.life,
-                drawTime: Double = 0.45, window: UInt32? = nil, onElement: Bool = false) {
+    /// `life`: nil is the usual time (an answer's goes by its length).
+    public init(id: String = UUID().uuidString, spec: DrawSpec, place: DrawPlacement, start: Double, life: Double? = nil,
+                drawTime: Double = 0.45, window: UInt32? = nil, onElement: Bool = false, request: String? = nil) {
         self.id = id
         self.spec = spec
         self.place = place
         self.start = start
-        self.until = spec.keep || spec.shape == .answer ? .infinity : start + drawTime + life
+        let life = life ?? (spec.shape == .answer ? AnswerTime.life(spec.text ?? "") : DrawLimits.life)
+        self.until = spec.keep ? .infinity : start + drawTime + life
         self.drawTime = drawTime
         self.window = window
         self.onElement = onElement
+        self.request = request
     }
 
     public static let fadeIn = 0.15, fadeOut = 0.8
@@ -332,43 +361,89 @@ public struct DrawBoard: Equatable, Sendable {
     public private(set) var items: [DrawItem] = []
     public var maxOnScreen = DrawLimits.maxOnScreen
     public var maxKept = DrawLimits.maxKept
+    /// Settings: answers stay until the user closes them, instead of closing by themselves.
+    public private(set) var answersStay = false
 
     public init() {}
 
-    public var kept: Int { items.filter(\.keep).count }
+    /// Kept drawings, which have a limit. Answers do not count: a new one takes the old one's place.
+    public var kept: Int { items.filter { $0.keep && !$0.isAnswer }.count }
 
     /// Add (or replace the drawing with the same @id). Returns the ids of
-    /// drawings it pushed out (the oldest ones not kept).
+    /// drawings it pushed out: the answer to an earlier request, and the
+    /// oldest ones not kept when the screen is full.
     @discardableResult
-    public mutating func add(_ item: DrawItem) throws -> [String] {
+    public mutating func add(_ new: DrawItem) throws -> [String] {
+        var item = new
+        if item.isAnswer, answersStay { item.until = .infinity }
         if let name = item.name, let i = items.firstIndex(where: { $0.name == name }) {
-            let wasKept = items[i].keep
-            if item.keep && !wasKept && kept >= maxKept { throw DrawError.limit("draw_limit: at most \(maxKept) kept drawings") }
+            let old = items[i]
+            if item.keep, !item.isAnswer, !old.keep || old.isAnswer, kept >= maxKept {
+                throw DrawError.limit("draw_limit: at most \(maxKept) kept drawings")
+            }
+            if item.isAnswer, old.pinned { (item.pinned, item.until) = (true, .infinity) }  // new words in the card the user pinned
             items[i] = item
             return []
         }
-        if item.keep && kept >= maxKept { throw DrawError.limit("draw_limit: at most \(maxKept) kept drawings; erase some first") }
+        if item.keep, !item.isAnswer, kept >= maxKept {
+            throw DrawError.limit("draw_limit: at most \(maxKept) kept drawings; erase some first")
+        }
         var evicted: [String] = []
-        while items.count >= maxOnScreen {
-            guard let i = items.firstIndex(where: { !$0.keep }) else {
+        var left = items
+        if item.isAnswer {
+            // One answer at a time: this one takes the place of the last
+            // request's. The one before it in the same request stays beside it.
+            let beside = left.last { $0.isAnswer && !$0.stays && $0.request != nil && $0.request == item.request }?.id
+            evicted = left.filter { $0.isAnswer && !$0.stays && $0.id != beside }.map(\.id)
+            left.removeAll { evicted.contains($0.id) }
+        }
+        while left.count >= maxOnScreen {
+            // An answer is the last to go: ink around it must not push it out.
+            guard let i = left.firstIndex(where: { !$0.keep && !$0.isAnswer }) ?? left.firstIndex(where: { !$0.keep }) else {
                 throw DrawError.limit("draw_limit: \(maxOnScreen) drawings on screen; clear first")
             }
-            evicted.append(items.remove(at: i).id)
+            evicted.append(left.remove(at: i).id)
         }
-        items.append(item)
+        items = left + [item]
         return evicted
+    }
+
+    // MARK: answers
+
+    /// The pin on an answer. Unpinned, it gets its reading time again.
+    public mutating func setPinned(id: String, _ on: Bool, at t: Double) {
+        guard let i = items.firstIndex(where: { $0.id == id && $0.isAnswer }) else { return }
+        items[i].pinned = on
+        if !on { items[i].spec.keep = false }
+        items[i].until = on || answersStay ? .infinity : t + AnswerTime.life(items[i].spec.text ?? "")
+    }
+
+    /// Settings changed: the answers on screen follow at once.
+    public mutating func setAnswersStay(_ on: Bool, at t: Double) {
+        answersStay = on
+        for i in items.indices where items[i].isAnswer && !items[i].stays {
+            items[i].until = on ? .infinity : t + AnswerTime.life(items[i].spec.text ?? "")
+        }
+    }
+
+    /// The user is still on these answers (`reading`): their time stood still
+    /// for the last `dt` seconds, and a moment is left when they stop.
+    public mutating func hold(at t: Double, for dt: Double, where reading: (DrawItem) -> Bool) {
+        for i in items.indices where items[i].isAnswer && !items[i].keep && reading(items[i]) {
+            items[i].until = max(items[i].until + max(0, dt), t + AnswerTime.after)
+        }
     }
 
     @discardableResult
     public mutating func erase(name: String) -> DrawItem? {
-        guard let i = items.firstIndex(where: { $0.name == name }) else { return nil }
+        guard let i = items.firstIndex(where: { $0.name == name && !$0.pinned }) else { return nil }
         return items.remove(at: i)
     }
 
-    /// The eraser: every drawing whose bounds touch `rect` goes.
+    /// The eraser: every drawing whose bounds touch `rect` goes, but for an answer the user pinned.
     @discardableResult
     public mutating func erase(touching rect: CGRect) -> [DrawItem] {
-        let hit = items.filter { $0.place.rect.insetBy(dx: -2, dy: -2).intersects(rect) || rect.contains($0.place.anchor) }
+        let hit = items.filter { !$0.pinned }.filter { $0.place.rect.insetBy(dx: -2, dy: -2).intersects(rect) || rect.contains($0.place.anchor) }
         items.removeAll { i in hit.contains { $0.id == i.id } }
         return hit
     }
@@ -387,11 +462,12 @@ public struct DrawBoard: Equatable, Sendable {
         return hit
     }
 
+    /// Everything goes. `sparingPinned`: the model's own `clear` leaves the answers the user pinned.
     @discardableResult
-    public mutating func clear() -> Int {
-        let n = items.count
-        items.removeAll()
-        return n
+    public mutating func clear(sparingPinned: Bool = false) -> [DrawItem] {
+        let gone = sparingPinned ? items.filter { !$0.pinned } : items
+        items = sparingPinned ? items.filter(\.pinned) : []
+        return gone
     }
 
     public mutating func expire(at t: Double) {
@@ -478,6 +554,26 @@ public enum OverlayGeometry {
         r.origin.x = min(max(r.minX, area.minX), area.maxX - size.width)
         r.origin.y = min(max(r.minY, area.minY), max(area.minY, area.maxY - size.height))
         return r
+    }
+
+    /// Answers that share the top-right corner, oldest first: the next one
+    /// goes under the last, and starts a column to the left when the display ends.
+    public static func stackCards(_ sizes: [CGSize], in bounds: CGRect, margin: Double = 16, topInset: Double = 40,
+                                  gap: Double = 10) -> [CGRect] {
+        var out: [CGRect] = []
+        var right = bounds.maxX - margin, top = bounds.minY + topInset
+        for size in sizes {
+            if let last = out.last, top + size.height > bounds.maxY - margin {
+                right = last.minX - gap
+                top = bounds.minY + topInset
+            }
+            var r = placeCard(size: size, near: nil, pointer: .zero, in: bounds, margin: margin, topInset: topInset)
+            r.origin.x = max(bounds.minX + margin, right - size.width)
+            r.origin.y = top
+            out.append(r)
+            top = r.maxY + gap
+        }
+        return out
     }
 }
 

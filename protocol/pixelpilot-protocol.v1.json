@@ -48,7 +48,7 @@
     "options": {
       "@id": "1-24 of [A-Za-z0-9_-]; a later line with the same id replaces the drawing, erase @id removes it",
       "color": "color=NAME or color=#RRGGBB[AA]; names: red orange yellow green mint teal cyan blue indigo purple pink brown gray white black (a bare name works too)",
-      "keep": "stays until erased, cleared or dismissed; otherwise a drawing fades after about 6 s",
+      "keep": "stays until erased, cleared or dismissed; otherwise a drawing fades after about 6 s, and an answer after 8 to 30 s by its length (the Mac app)",
       "icon": "icon=NAME, an SF Symbol name on label, card, step and answer (other clients may show none)",
       "width": "width=1..24 points (lines, arrows, outlines, ink)",
       "speed": "speed=slow|normal|fast or 50..4000 points per second (pen, marker, stroke)",
@@ -58,7 +58,7 @@
       "brain": "at most 12 draw lines per model turn, 24 per 10 s, 8 kept drawings, 2 answer cards per turn; over a limit the line is refused with feedback and the run goes on",
       "client": "at most 24 drawings on screen (the oldest one not kept fades first) and 8 kept (draw_limit); never over a secure text field (draw_secure_field: only the field's frame is read, never its value); drawing turned off by the user (draw_paused)"
     },
-    "user": "One Esc clears every drawing (draw.event cleared); Esc twice still stops everything. A click on a drawing's outline, label or close button dismisses it; its context menu erases it or every drawing in its window. Drawings on a window or element follow it when it moves (draw.event moved).",
+    "user": "One Esc clears every drawing (draw.event cleared); Esc twice still stops everything. A click on a drawing's outline, label or close button dismisses it; its context menu erases it or every drawing in its window. Drawings on a window or element follow it when it moves (draw.event moved). On the Mac an answer waits while the pointer is on it or it is read aloud; one the user pinned stays through the model's clear and erase; the next request's answer takes the place of one not pinned.",
     "x-todo": {
       "windows": "TODO: not implemented; the Windows client does not send draw, so it only gets point and the v1 lines (which it acknowledges as no input).",
       "linux": "TODO: not implemented; same as Windows."

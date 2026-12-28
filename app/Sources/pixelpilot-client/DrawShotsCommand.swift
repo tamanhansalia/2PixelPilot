@@ -49,6 +49,13 @@ enum DrawShotsCommand {
         return DrawItem(spec: spec, place: place, start: start, drawTime: time, onElement: element != nil)
     }
 
+    /// An answer with its pin on.
+    static func pinned(_ it: DrawItem) -> DrawItem {
+        var it = it
+        (it.pinned, it.until) = (true, .infinity)
+        return it
+    }
+
     static func p(_ c: CGPoint) -> String { "\(Int(c.x)) \(Int(c.y))" }
 
     static let longAnswer = [
@@ -95,6 +102,8 @@ enum DrawShotsCommand {
             ("answer-short", .init(items: [item(#"answer "The **Search** button is right of the field. Type a name, then click it.""#)])),
             ("answer-long", .init(items: [item("answer #2 \"\(longAnswer)\"", element: s),
                                           item(#"step 1 #1"#, element: f), item(#"step 2 #2"#, element: s)])),
+            ("answer-pinned", .init(items: [pinned(item(#"answer "The meeting is at **3 pm** in room 4. Bring the signed form.""#)),
+                                            item(#"answer "Three invoices match. The newest is from 12 December.""#)])),
             ("draw-on", .init(items: [item(#"box #2 "Click Search""#, element: s), item(#"arrow #1 "Type here""#, element: f)], time: 0.2)),
             ("hover-close", .init(items: [item(#"box #2 "Click Search" @search"#, element: s)], hover: nil)),
             ("all-dark", .init(items: [item(#"step 1 #1 "Type the name""#, element: f), item(#"box #2 "Search""#, element: s),

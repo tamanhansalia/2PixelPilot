@@ -192,10 +192,15 @@ public final class ClientSession {
     /// counts Live alone. Read on the main thread, where brain events land.
     public var microphoneOpen: (() -> Bool)?
     lazy var voice: VoicePlayer = {
+        voiceMade = true
         let v = VoicePlayer()
         v.onLog = { [weak self] line in DispatchQueue.main.async { self?.events.log(line) } }
         return v
     }()
+    /// Live has spoken: asking `voice` before would make the player for nothing.
+    private var voiceMade = false
+    /// The task that runs: its answers show together, the next task's take their place.
+    var taskID: String?
     var lastState: ClientState?
     var lastFocus: (role: String, title: String, context: String)?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
@@ -402,6 +407,10 @@ public final class ClientSession {
         }
         overlay?.model.onConfirmAuto = { [weak self] id in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: true, auto: true))
+        }
+        overlay?.drawing.store.isReadingAloud = { [weak self] in
+            guard let self else { return false }
+            return self.speaker?.isSpeaking == true || (self.voiceMade && self.voice.isPlaying)
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
             guard let self, !self.stopped else { return }
@@ -1251,6 +1260,7 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if t.state == "active" { taskID = t.task_id }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -1507,7 +1517,7 @@ public final class ClientSession {
                     if spec.shape.isInk { start += o.model.trace(place.points, duration: drawTime) }
                 }
                 let item = DrawItem(spec: spec, place: place, start: start, drawTime: drawTime, window: win?.id,
-                                    onElement: element != nil)
+                                    onElement: element != nil, request: spec.shape == .answer ? self.taskID : nil)
                 do {
                     try store.add(item, element: element?.node)
                 } catch DrawError.limit(let why) {

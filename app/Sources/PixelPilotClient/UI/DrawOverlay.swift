@@ -16,6 +16,13 @@ public final class DrawingStore: ObservableObject {
     var elements: [String: AXNode] = [:]
     /// What the brain should hear: cleared, dismissed, moved, paused.
     public var onEvent: ((DrawEvent) -> Void)?
+    /// The last written answer, kept after its card has closed.
+    public private(set) var lastAnswer: String?
+    public var onAnswer: ((String) -> Void)?
+    /// A reply is being read aloud (ClientSession).
+    var isReadingAloud: () -> Bool = { false }
+    /// VoiceOver reads a card at its own pace: no answer closes by itself under it.
+    var isVoiceOverOn: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
 
     public init() {}
 
@@ -27,7 +34,71 @@ public final class DrawingStore: ObservableObject {
         let evicted = try board.add(item)
         for id in evicted { forget(id) }
         if let element { elements[item.id] = element }
+        if item.isAnswer { remember(item) }
         now = BuddyModel.now
+    }
+
+    // MARK: answers
+
+    /// The words of the last request's answers (they show together, two at most).
+    private var lastWords: [String] = []
+    private var lastRequest: String?
+
+    private func remember(_ item: DrawItem) {
+        guard let text = item.spec.text, !text.isEmpty else { return }
+        let same = item.request != nil && item.request == lastRequest
+        lastWords = (same ? lastWords.suffix(1) : []) + [text]
+        lastRequest = item.request
+        let all = lastWords.joined(separator: "\n\n")
+        lastAnswer = all
+        onAnswer?(all)
+    }
+
+    /// The last answer again, as a card with its full reading time.
+    public func showLastAnswer(at pointer: CGPoint = Displays.pointer, now t: Double = BuddyModel.now) {
+        guard let text = lastAnswer, !paused,
+              !board.items.contains(where: { $0.stays && $0.spec.text == text }) else { return }
+        let item = DrawItem(spec: DrawSpec(shape: .answer, text: text),
+                            place: DrawPlacement(rect: CGRect(origin: pointer, size: .zero), anchor: pointer), start: t)
+        guard let evicted = try? board.add(item) else { return }
+        evicted.forEach { forget($0) }
+        now = t
+    }
+
+    /// The pin on an answer card. An answer the model kept frees its place there once it is unpinned.
+    public func setPinned(id: String, _ on: Bool, at t: Double = BuddyModel.now) {
+        guard let it = board.items.first(where: { $0.id == id }) else { return }
+        board.setPinned(id: id, on, at: t)
+        if !on, it.spec.keep { onEvent?(DrawEvent(kind: .dismissed, ids: it.name.map { [$0] } ?? [], byUser: true)) }
+    }
+
+    /// Settings: answers stay until closed, or close by themselves.
+    public func setAnswersStay(_ on: Bool, at t: Double = BuddyModel.now) { board.setAnswersStay(on, at: t) }
+
+    /// The card under the pointer.
+    private var over: String?
+    private var pointer: CGPoint?
+    private var pointerMoved = -Double.infinity
+
+    /// Where the pointer is, and the card under it.
+    func track(pointer p: CGPoint, over id: String?, at t: Double) {
+        if p != pointer { (pointer, pointerMoved) = (p, t) }
+        over = id
+    }
+
+    /// Asked four times a second at most: the voice and VoiceOver.
+    private var listenedAt = -Double.infinity
+    private var aloud = false, voiceOver = false
+
+    /// Answers someone is still on do not close: the pointer is on the card
+    /// (it went there, or moved on it: one that lay there before the card
+    /// came does not count), a voice reads the reply, or VoiceOver is on.
+    private func holdAnswers(at t: Double) {
+        guard board.items.contains(where: { $0.isAnswer && !$0.keep }) else { return }
+        if t - listenedAt > 0.25 || t < listenedAt { (listenedAt, aloud, voiceOver) = (t, isReadingAloud(), isVoiceOverOn()) }
+        board.hold(at: t, for: t - now) { it in
+            voiceOver || (it.id == over && pointerMoved > it.start) || (aloud && t < it.start + AnswerTime.longestAloud)
+        }
     }
 
     func forget(_ id: String) {
@@ -54,14 +125,14 @@ public final class DrawingStore: ObservableObject {
     }
 
     /// `clear` (the model) or Esc and the menu (the user, who the brain hears about).
-    public func clear(byUser: Bool) {
-        let names = board.items.compactMap(\.name)
-        guard board.clear() > 0 else { return }
-        elements.removeAll()
-        cardFrames.removeAll()
-        lastMoved.removeAll()
-        hover = nil
-        if byUser { onEvent?(DrawEvent(kind: .cleared, ids: names, byUser: true)) }
+    /// The model's own `clear` leaves an answer the user pinned.
+    public func clear(byUser: Bool) { clear(sparingPinned: !byUser, tells: byUser) }
+
+    private func clear(sparingPinned: Bool, tells: Bool) {
+        let gone = board.clear(sparingPinned: sparingPinned)
+        guard !gone.isEmpty else { return }
+        gone.forEach { forget($0.id) }
+        if tells { onEvent?(DrawEvent(kind: .cleared, ids: gone.compactMap(\.name), byUser: true)) }
     }
 
     /// A click on a drawing, its close button or "Erase this drawing".
@@ -82,7 +153,7 @@ public final class DrawingStore: ObservableObject {
     public func setPaused(_ on: Bool) {
         guard on != paused else { return }
         paused = on
-        if on { clear(byUser: false) }
+        if on { clear(sparingPinned: false, tells: false) }
         onEvent?(DrawEvent(kind: on ? .paused : .resumed, byUser: true))
     }
 
@@ -123,6 +194,7 @@ public final class DrawingStore: ObservableObject {
     func tick(_ t: Double) {
         settleMoves(at: t)
         guard !board.items.isEmpty else { return }
+        holdAnswers(at: t)
         let before = board.items.count
         board.expire(at: t)
         if board.items.count != before {
@@ -310,6 +382,7 @@ public final class DrawOverlayController {
                                                         time: t, bounds: bounds(for:))
         let hover: String? = { if case .shape(let i)? = hit { return i }; if case .close(let i)? = hit { return i }; return nil }()
         if hover != store.hover { store.hover = hover }
+        store.track(pointer: pointer, over: { if case .card(let i)? = hit { return i }; return nil }(), at: t)
         let interactive = hit != nil
         for p in panels {
             let on = interactive && OverlayGeometry.frame(of: p.display).contains(pointer)
@@ -452,8 +525,9 @@ struct DrawLayerView: View {
 
     var body: some View {
         DrawLayerContent(items: store.items.filter { touches($0) }, time: store.now, bounds: bounds, hover: store.hover,
-                         pointer: Displays.pointer,
+                         pointer: Displays.pointer, cardFrames: store.cardFrames,
                          onDismiss: { [weak store] id in store?.dismiss(id: id) },
+                         onPin: { [weak store] id, on in store?.setPinned(id: id, on) },
                          onCardFrame: { [weak store] id, r in store?.cardFrames[id] = r })
     }
 

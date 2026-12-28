@@ -166,7 +166,7 @@ import Testing
         try b.add(item(id: "d", at: 0))
         b.expire(at: 0.45 + DrawLimits.life + 0.9)
         #expect(b.items.map(\.name) == ["a"])  // d faded out; a is kept
-        #expect(b.clear() > 0 && b.items.isEmpty)
+        #expect(!b.clear().isEmpty && b.items.isEmpty)
     }
 
     @Test func fadeAndDrawOn() {
@@ -177,7 +177,7 @@ import Testing
         #expect(it.progress(at: 10, reduceMotion: true) == 1)  // Reduce Motion: drawn at once
         let kept = item(keep: true)
         #expect(kept.keep && kept.opacity(at: 1e6) == 1)
-        #expect(item(.answer).keep)  // the answer stays until dismissed
+        #expect(!item(.answer).keep && item(.answer, keep: true).keep)  // an answer closes by itself, unless kept
     }
 }
 
