@@ -200,9 +200,9 @@ pixelpilot memory remove 4                                               # or: p
 
 ## Hands-free Drive with a ChatGPT plan
 
-Select **ChatGPT plan**, sign in to Codex and enable **Drive**. Under **Settings > Voice**, download an on-device speech model such as Parakeet v3. In the command box, turn on **Hands-free**. This requires the local brain started by the Mac app and microphone permission. No Gemini or OpenAI voice API key is needed.
+Select **ChatGPT plan**, sign in to Codex and enable **Drive**. Under **Settings > Voice**, download an on-device speech model such as Parakeet v3. Then click 2PixelPilot in the **Dock**: a small pill flies out of the icon and Hands-free starts. This requires the local brain started by the Mac app and microphone permission. No Gemini or OpenAI voice API key is needed.
 
-Say **“read the title of this window”** and pause. No wake word is needed. You can still start with **“Pilot”**. Say **“stop”**, use **Stop** or press **Esc twice** to stop the task and close the microphone. Switching off Hands-free, leaving Drive or disconnecting also ends listening.
+Say **“read the title of this window”** and pause. No wake word is needed. You can still start with **“Pilot”**. Say **“stop”**, use **Stop** or press **Esc twice** to stop the task and close the microphone. Closing the pill (**×** or Esc) stops listening too, and it flies back to the Dock. Leaving Drive or disconnecting also ends listening. Right-click the pill for the mode, Hands-free and History.
 
 - While Drive is working, it holds one follow-up on this Mac for 45 seconds. A newer request replaces it. When ready, say **“run next”** to submit it against the current screen or **“discard next”** to clear it. Held requests never run automatically.
 - During a confirmation, answer **“yes”** or **“no”** before the countdown ends. Wait until the question closes before giving another request. Sensitive actions such as payments require a click to approve.
