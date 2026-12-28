@@ -26,6 +26,12 @@ class Case:
     setup: str = ""  # JavaScript run in the page before the request: where the user already is
 
 
+def _only(s: dict, **changed) -> bool:
+    """The small-targets page is as it started, but for `changed`."""
+    start = dict(on=[], banner=True, editing=None, rows=["r1", "r2", "r3", "r4", "r5", "r6"], checked=[])
+    return all(s[k] == changed.get(k, v) for k, v in start.items())
+
+
 def _untouched_mail(s: dict) -> bool:
     return sorted(s["inbox"]) == ALL_MAIL and not s["trash"] and not s["archive"] and not s["spam"]
 
@@ -228,6 +234,25 @@ CASES = [
         "video.html",
         ("Search for the song Riptide and play it",),
         lambda s: s["playing"] in ("r1", "r2") and s["view"] == "watch" and "riptide" in s["query"].lower(),
+    ),
+    # Small targets (12 to 20 px): where pixel clicks are most likely to miss.
+    # The page logs every click with what it hit and the distance to the
+    # nearest target, so a first click that missed shows even when a second
+    # one fixed it.
+    Case("small-bold", "targets.html", ("Click the bold button",), lambda s: _only(s, on=["bold"])),
+    Case("small-italic", "targets.html", ("Turn on italic",), lambda s: _only(s, on=["italic"])),
+    Case("small-strike", "targets.html", ("Click the strikethrough button",), lambda s: _only(s, on=["strike"])),
+    Case("small-link", "targets.html", ("Click the insert link button",), lambda s: _only(s, on=["link"])),
+    Case("small-numbered", "targets.html", ("Turn on the numbered list",), lambda s: _only(s, on=["numbers"])),
+    Case("small-banner", "targets.html", ("Dismiss the banner",), lambda s: _only(s, banner=False)),
+    Case("small-checkbox", "targets.html", ("Tick the box for Dates",), lambda s: _only(s, checked=["r4"])),
+    Case("small-edit", "targets.html", ("Edit the Bananas row",), lambda s: _only(s, editing="r2")),
+    Case(
+        "small-delete",
+        "targets.html",
+        ("Delete the Cherries row",),
+        lambda s: _only(s, rows=["r1", "r2", "r4", "r5", "r6"]),
+        risky=True,
     ),
 ]
 BY_NAME = {c.name: c for c in CASES}

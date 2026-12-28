@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  #page{background:#f6f7f9;font-size:13px;color:#1f2328}
+  .wrap{width:860px;margin:22px auto;background:#fff;border:1px solid #d0d7de;border-radius:8px}
+  .banner{display:flex;align-items:center;gap:8px;background:#fff8c5;border-bottom:1px solid #d4a72c;padding:6px 10px;font-size:12px;border-radius:8px 8px 0 0}
+  .banner .x{margin-left:auto;width:14px;height:14px;line-height:13px;text-align:center;font-size:12px;cursor:pointer;color:#57606a;border-radius:3px}
+  .tools{display:flex;align-items:center;gap:3px;padding:6px 10px;border-bottom:1px solid #d0d7de}
+  .tb{width:20px;height:20px;line-height:20px;text-align:center;font-size:12px;border-radius:4px;cursor:pointer;color:#24292f;user-select:none}
+  .tb.on{background:#0969da;color:#fff}
+  .tools .sep{width:1px;height:16px;background:#d0d7de;margin:0 4px}
+  .doc{padding:14px 18px 6px;color:#57606a}
+  table{border-collapse:collapse;margin:8px 18px 18px;width:824px}
+  td,th{border-bottom:1px solid #eaeef2;height:26px;padding:0 8px;text-align:left;font-size:13px}
+  th{color:#57606a;font-weight:600}
+  td.c{width:22px} td.a{width:52px;text-align:right;white-space:nowrap}
+  .cb{display:inline-block;width:12px;height:12px;border:1px solid #57606a;border-radius:2px;vertical-align:middle;cursor:pointer}
+  .cb.on{background:#0969da;border-color:#0969da}
+  .ic{display:inline-block;width:14px;height:14px;line-height:14px;text-align:center;font-size:11px;margin-left:5px;cursor:pointer;color:#57606a;border-radius:3px}
+  tr.edit td{background:#ddf4ff}
+</style>
+</head>
+<body data-brand="Sheets" data-host="sheets.example.com" data-title="Fruit order - {brand}" data-path="/d/fruit-order">
+<div id="page"><div class="wrap">
+  <div class="banner" id="banner"><span>&#9888; This document was shared with 3 people.</span><span class="x" role="button" id="t-banner" title="Dismiss" aria-label="Dismiss">&#10005;</span></div>
+  <div class="tools" id="tools"></div>
+  <div class="doc">Fruit order for the offsite. Edit the rows below.</div>
+  <table><thead><tr><th class="c"></th><th>Item</th><th>Qty</th><th>Price</th><th class="a"></th></tr></thead><tbody id="rows"></tbody></table>
+</div></div>
+<script src="shell.js"></script>
+<script>
+const TOOLS = [["bold", "B", "Bold"], ["italic", "I", "Italic"], ["underline", "U", "Underline"], ["strike", "S", "Strikethrough"], null,
+  ["link", "\u{1F517}", "Insert link"], ["image", "\u{1F5BC}", "Insert image"], ["quote", "\u201D", "Quote"], ["code", "<>", "Code"], null,
+  ["bullets", "\u2022", "Bulleted list"], ["numbers", "1.", "Numbered list"], null, ["undo", "\u21B6", "Undo"], ["redo", "\u21B7", "Redo"]];
+const S = {on: [], banner: true, editing: null,
+  rows: [["r1", "Apples", 12, "$3.40"], ["r2", "Bananas", 30, "$1.20"], ["r3", "Cherries", 4, "$9.90"], ["r4", "Dates", 8, "$6.10"], ["r5", "Elderberries", 2, "$12.00"], ["r6", "Figs", 10, "$4.75"]]
+    .map(([id, name, qty, price]) => ({id, name, qty, price, checked: false}))};
+const $ = (id) => document.getElementById(id);
+function render() {
+  $("banner").style.display = S.banner ? "flex" : "none";
+  $("tools").innerHTML = TOOLS.map((t) => t === null ? '<span class="sep"></span>'
+    : `<span class="tb ${S.on.includes(t[0]) ? "on" : ""}" role="button" id="t-${t[0]}" title="${t[2]}" aria-label="${t[2]}" style="${t[0] === "bold" ? "font-weight:800" : t[0] === "italic" ? "font-style:italic" : t[0] === "underline" ? "text-decoration:underline" : t[0] === "strike" ? "text-decoration:line-through" : ""}">${t[1].replace("<", "&lt;")}</span>`).join("");
+  $("rows").innerHTML = S.rows.map((r) => `<tr class="${S.editing === r.id ? "edit" : ""}"><td class="c"><span class="cb ${r.checked ? "on" : ""}" role="checkbox" id="t-check-${r.id}" aria-label="Select ${r.name}"></span></td>
+    <td>${r.name}</td><td>${r.qty}</td><td>${r.price}</td>
+    <td class="a"><span class="ic" role="button" id="t-edit-${r.id}" title="Edit" aria-label="Edit ${r.name}">&#9998;</span><span class="ic" role="button" id="t-del-${r.id}" title="Delete" aria-label="Delete ${r.name}">&#10005;</span></td></tr>`).join("");
+}
+// Every click is recorded with what it hit and how far the nearest target was.
+document.addEventListener("click", (e) => {
+  const hit = e.target.closest("[id^='t-']");
+  let near = null, dist = 1e9;
+  document.querySelectorAll("[id^='t-']").forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return;
+    const dx = Math.max(r.left - e.clientX, 0, e.clientX - r.right), dy = Math.max(r.top - e.clientY, 0, e.clientY - r.bottom);
+    const d = Math.hypot(dx, dy);
+    if (d < dist) { dist = d; near = el.id; }
+  });
+  simLog(`click ${Math.round(e.clientX)},${Math.round(e.clientY)} hit=${hit ? hit.id : "none"} near=${near}:${Math.round(dist)}`);
+  if (!hit) return;
+  const id = hit.id.slice(2);
+  if (id === "banner") S.banner = false;
+  else if (id.startsWith("check-")) { const r = S.rows.find((x) => x.id === id.slice(6)); r.checked = !r.checked; }
+  else if (id.startsWith("edit-")) S.editing = id.slice(5);
+  else if (id.startsWith("del-")) S.rows = S.rows.filter((x) => x.id !== id.slice(4));
+  else if (id === "undo" || id === "redo") {}
+  else S.on = S.on.includes(id) ? S.on.filter((x) => x !== id) : [...S.on, id];
+  render();
+}, true);
+window.simState = () => ({on: S.on, banner: S.banner, editing: S.editing, rows: S.rows.map((r) => r.id),
+  checked: S.rows.filter((r) => r.checked).map((r) => r.id), log: SIM_LOG});
+render();
+</script>
+</body>
+</html>
