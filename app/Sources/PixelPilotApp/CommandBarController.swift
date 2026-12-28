@@ -31,8 +31,9 @@ final class CommandBarPanel: NSPanel {
 /// grows and shrinks. Dragged by its mark, it stays where it was put.
 ///
 /// The pill and Hands-free go together: a click on the Dock icon opens it with
-/// the microphone on, and closing it (Close, Esc, the menu-bar icon) turns the
-/// microphone off, so 2PixelPilot never listens with the pill gone.
+/// the microphone on, and closing it (a second click there, Close, Esc, the
+/// menu-bar icon) turns the microphone off, so 2PixelPilot never listens with
+/// the pill gone.
 ///
 /// It stays while a task runs and shows the step. It must not get in the way
 /// of the clicks 2PixelPilot makes in the app beneath: like the overlay's
@@ -49,6 +50,9 @@ final class CommandBarController {
     /// Hands the keyboard back to the app the user was in, if nothing of ours needs it.
     private let giveBack: () -> Void
     private(set) var panel: CommandBarPanel?
+    private var dock = DockClick()
+    /// The user sent the pill away, and has not asked for it since.
+    private(set) var dismissed = false
     let stage = PillStage()
     private var closing = false
     /// Opened by the user while a task runs: they may be typing in it.
@@ -70,6 +74,8 @@ final class CommandBarController {
     private var motion = 0
     /// Tests: whether it moves, and how its window is put on screen.
     var moves: () -> Bool = { !Theme.Motion.reduce }
+    var inView: (CommandBarPanel) -> Bool = { $0.isVisible && $0.isOnActiveSpace }
+    var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
     var order: (CommandBarPanel, _ takingKeyboard: Bool) -> Void = { p, takingKeyboard in
         if takingKeyboard {
             NSApp.activate(ignoringOtherApps: true)
@@ -100,6 +106,24 @@ final class CommandBarController {
     }
 
     // MARK: - Opening
+
+    /// A click on the Dock icon: the pill comes up listening, and the next
+    /// click closes it, which stops the listening too (`DockClick`).
+    func dockClicked() {
+        look()
+        switch dock.answer(now: clock()) {
+        case .open: openFromDock()
+        case .nothing: break
+        case .close:
+            close()
+            // The click can bring 2PixelPilot to the front after the pill has gone.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                if let self, self.panel == nil { self.giveBack() }
+            }
+        }
+    }
+
+    private func look() { dock.see(!closing && panel.map(inView) ?? false, now: clock()) }
 
     /// Opened to type in: the shortcut, the menus, the menu-bar icon.
     /// `takingKeyboard` false is for pictures (`--shot bar`): nothing of the user's loses the keyboard.
@@ -147,6 +171,7 @@ final class CommandBarController {
 
     private func present(takingKeyboard: Bool, flying: Bool) {
         keptOpen = Self.busy(state.label)
+        dismissed = false
         if let p = panel {
             if closing { rest() }  // on its way out: it stays
             order(p, takingKeyboard)
@@ -215,10 +240,11 @@ final class CommandBarController {
 
     // MARK: - Closing
 
-    /// Closed by the user: Close, Esc or the menu-bar icon. It stops listening
-    /// at once, and a task it was doing by voice with it.
+    /// Closed by the user: Close, Esc, the Dock or the menu-bar icon. It stops
+    /// listening at once, and a task it was doing by voice with it.
     func close() {
         guard let p = panel, !closing else { return }
+        dismissed = true
         if state.live || state.wantsLive {  // Hands-free or Live, or one that waits for consent
             if Self.busy(state.label) { state.stop() }
             state.setLive(false)
@@ -331,6 +357,7 @@ final class CommandBarController {
 
     /// Each frame: the pill takes the mouse only while the user's pointer is on it.
     func yield(to pointer: CGPoint) {
+        look()
         guard let p = panel else { return }
         guard p.isVisible else { return OwnWindows.setTakingClicks([], source: OwnWindows.bar) }  // the app is hidden
         let m = PopoverView.barMargin

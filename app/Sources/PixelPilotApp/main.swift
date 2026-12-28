@@ -147,8 +147,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
                 self.state.connect()
                 // Opened by a click, as a click on the Dock icon later on: it listens.
-                // Not after a restart of its own (an update, a new permission).
-                if !atLogin, !LaunchReason.isRelaunch(), CommandBarController.enabled { self.commandBar.startHandsFree() }
+                // Not after a restart of its own (an update, a new permission), or once the pill was closed again.
+                if !atLogin, !LaunchReason.isRelaunch(), CommandBarController.enabled, !self.commandBar.dismissed {
+                    self.commandBar.startHandsFree()
+                }
             }
         }
     }
@@ -165,8 +167,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// A click on the Dock icon (or opening 2PixelPilot again from Finder or
     /// Spotlight) flies the command pill out of it and starts Hands-free, so
     /// it is reachable even when the menu-bar icon hides behind the notch.
+    /// The next one closes the pill and stops listening.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !state.onboarded { show("onboarding") } else { openFromDock() }
+        if !state.onboarded {
+            show("onboarding")
+        } else if CommandBarController.enabled {
+            commandBar.dockClicked()
+        } else {
+            openCommandBox()
+        }
         return false
     }
 

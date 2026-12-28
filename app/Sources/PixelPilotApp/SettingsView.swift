@@ -576,7 +576,7 @@ struct SettingsView: View {
             }
             if state.offersHandsFree {
                 Section {
-                    Text("\(state.picksLive ? "Right-click the pill and pick Hands-free" : "Click 2PixelPilot in the Dock") to start, and close the pill to stop. Speak without a wake word. What you say while Drive is busy runs by itself when the task ends. Say “stop” to cancel and close the mic.")
+                    Text("\(state.picksLive ? "Right-click the pill and pick Hands-free" : "Click 2PixelPilot in the Dock") to start. To stop, click the Dock icon again or close the pill. Speak without a wake word. What you say while Drive is busy runs by itself when the task ends. Say “stop” to cancel and close the mic.")
                 } header: {
                     Text("Hands-free Drive")
                 } footer: {
