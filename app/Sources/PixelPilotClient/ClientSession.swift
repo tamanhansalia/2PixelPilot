@@ -1620,7 +1620,12 @@ public final class ClientSession {
         // own frame: a screen that changed since is not a reason to fail it
         // (public #938).
         let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
-        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+        // A scroll presses no button: pixels that moved under it (a video, a
+        // blinking caret) are no reason to refuse it and wait for a new plan.
+        // Only a picture that now shows another display or area is.
+        let scrollsSamePlace: Bool = { if case .scroll = command { return mapping == latest } else { return false } }()
+        if !readsItsFrame, !scrollsSamePlace, let pt = command.point,
+           history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
