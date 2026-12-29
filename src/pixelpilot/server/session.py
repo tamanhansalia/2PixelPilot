@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import re
 import struct
 import sys
 import time
@@ -323,6 +324,20 @@ def acting_code(exc: AgentActing) -> str:
     agent_acting when another run holds it, acting_lock when the lock file
     cannot be opened."""
     return "acting_lock" if isinstance(exc, LockUnavailable) else "agent_acting"
+
+
+# "open Grok Bot application": the user said what it is.
+CALLED_AN_APP = re.compile(r"\b(app|application)\b[\s.!?]*$", re.I)
+
+
+def name_only(name: str) -> bool:
+    """A plain app, folder or site name: no link, mail address or path."""
+    return bool(name) and "://" not in name and "/" not in name and not name.lower().startswith(("~", "mailto:"))
+
+
+def open_missed(b) -> bool:
+    """The last line of `b` was an `open` of a name this computer does not have."""
+    return bool(b.timings) and str(b.timings[-1].extra.get("error") or "").split(":")[0] == "open_not_found"
 
 
 def failure_note(result, message: str) -> str:
@@ -2027,13 +2042,64 @@ class Session:
         that did not open, or a folder path, keeps the plain message. The
         name appears once, so the message fits the 300-character error."""
         name = intent.text
-        if intent.kind != "open" or not name or "://" in name or name.lower().startswith("mailto:"):
-            return None
-        if "/" in name or name.startswith("~"):
+        if intent.kind != "open" or not name_only(name):
             return None
         return (
             f"no app or folder is named “{name}”. For a website, say its address (“open example.com”); "
             "for anything else, say it in more words so the model plans it"
+        )
+
+    async def open_heard(self, t, intent, b, lines, decider):
+        """`open <name>` found nothing. Try what else the name can be, each
+        through the same gate, with no model: speech recognition writes
+        "Grogboat" for Grok Bot. Returns the last brain and its lines, and
+        the hint for the model when nothing here answered the name.
+
+        A well-known site of exactly that name first ("open GitHub" with only
+        GitHub Desktop installed), unless the user called it an app. Then the
+        installed app the client is sure was meant (`near`, by sound). Then
+        the whole of what was said, for an app called "... App"."""
+        name, app = intent.text, CALLED_AN_APP.search(t.title)
+        near = b.executor.near
+
+        async def attempt(other):
+            nonlocal b, lines, near
+            # A new brain: the refusal ended the last one's batch.
+            b = self.brain(decider=decider, model=NoModel())
+            lines = ["open " + quote(other)]
+            await b.raw(lines, untasked=False)
+            near = near or b.executor.near
+            return not open_missed(b)
+
+        async def sure():
+            return b.executor.near_sure and await attempt(b.executor.near[0])
+
+        site = known_site(name)
+        if site and not (app and b.executor.near_sure):
+            await attempt(site)
+        elif await sure() or not open_missed(b):
+            pass
+        elif app and name_only(name) and (await attempt(f"{name} {app[1]}") or await sure()):
+            pass
+        elif open_missed(b) and (site := known_site(name.replace(" ", ""))):
+            await attempt(site)
+        return b, lines, self.not_found_words(t, intent, near) if open_missed(b) else None
+
+    def not_found_words(self, t, intent, near):
+        """The hint for the model when an `open` of the user's found nothing,
+        or None: it stays with the plain message (no model to ask, not the
+        user's own request, a link or a path that does not open)."""
+        if not name_only(intent.text) or self.mode == "guide":
+            return None
+        if t.id not in self.user_tasks or not self.planner_ready():
+            return None
+        return (
+            f"No app, folder or well-known site is named {intent.text!r} on this computer. The words come from speech "
+            "recognition and may be misheard. "
+            + (f"Installed apps with a similar name: {', '.join(near)}. " if near else "")
+            + "Work out what the user meant: an installed app (open it by its exact name), something on screen (a "
+            "link, tab, file, chat or button: click it), or a website (open its address). If you cannot tell, ask "
+            "with say in one short sentence. Never open an app the words do not sound like."
         )
 
     def start_instant(self, text, intent, mode=None, decider=None, user=False):
@@ -2061,6 +2127,7 @@ class Session:
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called."""
         b = None
+        heard = None  # an `open` nothing here answers: what the model is told
         status = "stopped"
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
@@ -2091,15 +2158,8 @@ class Session:
                         await self.emit("say", text=question)
                 else:
                     await b.raw(lines, untasked=False)
-                site = known_site(intent.text) if intent.kind == "open" else None
-                if site and b.timings and str(b.timings[-1].extra.get("error") or "").split(":")[0] == "open_not_found":
-                    # "open YouTube" on a computer with no app or folder of
-                    # that name: the well-known site of that name, through the
-                    # same gate. Still no model call (public #923). A new
-                    # brain: the refusal ended the first one's batch.
-                    b = self.brain(decider=decider, model=NoModel())
-                    lines = ["open " + quote(site)]
-                    await b.raw(lines, untasked=False)
+                if intent.kind == "open" and open_missed(b):
+                    b, lines, heard = await self.open_heard(t, intent, b, lines, decider)
                 failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
                 ran = not failed and len(b.timings) >= len(lines)
                 # A scroll the client accepted can still move nothing (the
@@ -2108,7 +2168,9 @@ class Session:
                 moved = True
                 if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
                     moved = await b.screen_moved()
-            if question and ran:
+            if heard is not None:
+                status = "to_model"
+            elif question and ran:
                 self.tasks.note(question, t.id)
                 self.asked.add(t.id)
             elif intent.kind == "say" and ran:
@@ -2117,7 +2179,9 @@ class Session:
                 self.asked.add(t.id)
             else:
                 self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
-            if ran and moved is not True:
+            if heard is not None:
+                pass  # not over: the model takes it from here (below)
+            elif ran and moved is not True:
                 self.stopped.add(t.id)
                 status = "no_change" if moved is False else "unchecked"
                 why = self.SCROLL_NOT_SEEN[status]
@@ -2179,6 +2243,18 @@ class Session:
         finally:
             if self.telemetry:
                 self._log_instant(intent.kind, status, b.timings if b else ())
+        if status == "to_model":
+            # No quick answer to what this name is: the model reads the request
+            # and the screen, as for any other request.
+            try:
+                planned = self.brain(decider=decider, planning=True)
+            except Exception as exc:
+                await self.task_crashed(t, exc)
+            else:
+                planned.hints.append(heard)
+                planned.private_hints.append(heard)
+                self.recall.remind(planned, t.title, True)
+                return await self.plan(planned, t)
         self.last_end = (t.id, status)
         self.tasks.done(t.id)
         self.current = None

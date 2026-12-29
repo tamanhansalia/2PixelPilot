@@ -542,6 +542,8 @@ class WireSink(Executor):
     work = None
     live_delete_view: int | None = None
     profile_step = None
+    near: tuple[str, ...] = ()  # the last `open` that found nothing (ExecResult.near)
+    near_sure = False
 
     def __init__(self, session, scripted=False):
         super().__init__(DryRunBackend(), session.clock)
@@ -648,6 +650,11 @@ class WireSink(Executor):
             return ExecResult(cmd, error=NO_ACKNOWLEDGEMENT)
         if not isinstance(reply, dict) or reply.get("ok") is not True:
             error = reply.get("error") if isinstance(reply, dict) else None
+            if cmd.verb == "open" and str(error).split(":")[0] == "open_not_found":
+                self.near, self.near_sure = near_names(reply.get("observed"))
+                if self.near:
+                    error = f"open_not_found: installed apps with a similar name: {', '.join(self.near)}"
+                return ExecResult(cmd, error=error, near=self.near, near_sure=self.near_sure)
             return ExecResult(cmd, error=error or "refused by the app")
         if cmd.verb in MUTATING:
             if self.work:
@@ -691,10 +698,22 @@ class WireSink(Executor):
         return result
 
 
+def near_names(observed) -> tuple[tuple[str, ...], bool]:
+    """The client's `observed` for an `open` that found nothing: `near`, up
+    to three app names, one per line, and `near_sure`. Names from the
+    computer's own app folders, still cleaned: they go into a prompt."""
+    text = observed.get("near") if isinstance(observed, dict) else None
+    if not isinstance(text, str):
+        return (), False
+    names = [n.strip() for n in text.split("\n")]
+    names = [n for n in names if n and len(n) <= 80 and n.isprintable() and '"' not in n][:3]
+    return tuple(names), bool(names) and observed.get("near_sure") == "true"
+
+
 # Client refusals the planner can work around. Nothing was posted for any of
 # them, so another turn is safe. A safety denial, a failed post or anything
 # unknown still stops the task, and so does every refusal in Drive mode, where
-# the real pointer and keyboard are in play.
+# the real pointer and keyboard are in play (except DRIVE_RECOVERS).
 # What a client's `observed.open` may say an `open` opened (docs/PROTOCOL.md).
 OPEN_KINDS = frozenset({"app", "folder", "url", "draft"})
 
@@ -737,12 +756,20 @@ def _cmd_serial(cmd_id) -> int:
     return 0
 
 
+# In Drive too: a name nobody has opened nothing and touched nothing, and the
+# planner that wrote it can read the names that sound like it.
+DRIVE_RECOVERS = {"open_not_found"}
+
+
 def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
-    if not isinstance(error, str) or mode not in ("background", "dry-run"):
+    if not isinstance(error, str) or mode not in ("background", "dry-run", "drive"):
         return None
     code = next((code for text, code in WINDOWS_REFUSALS.items() if error.startswith(text)), error.split(":")[0])
-    return RECOVERY_HINTS.get(code.strip())
+    code = code.strip()
+    if mode == "drive" and code not in DRIVE_RECOVERS:
+        return None
+    return RECOVERY_HINTS.get(code)
 
 
 def in_parts(cmd):

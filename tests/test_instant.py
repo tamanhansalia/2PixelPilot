@@ -522,6 +522,9 @@ def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == 'open "Nonexistent"'
             await ack(ws, c, ok=False, error="open_not_found")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "Nonexistent App"'  # an app can be called "... App"
+            await ack(ws, c, ok=False, error="open_not_found")
             assert "no app or folder" in (await until(ws, "error", code="instant"))["message"]
             stopped = await until(ws, "task.updated", state="stopped")
             assert "no app or folder by that name" in stopped["notes"]
@@ -592,12 +595,13 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
         ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
     ],
 )
-def test_open_refusals_stay_instant_and_never_call_planner(
+def test_open_refusals_without_a_model_end_with_their_reason(
     monkeypatch, request_text, expected_line, refusal, expected_err
 ):
+    """With a model set, a name nothing answers goes to it (test_open_heard.py)."""
     as_brain_host(monkeypatch, "macos")
     net = NoNetwork(monkeypatch)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     async def run():
         async with client("background", decider="fake") as (ws, s):
@@ -605,6 +609,8 @@ def test_open_refusals_stay_instant_and_never_call_planner(
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == expected_line
             await ack(ws, c, ok=False, error=refusal)
+            if request_text.endswith(" App"):
+                await ack(ws, (await until(ws, "computer.commands"))["cmds"][0], ok=False, error=refusal)
             err = await until(ws, "error", code="instant")
             assert expected_err in err["message"]
             await until(ws, "computer.label.updated", label="Listening")
@@ -673,12 +679,10 @@ def test_known_site_reads_only_whole_well_known_names():
         ("open ~/Projects", 'open "~/Projects"', ["no app or folder by that name"]),
     ],
 )
-def test_open_not_found_says_what_to_say_instead_and_still_calls_no_planner(
-    monkeypatch, request_text, expected_line, says
-):
+def test_open_not_found_without_a_model_says_what_to_say_instead(monkeypatch, request_text, expected_line, says):
     as_brain_host(monkeypatch, "macos")
     net = NoNetwork(monkeypatch)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     async def run():
         async with client("background", decider="fake") as (ws, s):

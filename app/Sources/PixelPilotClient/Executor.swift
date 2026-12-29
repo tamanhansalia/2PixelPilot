@@ -787,7 +787,28 @@ public final class Executor {
             return t
         }
         if !name.hasPrefix("/"), !name.hasPrefix("~"), let url = Apps.find(name)?.bundleURL { return .app(path: url.path) }
-        return ApplicationNames.installed(name)
+        if name.contains("/") || name.hasPrefix("~") { return nil }
+        return ApplicationNames.installed(name) ?? ApplicationNames.inCatalog(name, apps: ApplicationNames.catalog())
+    }
+
+    /// The installed apps whose names sound like one that was not found.
+    /// Replaceable in tests.
+    public var soundsLike: (String) -> AppNameMatch.Result = { name in
+        guard !name.contains("/"), !name.hasPrefix("~") else { return .none }
+        return AppNameMatch.find(name, in: ApplicationNames.catalog())
+    }
+
+    /// `open_not_found`, with the names of up to three apps that sound like
+    /// it: speech recognition writes "Grogboat" for Grok Bot. Nothing opens
+    /// here. The brain sends a new `open` with the real name, so its checks
+    /// and History see the app that opens. `sure`: the first is the one meant.
+    private func notFound(_ name: String) -> ExecOutcome {
+        let like = targetApp == nil ? soundsLike(name) : .none
+        guard !like.near.isEmpty else { return ExecOutcome(ok: false, error: "open_not_found", via: "none") }
+        return ExecOutcome(ok: false, error: "open_not_found", via: "none", observed: [
+            "near": like.near.map { $0.names[0] }.joined(separator: "\n"),
+            "near_sure": like.sure ? "true" : "false",
+        ])
     }
 
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
@@ -862,7 +883,7 @@ public final class Executor {
                 }
                 target = .link(url: url, browser: browser)
             } else {
-                guard let resolved = resolveOpen(name) else { return fail("open_not_found") }
+                guard let resolved = resolveOpen(name) else { return notFound(name) }
                 target = resolved
             }
         } catch let error as OpenTarget.LinkError {

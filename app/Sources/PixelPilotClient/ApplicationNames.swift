@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import PixelPilotCore
 
@@ -49,7 +50,7 @@ enum ApplicationNames {
         var identity: [URL] = [], localized: [URL] = []
         for dir in directories {
             let urls = (try? fm.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)) ?? []
-            for url in urls where url.pathExtension.lowercased() == "app" {
+            for url in urls where isApp(url) {
                 switch match(query, url: url) {
                 case .identity?: identity.append(url)
                 case .localized?: localized.append(url)
@@ -60,5 +61,64 @@ enum ApplicationNames {
         let hits = identity.isEmpty ? localized : identity
         guard hits.count == 1, let url = hits.first else { return nil }
         return .app(path: url.path)
+    }
+
+    // MARK: - names that were heard, not read
+
+    private static func isApp(_ url: URL) -> Bool { url.pathExtension.lowercased() == "app" }
+
+    /// The apps in the usual folders and one folder deeper ("Chrome Apps",
+    /// "Adobe Photoshop 2026"), and those in `also` (the Dock and the running
+    /// apps, wherever they are). Reads names only.
+    static func catalog(directories: [String] = OpenTarget.appDirectories(
+        home: FileManager.default.homeDirectoryForCurrentUser.path
+    ), also: [URL] = atHand()) -> [AppNameMatch.App] {
+        let fm = FileManager.default
+        func list(_ dir: URL) -> [URL] {
+            (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        }
+        let near = Set(also.map(\.standardizedFileURL.path))
+        var seen: Set<String> = [], apps: [AppNameMatch.App] = []
+        func add(_ url: URL) {
+            let path = url.standardizedFileURL.path
+            guard seen.insert(path).inserted else { return }
+            let info = Bundle(url: url)?.infoDictionary
+            var names = [url.deletingPathExtension().lastPathComponent]
+            for case let name as String in [info?["CFBundleDisplayName"], info?["CFBundleName"]]
+            where !name.isEmpty && !names.contains(name) { names.append(name) }
+            apps.append(.init(path: path, names: names, familiar: near.contains(path)))
+        }
+        for dir in directories {
+            for url in list(URL(fileURLWithPath: dir)) {
+                if isApp(url) { add(url) } else if url.hasDirectoryPath { list(url).filter(isApp).forEach(add) }
+            }
+        }
+        also.filter { isApp($0) && fm.fileExists(atPath: $0.path) }.forEach(add)
+        return apps
+    }
+
+    /// The apps in the Dock and the ones running with a window or a Dock
+    /// icon: what this user most likely means.
+    static func atHand() -> [URL] {
+        let dock = UserDefaults(suiteName: "com.apple.dock")
+        let kept = ["persistent-apps", "recent-apps"].flatMap { dock?.array(forKey: $0) ?? [] }
+        let docked = kept.compactMap { tile -> URL? in
+            guard let data = (tile as? [String: Any])?["tile-data"] as? [String: Any],
+                  let file = data["file-data"] as? [String: Any],
+                  let text = file["_CFURLString"] as? String else { return nil }
+            return text.hasPrefix("/") ? URL(fileURLWithPath: text) : URL(string: text)
+        }
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        return docked.filter(\.isFileURL) + running.compactMap(\.bundleURL)
+    }
+
+    /// The app at `path` when one of its own names is exactly `name`:
+    /// how an app outside the usual folders is opened by name.
+    static func inCatalog(_ name: String, apps: [AppNameMatch.App]) -> OpenTarget? {
+        let query = name.trimmingCharacters(in: .whitespaces)
+        let hits = apps.filter { $0.names.contains { $0.caseInsensitiveCompare(query) == .orderedSame } }
+        let named = hits.filter { $0.names[0].caseInsensitiveCompare(query) == .orderedSame }
+        guard let hit = named.count == 1 ? named.first : hits.count == 1 ? hits.first : nil else { return nil }
+        return .app(path: hit.path)
     }
 }
