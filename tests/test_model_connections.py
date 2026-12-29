@@ -345,7 +345,7 @@ def test_first_audio_of_a_request_warms_once():
     s.cfg, s.warming = Config(provider="fake:demo", decider="fake"), None  # start_warming: no planner warm-up
     s.owner = False  # prime_planner: not the app's own session, so no planner turn is opened ahead
     s.warm_connections = lambda: calls.append(1)
-    s.audio, s.audio_overflow, s.live = bytearray(), False, None
+    s.audio, s.audio_overflow, s.live, s.open_question = bytearray(), False, None, None
     s.feed_early = lambda payload: None
 
     def pcm(n):
