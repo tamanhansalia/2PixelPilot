@@ -188,6 +188,39 @@ def test_a_click_that_asks_nothing_does_not_wait_for_its_box_to_go(monkeypatch):
     assert lines[:2] == ['box 60 18 14 14 "Second"', "click 67 25"]
 
 
+@pytest.mark.parametrize(
+    "line, el, looks",
+    [
+        ('type "is:unread"', dict(role="AXTextField", title="Search mail"), True),
+        ('type "is:unread"', dict(role="AXTextField", title="Search messages"), True),
+        ("press return", dict(role="AXTextField", title="Search mail"), True),
+        ("press return", dict(role="AXTextField", title="Search or post"), False),
+        ("press return", dict(role="AXTextArea", title="Search mail"), False),
+        ('type "old"', dict(role="AXTextField", title="Rename"), False),
+        ("click 5 5", dict(role="AXMenuButton", title="Select"), True),
+        ("click 5 5", dict(role="AXButton", title="Select all"), True),
+        ("click 5 5", dict(role="AXMenuItem", title="Unread"), True),
+        ("click 5 5", dict(role="AXMenuItem", title="Starred"), False),
+        ("click 5 5", dict(role="AXButton", title="Unread"), False),
+        ("click 5 5", dict(role="AXLink", title="Select all 1,234 conversations"), False),
+        ("click 5 5", dict(role="AXMenuItem", title="Delete"), False),
+        ("click 5 5", dict(role="AXMenuItem", title="Delete all"), False),
+        ("click 5 5", dict(role="AXButton", title="Delete"), False),
+    ],
+)
+def test_finding_and_picking_what_the_request_names(line, el, looks):
+    """ "Delete all the unread emails" asked five times: to search, to press
+    Return, for Select, for Unread, and for Delete."""
+
+    async def go():
+        s = session()
+        gate = WireGate(s, None)
+        gate.work = Progress(s, "Delete all the unread emails")
+        assert gate.only_looks(parse_line(line, width=128, height=96), el) is looks
+
+    asyncio.run(go())
+
+
 def test_shift_on_a_row_only_selects():
     async def go():
         s = session()

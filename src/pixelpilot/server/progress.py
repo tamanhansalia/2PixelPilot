@@ -151,6 +151,7 @@ class Progress:
 
     def __init__(self, s, task):
         self.key = scope(s)
+        self.task = task
         self.actions = deque(maxlen=8)
         self.blocked = None
         self.search = bool(_SEARCH.search(task))
@@ -262,12 +263,12 @@ class Progress:
             self.last_image = hash(frame.jpeg)
 
     def fills_search(self, cmd):
-        """Words typed right after a click, and Return right after those, in
-        a request that searches. Nothing is selected or changed by it (the
-        gate still reads which field it is), so it needs no new view first.
+        """Words typed right after a click, and Return right after those.
+        In a search field nothing is selected or changed by it, and in any
+        other field the gate asks first, so it needs no new view.
         Held line by line, "search for invoice, then delete them" ended as
         "The search did not run. Please search for invoice"."""
-        if not self.search or self.last is None:
+        if self.last is None:
             return False
         if cmd.verb == "type":
             return self.last.verb in ("click", "el_press", "el_focus")

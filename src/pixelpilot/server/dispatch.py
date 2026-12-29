@@ -28,6 +28,7 @@ from ..commands import (
     describe_command,
     parse_line,
 )
+from ..decide.local import risky
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
@@ -336,15 +337,23 @@ class WireGate(SafetyGate):
         if cmd.verb == "click":
             names = element_names(el)
             single = cmd.args.get("count", 1) == 1 and (row or cmd.args.get("button", "left") == "left")
-            return (
-                single
-                and (row or el.get("role") == "AXLink")
-                and bool(names)
-                and not any(_DELETE.search(n) or NEEDS_YES.search(n) or _BULK.search(n) for n in names)
+            if not single or not names:
+                return False
+            if picks_what_was_asked(el, names, work.task):
+                return True
+            return (row or el.get("role") == "AXLink") and not any(
+                _DELETE.search(n) or NEEDS_YES.search(n) or _BULK.search(n) for n in names
             )
+        # "Delete all the unread emails" is found with a search too.
+        names = element_names(el)
+        search = self.searches_in(el) or (
+            el.get("role") in SINGLE_LINE_ROLES
+            and any(n.strip().lower().startswith("search") for n in names)
+            and not any(NEEDS_YES.search(re.sub(r"\be-?mails?\b|\bmessages?\b", "", n, flags=re.I)) for n in names)
+        )
         if cmd.verb == "type":
-            return self.searches_in(el) and not any(c in cmd.args["text"] for c in "\n\r\t")
-        return action_name(cmd) == "Return" and self.searches_in(el)
+            return search and not any(c in cmd.args["text"] for c in "\n\r\t")
+        return search and action_name(cmd) == "Return"
 
     def goes_ahead(self, cmd, verdict, what: str, named_it: bool) -> float:
         """After how many seconds without an answer this question answers
@@ -525,6 +534,23 @@ class WireGate(SafetyGate):
             reason=v.reason,
         )
         return await super().finalize(cmd, v)
+
+
+_SELECT = re.compile(r"(?:un|de)?select(?: all| none)?", re.I)
+_MENU_ROLES = {"AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem"}
+
+
+def picks_what_was_asked(el, names, task: str) -> bool:
+    """A "Select" button, or the menu item the request itself names ("delete
+    all the unread emails": Select, then Unread). It chooses what the deletion
+    after it, which asks, is about. "Select all 1,234 conversations" is more
+    than what is on screen, and asks."""
+    if el.get("role") in _MENU_ROLES and all(_SELECT.fullmatch(n.strip()) for n in names):
+        return True
+    if el.get("role") != "AXMenuItem" or el.get("dialog"):
+        return False
+    said = set(re.findall(r"\w+", task.lower()))
+    return all(set(re.findall(r"\w+", n.lower())) <= said and not risky(n) for n in names)
 
 
 class DryRunOnly(ValueError):
