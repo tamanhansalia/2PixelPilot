@@ -2436,7 +2436,7 @@ class Session:
         `quick` (Brain._looked, a click that runs unless its button says
         Send or Delete): waits AT_QUICK_S at most, and the first control
         around the point is named also with a group in between, since here a
-        name can only add a question.
+        name can only add a question. A list row or cell is given as well.
 
         The system's own window on top there (a permission prompt, the shut
         down dialog; `ax.result` `owner`, a newer Mac app) is described too,
@@ -2495,6 +2495,9 @@ class Session:
             return [clean(e, box)]
         # The first control around it is what the click acts on...
         at = next((i for i, (c, _) in enumerate(chain) if c.get("role") in AT_ROLES), None)
+        if at is None and quick:
+            # The list row a click selects: a delete key after it deletes that.
+            return [clean(c, b) for c, b in chain if c.get("role") in ("AXRow", "AXCell")][:1]
         if at is None:
             return [row] if rows and (row := self.row_at(chain)) else []
         c, cbox = chain[at]

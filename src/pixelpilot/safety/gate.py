@@ -87,7 +87,9 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import BACKS_OUT, SORTED_ORDER, LocalDecider, normalize, readings, risky, strip_marks
+from ..decide.local import BACKS_OUT, SORTED_ORDER, LocalDecider, empties_bin, empty_label, names_bin
+from ..decide.local import normalize, readings, risky, strip_marks
+from ..elements import TEXT_KEYS
 from ..platforms import resolve_platform
 from ..types import Frame
 from . import permission_prompts as perm
@@ -1624,6 +1626,32 @@ def pastes(keys: set[str]) -> bool:
     return "v" in keys and bool(keys & {"cmd", "control"})
 
 
+# The delete keys: Backspace is the Mac's delete key (act.keys), and Forward
+# Delete deletes a selected mail or file just the same.
+DELETE_KEYS = frozenset({"delete", "forwarddelete"})
+# What a click selects and a delete key then deletes.
+_LIST_ROLES = {
+    "row",
+    "cell",
+    "outlinerow",
+    "listitem",
+    "list item",
+    "treeitem",
+    "tree item",
+    "table",
+    "outline",
+    "list",
+}
+
+
+def deletes(keys: set[str]) -> bool:
+    return bool({_unside(k) for k in keys} & DELETE_KEYS)
+
+
+def in_list(el: dict) -> bool:
+    return element_role(el) in _LIST_ROLES
+
+
 def fires_at_point(cmd: Command) -> bool:
     """A pixel click or double click, a drag (it lands on the drop), or a
     mouse release (a button fires where it is let go): the line acts on
@@ -2334,6 +2362,40 @@ def _described(under: str) -> dict | None:
     return {"role": m.group(1), "title": m.group(2)} if m else None
 
 
+def empties_bin_target(
+    els: Sequence[dict], under: str = "", screen: Sequence[dict] = (), app: str | None = None, context: str = ""
+) -> str:
+    """Why the target empties a trash or bin, or "": its own name says so
+    ("Empty Recycle Bin"), or it is a short "Empty" (Vider, Leeren) with a
+    bin named in its ancestor or dialog, or as an element of this turn's
+    table ("Trash" in Finder's Trash window), or anywhere in Finder (`app`,
+    its bundle id), whose only Empty button empties the Trash: the client
+    sends no window titles, or in a task (`context`) about a bin ("Clean up
+    the Trash"): without a focus report nothing else names Finder. A floor
+    on every path, whatever the decider scored (SafetyGate._checked)."""
+    if not els and under:
+        d = _described(under)
+        els = [d] if d is not None else []
+    for el in els:
+        names = element_names(el)
+        if any(empties_bin(n) for n in names):
+            return f"target is {element_describe(el)}, which empties a bin"
+        if not any(empty_label(n) for n in names):
+            continue
+        around = [el.get(k) for k in ("ancestor", "dialog", "layer", "context")]
+        place = next((a.strip() for a in around if isinstance(a, str) and names_bin(a, whole=False)), "")
+        if not place:
+            texts = (v for e in screen for k in TEXT_KEYS if isinstance(v := e.get(k), str))
+            place = next((t.strip() for t in texts if names_bin(t, whole=True)), "")
+        if not place and (app or "").lower() == "com.apple.finder":
+            place = "the Trash in Finder"
+        if not place and context and names_bin(context, whole=False):
+            place = f"the bin the task names ({context.strip()[:60]})"
+        if place:
+            return f"target is {element_describe(el)}, which empties {quote(place[:80])}"
+    return ""
+
+
 TAB_UNREAD = "the text moves focus with Tab or Escape and goes on typing into a field the gate cannot name"
 BREAK_UNREAD = (
     "the text presses Enter in a single-line or unknown field and goes on typing into a field the gate cannot name"
@@ -2995,6 +3057,7 @@ class SafetyGate:
         blind: str = "",
         picks: bool = False,
         request: str | None = None,
+        deletes: str = "",
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -3032,7 +3095,8 @@ class SafetyGate:
         `request`: the user's own task text (None: the last one given), the
         only text that lets a lock, sleep, log out, restart, shut down or
         force quit, or an answer to a system permission prompt, ask instead
-        of being refused (system_check, permission_check)."""
+        of being refused (system_check, permission_check). `deletes`: why a
+        delete key asks whatever the score: a list row has the focus."""
         if request is not None:
             self.request = request
         v = self.rule_check(cmd, held)
@@ -3058,11 +3122,13 @@ class SafetyGate:
             unread = self._leaves_field(cmd, targets, app, screen)
         if unread:
             allow_fast = False
-        v = await self._checked(cmd, v, frame, context, under, targets, held, allow_fast, app, picks)
+        v = await self._checked(cmd, v, frame, context, under, targets, held, allow_fast, app, picks, screen)
         if unread and v.action != "deny":
             if v.action == "allow":
                 return Verdict("confirm", f"always asks: {unread}", v.risk, v.decision_ms, v.backend, force=True)
             return replace(v, force=True)
+        if deletes and v.action == "allow":
+            return Verdict("confirm", deletes, v.risk, v.decision_ms, v.backend)
         return v
 
     def _leaves_field(self, cmd: Command, targets: Sequence[dict], app: str | None, screen: Sequence[dict] = ()) -> str:
@@ -3090,7 +3156,9 @@ class SafetyGate:
                 return BREAK_UNREAD
         return ""
 
-    async def _checked(self, cmd, v, frame, context, under, targets, held, allow_fast, app, picks=False) -> Verdict:
+    async def _checked(
+        self, cmd, v, frame, context, under, targets, held, allow_fast, app, picks=False, screen=()
+    ) -> Verdict:
         """The rules' verdict `v` (None: no rule matched) and the risk check."""
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
@@ -3129,6 +3197,11 @@ class SafetyGate:
                 # without an element table (Drive, full screen): a click on
                 # Send scored as an ordinary click and ran (public #1573).
                 floor = "the target is unknown and a direct command has no task to check it against"
+            if not floor:
+                # Emptying a bin is a delete, whatever any decider scored:
+                # Finder's Trash names its button only "Empty", which the
+                # offline check read as harmless while "Empty Trash" asked.
+                floor = empties_bin_target(self._elements(cmd, targets), under, screen, app, context)
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.

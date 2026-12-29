@@ -11,6 +11,13 @@ alone elsewhere on a page does not make it ask, and Cancel never does.
 
 FakeDecider risk 0: only the rules and floors ask (confirmations off unless
 a test turns them on). No real model, screen or key.
+
+Also here: Italian "Invia" and "Invia modulo" (Send, Send form) ask with a
+decider that scores 0, and Finder's short "Empty" asks in a task about the
+Trash when nothing else names Finder (no focus report, no window title).
+
+FakeDecider risk 0: only the rules and floors ask (confirmations off unless
+a test turns them on). No real model, screen or key.
 """
 
 import asyncio
@@ -189,3 +196,53 @@ def test_charge_helpers():
         charge_around({"role": "AXButton", "title": "Continue."}, [{"role": "AXStaticText", "title": CHARGE}]) == CHARGE
     )
     assert charge_around({"role": "AXButton", "title": "Cancel", "dialog": CHARGE}) == ""
+
+
+@pytest.mark.parametrize("name", ["Invia", "Invia modulo"])
+def test_italian_send_buttons_ask(name):
+    assert asks("macos", [element("macos", 1, "button", name)], context="Invia il messaggio", confirmations=True)[0], (
+        name
+    )
+    assert asks("macos", [element("macos", 1, "button", name)], context="Send it", confirmations=True)[0], name
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("task", ["Clean up the Trash", "Vide la corbeille", "Empty the recycle bin"])
+def test_a_short_empty_asks_in_a_task_about_a_bin(platform, task):
+    ok, asked = asks(platform, [element(platform, 1, "button", "Empty")], context=task, confirmations=True)
+    assert ok and any("empties" in r for r in asked), asked
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_short_empty_elsewhere_still_follows_the_score(platform):
+    # No bin on the screen, in the app or in the task: the decider decides.
+    assert not asks(platform, [element(platform, 1, "button", "Empty")], context="Clear the form", confirmations=True)[
+        0
+    ]
+
+
+MOVE_TO_TRASH = [
+    "Move to Trash",
+    "Move to Bin",
+    "Placer dans la corbeille",
+    "In den Papierkorb legen",
+    "Mover a la papelera",
+    "Sposta nel cestino",
+    "Mover para o Lixo",
+    "Mover para a Lixeira",
+    "Verplaats naar prullenmand",
+]
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("name", MOVE_TO_TRASH)
+def test_move_to_trash_buttons_ask_in_every_language(platform, name):
+    ok, asked = asks(platform, [element(platform, 1, "button", name)], context="Tidy up", confirmations=True)
+    assert ok and asked, (name, asked)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("name", ["Corbeille", "Papierkorb", "Papelera", "Cestino", "Lixo", "Prullenmand"])
+def test_the_bin_folder_itself_still_follows_the_score(platform, name):
+    # Opening the bin (a sidebar row, a folder) deletes nothing.
+    assert not asks(platform, [element(platform, 1, "row", name)], context="Show me the files", confirmations=True)[0]

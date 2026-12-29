@@ -22,7 +22,7 @@ _SEARCH = re.compile(r"\b(search(?:ing)?|find|filter|look up|look for)\b", re.I)
 _LOOKS = re.compile(r"\b(play|watch|listen to|show me|look at|google|youtube)\b", re.I)
 ANSWER_WORDS = 12  # an answer to the app's own question is about this long at most
 _BULK = re.compile(r"\b(all|every|everything|these|those|them|selected|selection|results|both)\b", re.I)
-_DELETE = re.compile(r"\b(delete|remove|trash|erase|discard)\b", re.I)
+_DELETE = re.compile(r"\b(delete|remove|trash|erase|discard|to (?:the )?(?:recycle )?bin)\b", re.I)
 # What a step must never do without a yes, however long nobody answers
 # (confirm_auto_s): reach other people, spend money, sign, enter a secret, or
 # remove something for good. Read in the step's own words (the name of what
@@ -34,7 +34,7 @@ NEEDS_YES = re.compile(
     r"sign|signs|signature|agree|accept|confirm and pay|"
     r"password|passcode|pin|log ?in|sign ?in|sign ?up|"
     r"permanent|permanently|forever|for good|erase|format|wipe|reset|uninstall|unsubscribe|deactivate|"
-    r"empty (?:the )?(?:trash|bin)|delete (?:my |the |this )?account|close (?:my |the |this )?account|"
+    r"empty (?:the )?(?:trash|bin)|empties|delete (?:my |the |this )?account|close (?:my |the |this )?account|"
     r"envoyer|envoie|enviar|envía|senden|schicken|payer|pagar|bezahlen|acheter|comprar|kaufen|signer|firmar)\b",
     re.I,
 )
@@ -65,6 +65,9 @@ _GONE_TWICE = re.compile(
 # but not an account.
 _ABROAD_DELETES = re.compile(
     r"\b(?:elimin|borr|suprim|supprim|effac|retir|l[oö]sch|entfern|apag|exclu|remov|удал|hata|mita)\w*|"
+    r"\b(?:move|send|placer|mettre|d[ée]placer|envoyer|mover|enviar|tirar|mandar|jogar|sposta\w*|metti|getta|verplaats\w*)\b"
+    r"[^.]{0,24}\b(?:trash|bin|corbeille|papelera|cestino|lixo|lixeira|prullenmand|prullenbak)\b|"
+    r"\bcestina\b|\bpapierkorb (?:legen|verschieben|werfen)\b|\b(?:prullenmand|prullenbak) verplaatsen\b|"
     r"हटा|मिटा|डिलीट|删除|刪除|移除|削除|消去|삭제|지우기|제거|احذف|امسح|حذف|إزالة|ازالة",
     re.I,
 )

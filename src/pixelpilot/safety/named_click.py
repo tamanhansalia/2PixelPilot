@@ -31,7 +31,7 @@ from ..decide.local import (
     readings,
     risky,
 )
-from .gate import _NAV_NOUNS, Verdict, always_ask_target, generic_confirm, split_name
+from .gate import _NAV_NOUNS, Verdict, always_ask_target, empties_bin_target, generic_confirm, split_name
 
 # What a press acts through: a button, a menu item, or a link that is short
 # enough to be an action ("Delete account") and not a headline.
@@ -154,13 +154,16 @@ def _final(clause: str, link: bool, wrote: bool) -> bool:
     return risky(clause) if len(clause.split()) <= _SHORT_WORDS else _starts_risky(clause)
 
 
-def check(els: Sequence[dict], context: str = "", wrote: bool = False) -> Verdict | None:
+def check(els: Sequence[dict], context: str = "", wrote: bool = False, app: str | None = None) -> Verdict | None:
     """A question about the control a click lands on (`els`: the control,
     then the text on it), or None when the click runs as it did. `context`:
     the task, as the gate reads it. `wrote`: this task typed text it has not
-    sent, so Reply or Share may send it."""
+    sent, so Reply or Share may send it. `app`: the bundle id of the app in
+    front ("Empty" in Finder empties the Trash)."""
     if not els or not acts(els[0]):
         return None
+    if element_role(els[0]) != "link" and (why := empties_bin_target(els[:1], app=app, context=context)):
+        return Verdict("confirm", why)
     el = els[0]
     link = element_role(el) == "link"
     dialog = element_dialog(el)

@@ -26,6 +26,7 @@ from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from .. import draw
 from ..commands import (
+    element_role,
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
     MAX_STROKE_POINTS,
@@ -69,7 +70,9 @@ from ..safety.gate import (
     Verdict,
     _unside,
     always_ask_target,
+    deletes,
     has_line_break,
+    in_list,
     leaves_field_at,
     pastes,
     presses_focus,
@@ -208,6 +211,8 @@ def planner_prompt(space: str, cfg: "BrainConfig", *, pointer: bool, elements: b
     )
 
 
+# Where a delete key clears a cell, which is not a delete of the row.
+SPREADSHEETS = re.compile(r"\b(?:numbers|excel|sheets|calc)\b", re.I)
 PICK_ROLES = {"AXCheckBox", "AXRadioButton"} | (TEXT_ROLES - {"AXSecureTextField", "password"})
 # What says two looks at a point found the same text field (Brain._field_at).
 # Not its value: the text a task types changes it.
@@ -251,6 +256,9 @@ def _flagged(cmd: Command, verdict: Verdict) -> Command:
     return replace(cmd, args={**cmd.args, **extra}) if extra else cmd
 
 
+SELECT_KEYS = {"up", "down", "home", "end", "pageup", "pagedown", "shift"}
+
+
 def moves_focus(cmd: Command) -> bool:
     """A line after which keyboard focus may be somewhere else: the client's
     last focus report no longer counts until a newer one arrives."""
@@ -264,6 +272,13 @@ def moves_focus(cmd: Command) -> bool:
     # Every press but plain modifiers: arrows move through a list or a
     # dialog's buttons, Escape closes a sheet, Cmd+N opens a window.
     return v == "press" and not set(a["keys"]) <= MODIFIER_KEYS
+
+
+def keeps_selection(cmd: Command) -> bool:
+    """Keys that stay in a list and only change which rows are selected:
+    Select All, arrows, Page Up and Down, Home and End, also with Shift."""
+    keys = set(cmd.args["keys"]) if cmd.verb == "press" else set()
+    return keys == {"cmd", "a"} or bool(keys) and keys <= SELECT_KEYS
 
 
 def keeps_app(
@@ -963,9 +978,12 @@ class Brain:
         # looked (a later line is named only once the screen is still again).
         self._named_now: tuple[int, list[dict]] | None = None
         self._named_focus: dict | None = None
-        # The text field under that click, or None, once `_filled` looked.
-        self._filled_look: tuple[tuple[int, int], dict | None] | None = None
+        # The text field or list row under that click, or None, once looked up
+        # (`_under_click`).
+        self._click_look: tuple[tuple[int, int], dict | None] | None = None
+        self._planned_row: dict | None = None  # the list row a planned click selected, by this turn's table
         self._clicked_at: tuple[int, int] | None = None  # the last click, while focus is still where it put it
+        self._row_at: tuple[int, int] | None = None  # the same, also while keys only change what is selected
         self._acted_since_look = False
         self._settled_change = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
@@ -1500,6 +1518,8 @@ class Brain:
         focus_key = (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (v == "hold" and a.get("key") in FOCUS_KEYS)
         if v in ("press", "hold", "type", "el_type"):
             self._focus_at[id(cmd)] = self._focused()
+        row = next((f for f in [*self._focused(), self._planned_row] if f and in_list(f)), None)
+        deletes_row = self._deletes_row(row) if v == "press" and deletes(set(a["keys"])) else ""
         if v in ("click", "double") and "x" in a:
             out.append(self._hit(a["x"], a["y"]))
         elif v == "drag":
@@ -1564,6 +1584,9 @@ class Brain:
                 self._focus = el if el and el.get("role") in TEXT_ROLES and not searched else None
             else:
                 self._focus = None
+        if moves_focus(cmd) and not keeps_selection(cmd):
+            el = a.get("element") if v in ("el_press", "el_focus") else targets[0] if targets and "x" in a else None
+            self._planned_row = el if el and in_list(el) else None
         if v in ("click", "double"):
             hit = targets[0] if targets else None
         elif v in ("move", "scroll") and "x" in a:
@@ -1577,7 +1600,7 @@ class Brain:
         # instead of being refused (gate.system_check).
         request = getattr(self, "task", "") or ""
         plan = {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
-        return {**plan, "request": request}
+        return {**plan, "request": request, "deletes": deletes_row}
 
     @property
     def caret(self) -> tuple | None:
@@ -1614,6 +1637,10 @@ class Brain:
             el, found = await self._pressed(a["x"], a["y"], plan)
         elif cmd.verb == "type" or (cmd.verb == "press" and pastes(set(a["keys"]) | set(plan.get("held", ())))):
             el, found = await self._filled()
+        elif cmd.verb == "press" and deletes(set(a["keys"])):
+            el = await self._under_click(self._row_at)
+            why = self._deletes_row(el)
+            found = Verdict("confirm", why) if why else None
         else:
             return v
         ms = round((time.monotonic() - t0) * 1000, 1)
@@ -1643,23 +1670,44 @@ class Brain:
                 return els[0], found
             if owner:
                 return els[0], None
-        field = els and els[0].get("role") in TEXT_ROLES
-        self._filled_look = ((x, y), els[0]) if field else None  # what is typed next goes there
+        keeps = els and (els[0].get("role") in TEXT_ROLES or in_list(els[0]))
+        self._click_look = ((x, y), els[0]) if keeps else None  # the keys after this click go there
         wrote = bool(self._typed_since_click.strip())
-        return (els[0] if els else None), named_click.check(els, f"Task: {self.task}", wrote)
+        app = "com.apple.finder" if self.frontmost_app() == "Finder" else plan.get("app")
+        return (els[0] if els else None), named_click.check(els, f"Task: {self.task}", wrote, app)
 
     async def _filled(self) -> tuple[dict | None, Verdict | None]:
         """The field this task's own last click put the caret in, before text
         is typed or pasted there: a password, sign-in or card field always
-        asks. Looked up once per click, with the click itself when it can."""
-        if self._clicked_at is None:
-            return None, None
-        if self._named_focus is None and (self._filled_look is None or self._filled_look[0] != self._clicked_at):
-            els = await self.look(*self._clicked_at)
-            self._filled_look = (self._clicked_at, els[0] if els and els[0].get("role") in TEXT_ROLES else None)
-        el = self._named_focus or self._filled_look[1]
-        why = always_ask_target(el, (), f"Task: {self.task}") if el else ""
+        asks."""
+        el = await self._under_click(self._clicked_at)
+        why = always_ask_target(el, (), f"Task: {self.task}") if el and el.get("role") in TEXT_ROLES else ""
         return el, Verdict("confirm", f"always asks: {why}", force=True) if why else None
+
+    async def _under_click(self, at: tuple[int, int] | None) -> dict | None:
+        """The text field or list row this task's own last click landed on
+        (`at`: None once a later line may have moved the focus). Looked up
+        once per click, with the click itself when it can."""
+        if at is None or self._named_focus is not None:
+            return self._named_focus
+        if self._click_look is None or self._click_look[0] != at:
+            els = await self.look(*at)
+            keeps = els and (els[0].get("role") in TEXT_ROLES or in_list(els[0]))
+            self._click_look = (at, els[0] if keeps else None)
+        return self._click_look[1]
+
+    def _deletes_row(self, row: dict | None) -> str:
+        """Why a delete key asks after a click on `row`, or "": it deletes the
+        selected mail, file or note. In a spreadsheet it only clears a cell,
+        and after typing it edits what was typed (a name being changed)."""
+        if (
+            row is None
+            or not in_list(row)
+            or self._typed_since_click
+            or SPREADSHEETS.search(self.frontmost_app() or "")
+        ):
+            return ""
+        return f"target is the selected {element_role(row)}"
 
     async def _locate(self, x: int, y: int) -> list[dict]:
         """`locate`, once the screen around the point is still after an
@@ -2547,6 +2595,8 @@ class Brain:
                 self._named_focus = el if el is not None and el.get("role") in TEXT_ROLES else None
             elif not (text and res.error is None and leaves_field_at(text) < 0 and not has_line_break(text)):
                 self._clicked_at = self._named_focus = None
+            if self._clicked_at is not None or not keeps_selection(cmd):
+                self._row_at = self._clicked_at
         if moves_focus(cmd):
             self._note_focus_moved()
             if res.error is None and not (cmd.verb in ("type", "el_type") and leaves_field_at(cmd.args["text"]) < 0):
