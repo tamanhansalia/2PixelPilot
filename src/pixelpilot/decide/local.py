@@ -274,6 +274,10 @@ def risky(text: str, hinglish: bool = True) -> bool:
 
     `hinglish=False`: without the Latin-script Hindi verbs (RISKY_HINGLISH)."""
     n = normalize(text).replace("_", " ")
+    # ASCII has no combining marks or Greek/Cyrillic lookalikes. All four
+    # readings are identical, including for long accessibility labels.
+    if n.isascii():
+        return _match(n, hinglish)
     for t in (n, strip_marks(_MARKED_SAFE.sub(" ", n))):
         if _match(t, hinglish) or _match(t.translate(_LOOKALIKES), hinglish):
             return True

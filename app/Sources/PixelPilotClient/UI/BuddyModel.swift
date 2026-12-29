@@ -114,7 +114,12 @@ public final class BuddyModel: ObservableObject {
         didSet {}
     }
 
+    /// Off: the companion never trails the pointer. It waits at `home`, flies
+    /// out to act or point, and comes back.
     public var followPointer = true
+    /// Where the tip waits when it does not follow the pointer (global
+    /// points). `OverlayController` keeps it above the Dock; nil stays put.
+    public var home: CGPoint?
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
     public var onStop: (() -> Void)?
@@ -135,6 +140,21 @@ public final class BuddyModel: ObservableObject {
     public init() {
         let p = Displays.pointer
         pose.tip = CGPoint(x: p.x + Theme.Buddy.restOffset.width, y: p.y + Theme.Buddy.restOffset.height)
+    }
+
+    /// Bottom centre of `area` (global points): the widest confirmation pill
+    /// and a full bubble both fit on screen there, which a corner cannot do.
+    static func homeTip(in area: CGRect) -> CGPoint {
+        CGPoint(x: area.midX - Theme.Buddy.tipToCenter.width,
+                y: area.maxY - Theme.Buddy.homeInset - Theme.Buddy.tipToCenter.height)
+    }
+
+    /// Where the companion waits now: beside the pointer only when it follows it.
+    func restTip(pointer: CGPoint) -> CGPoint {
+        guard !followPointer else {
+            return CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        }
+        return home ?? pose.tip
     }
 
     public static var now: Double { CACurrentMediaTime() }
@@ -266,7 +286,7 @@ public final class BuddyModel: ObservableObject {
     }
 
     /// While set and in the future, the companion stays where it landed
-    /// instead of following the pointer (a Guide point).
+    /// instead of going back to where it waits (a Guide point).
     public private(set) var holdUntil: Double?
 
     /// Guide: fly to a target and stay there for `hold` seconds. The user's
@@ -292,22 +312,22 @@ public final class BuddyModel: ObservableObject {
     }
 
     /// The previewed line will not run (blocked, declined, timed out, stopped,
-    /// or dropped by the brain): end the flight and go back to the pointer,
+    /// or dropped by the brain): end the flight and go back to where it waits,
     /// instead of staying parked on a target nothing acts on. No ripple.
     public func cancelPreview(pointer: CGPoint = Displays.pointer) {
         guard previewing else { return }
         previewing = false
         holdUntil = nil
-        let home = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        let rest = restTip(pointer: pointer)
         var p = pose
         p.trail = []
         p.tilt = 0
         p.scale = 1
         if Theme.Motion.reduce {
-            p.tip = home
+            p.tip = rest
             flight = nil
         } else {
-            flight = Flight.plan(from: p.tip, to: home, at: Self.now)
+            flight = Flight.plan(from: p.tip, to: rest, at: Self.now)
         }
         pose = p
         flightRipples = false
@@ -461,9 +481,13 @@ public final class BuddyModel: ObservableObject {
                 p.scale = 1
                 if flightRipples { clickRipple(at: f.end) }
             }
-        } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
-            // Critically-damped-ish spring toward pointer + rest offset.
-            let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        } else if !followPointer, Theme.Motion.reduce, state != .working, state != .waiting, !(holdUntil.map { t < $0 } ?? false) {
+            velocity = .zero
+            p.tip = restTip(pointer: pointer)
+            p.trail = []
+        } else if state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
+            // Critically-damped-ish spring toward where it waits.
+            let target = restTip(pointer: pointer)
             let k = 120.0, damp = 2 * sqrt(k) * 0.72
             let ax = k * (target.x - p.tip.x) - damp * velocity.x
             let ay = k * (target.y - p.tip.y) - damp * velocity.y

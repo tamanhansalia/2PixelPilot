@@ -110,8 +110,11 @@ def report(
             "The permissions listed at the top belong to this terminal, not to 2PixelPilot.app."
         ]
     where = status.get("app_path") or (str(app) if app else "2PixelPilot.app")
+    # Match InputReadiness.screenRecordingWorks: a recent real frame
+    # proves capture works even if macOS preflight still says no.
+    recording = status["screen_recording"] or status.get("screen_frames_seen") is True
     lines = [f"2PixelPilot.app's own permissions (recorded by the app {_age(status['checked_at'], now)}, {where}):"]
-    lines.append(f"  {'Screen Recording':<17} {'ok' if status['screen_recording'] else 'MISSING'}")
+    lines.append(f"  {'Screen Recording':<17} {'ok' if recording else 'MISSING'}")
     lines.append(f"  {'Accessibility':<17} {'ok' if status['accessibility'] else 'MISSING'}")
     lines.append(f"  {'Microphone':<17} {MIC_WORDS.get(status['microphone'], status['microphone'])}")
     talk = status.get("talk_shortcut_problem")
@@ -119,7 +122,7 @@ def report(
 
     fixes = []
     tail = "turn on 2PixelPilot (not this terminal), then quit and reopen 2PixelPilot."
-    if not status["screen_recording"]:
+    if not recording:
         fixes.append(
             "2PixelPilot.app cannot see the screen: Screen Recording is off for 2PixelPilot. Open "
             f"{SETTINGS} > Screen & System Audio Recording, {tail}"

@@ -1731,6 +1731,7 @@ public final class ClientSession {
         insertPending = false
         if scope == .escape {
             events.inputStopped()
+            talk.begin(keeping: false)  // discard any partial push-to-talk recording
             voice.flush()
             escapePressed()
         }

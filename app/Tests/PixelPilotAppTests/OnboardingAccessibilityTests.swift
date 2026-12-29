@@ -123,6 +123,18 @@ let expectedLabels: [OnboardingStep: [String]] = [
     #expect(!labels.contains { $0.hasPrefix("Use Claude") })
 }
 
+@MainActor
+@Test func choosingChatGPTShowsTheModelPickerWithoutOpeningManualSetup() async {
+    let state = onboardingState()
+    state.chooseModel(ChatGPTPlan.providerName)
+    let entries = await spoken(.agent, state)
+    #expect(entries.contains { $0.control && $0.label == "Model" && $0.hint?.contains("Codex") == true })
+    #expect(!entries.contains { $0.label == "OpenAI API key" })
+    state.chooseModel("Demo")
+    let demo = await spoken(.agent, state)
+    #expect(!demo.contains { $0.control && $0.label == "Model" })
+}
+
 /// Public #1582: the hint of the control-permission button says where the
 /// link leads on this macOS, not always Privacy & Security > Accessibility.
 @MainActor

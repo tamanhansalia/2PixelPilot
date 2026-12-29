@@ -310,6 +310,8 @@ final class CommandBarController {
         if state.live || state.wantsLive {  // Hands-free or Live, or one that waits for consent
             if Self.busy(state.label) { state.stop() }
             state.setLive(false)
+        } else if state.talkPending {  // push to talk, still waiting for the connection
+            state.cancelTalk()
         } else if state.listening {  // push to talk, dropped half-way
             state.stopListening()
             state.stop()

@@ -152,6 +152,10 @@ public struct ModelPicks: Equatable, Sendable {
                 return ["\(providerName): \(model) measured in the planner benchmark through another provider "
                         + "(\(Self.numbers(row))).\(unsafe)"]
             }
+            if vendor == "chatgpt" {
+                if let model, !model.isEmpty, model != "default" { return ["Codex will use \(model) from your ChatGPT plan."] }
+                return ["Codex chooses the default model for your ChatGPT plan."]
+            }
             return ["\(providerName): not measured yet in the planner benchmark, so its usual default is used."]
         }
         func line(_ title: String, _ pick: Pick?) -> String {

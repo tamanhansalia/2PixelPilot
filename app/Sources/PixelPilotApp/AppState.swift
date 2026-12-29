@@ -382,6 +382,8 @@ final class AppState: ObservableObject {
         }
     }
     @Published var listening = false
+    /// A held shortcut or a mic button waiting for this connection. The mic is still closed.
+    @Published private(set) var talkPending = false
     @Published var live = false
     @Published private(set) var handsFree = false
     private var handsFreeAttempt: UUID?
@@ -503,7 +505,10 @@ final class AppState: ObservableObject {
     var forcedMode: InputMode?
     var session: ClientSession? {
         willSet {
-            if let current = session, current !== newValue, handsFree { endLive(notify: false) }
+            if let current = session, current !== newValue {
+                cancelTalk()
+                if handsFree { endLive(notify: false) }
+            }
         }
     }
     let mic: any MicrophoneStreaming
@@ -896,6 +901,7 @@ final class AppState: ObservableObject {
 
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
+        cancelTalk()  // a new connection attempt must never inherit an open or pending mic
         reconnectWork?.cancel()  // a connect now replaces a scheduled retry
         reconnectWork = nil
         let attempt = UUID()
@@ -1056,6 +1062,10 @@ final class AppState: ObservableObject {
     }
 
     func failPending(_ why: String) {
+        if talkPending || listening {
+            cancelTalk()
+            overlay.model.showError("Connection failed. Try talking again.")
+        }
         pendingText.removeAll()
         if firstLook {
             firstLookState = .failed(why)
@@ -1174,10 +1184,16 @@ final class AppState: ObservableObject {
                 s.startLive(provider: self.liveSpec, cloudVoice: self.liveMode.chosen)
             } else if self.live {
                 self.endLive(notify: false)
+            } else if self.talkPending {
+                // Only after the session proof and disclosure checks. Recheck
+                // the grants too: they may have changed during startup.
+                self.talkPending = false
+                self.startListening()
             }
         }
         s.events.inputStopped = { [weak self, weak s] in
             guard let self, let s, self.session === s else { return }
+            self.cancelTalk()
             if self.handsFree { self.endLive(notify: false) }
         }
         s.events.disconnected = { [weak self, weak s] why in
@@ -1400,6 +1416,7 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        cancelTalk()
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
@@ -1431,7 +1448,10 @@ final class AppState: ObservableObject {
                 self.overlay.model.setMicLevel(lv)
             }
         }
-        mic.onChunk = { [weak self, weak localSession] c in
+        // A push-to-talk recording belongs only to the session it began on.
+        // Live has its own reconnect policy.
+        let talkSession = requiresLive ? nil : session
+        mic.onChunk = { [weak self, weak talkSession, weak localSession] c in
             guard let self else { return }
             self.audioWatchLock.lock()
             let current = self.audioGeneration
@@ -1442,7 +1462,7 @@ final class AppState: ObservableObject {
             if localAudio {
                 localSession?.sendHandsFreeAudio(c, seq: self.audioSeq)
             } else {
-                self.session?.sendAudio(c, seq: self.audioSeq)
+                (requiresLive ? self.session : talkSession)?.sendAudio(c, seq: self.audioSeq)
             }
             self.noteAudio(gen, at: self.audioClock())
         }
@@ -1545,6 +1565,7 @@ final class AppState: ObservableObject {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return
         }
+        if talkPending { cancelTalk() }
         if status != .connected && status != .connecting { connect() }
         guard status == .connected || status == .connecting else {
             liveError = "Connect to the local brain to start Hands-free."
@@ -1637,6 +1658,7 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        if talkPending { cancelTalk() }
         if listening { stopListening() }
         mic.deviceID = chosenMicrophone
         beginAudioCapture(requiresLive: true)
@@ -1669,17 +1691,26 @@ final class AppState: ObservableObject {
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
         session?.stopSpeaking()  // the talk shortcut silences 2PixelPilot at once
-        guard !listening, !live else { return }
+        guard !talkPending, !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         // A denied microphone records silence: say so instead of showing Listening.
         if let problem = checkReadiness(for: .spoken) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return
         }
-        if session == nil || status != .connected { connect() }
-        session?.resumeInput()
+        if status != .connecting && (session == nil || status != .connected) { connect() }
+        guard let session, status == .connected else {
+            if status == .connecting {
+                talkPending = true
+                overlay.model.set(state: .working, text: "Connecting… Wait to speak")
+            } else if case .unreachable = status {
+                overlay.model.showError("Connection failed. Try talking again.")
+            }
+            return
+        }
+        session.resumeInput()
         mic.deviceID = chosenMicrophone
-        session?.beginTalk()
+        session.beginTalk()
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
@@ -1691,12 +1722,38 @@ final class AppState: ObservableObject {
         }
     }
 
-    func stopListening() {
+    /// A Stop, connection change or failed startup discards this request.
+    /// Sending input.audio.end here would ask the planner to act on partial speech.
+    func cancelTalk() {
+        if talkPending {
+            talkPending = false
+            overlay.model.set(state: .idle)
+        }
         guard listening, !live else { return }
+        finishCapture()
+        overlay.model.set(state: .idle)
+    }
+
+    private func finishCapture() {
         mic.stop()
         endAudioCapture()
         listening = false
-        session?.endAudio()
+        overlay.model.setMicLevel(0)
+    }
+
+    func stopListening() {
+        if talkPending {
+            talkPending = false
+            overlay.model.showError("Released before ready. Try again.")
+            return
+        }
+        guard listening, !live else { return }
+        finishCapture()
+        guard let session, status == .connected else {
+            overlay.model.showError("Connection lost. Try talking again.")
+            return
+        }
+        session.endAudio()
         overlay.model.set(state: .thinking)
     }
 

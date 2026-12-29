@@ -318,6 +318,11 @@ public final class OverlayController {
             p.orderOut(nil)
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: false)  // the number may go to another window of ours
         }
+        // The companion waits on the main display, above the Dock.
+        if let main = NSScreen.screens.first {
+            let v = main.visibleFrame
+            model.home = BuddyModel.homeTip(in: CGRect(origin: Displays.toAppKit(CGPoint(x: v.minX, y: v.maxY)), size: v.size))
+        }
         panels = NSScreen.screens.map { screen in
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
             let p = OverlayPanel(screen: screen, displayID: id)

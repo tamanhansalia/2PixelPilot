@@ -241,12 +241,12 @@ struct PopoverView: View {
                 .controlSize(.large)
                 .focused($askFocused)
                 .onSubmit { state.ask(state.draft) }
-            Button { state.listening ? state.stopListening() : state.startListening() } label: {
-                Image(systemName: state.listening ? "stop.fill" : "mic.fill").frame(width: 16)
+            Button { state.talkPending ? state.cancelTalk() : state.listening ? state.stopListening() : state.startListening() } label: {
+                Image(systemName: state.talkPending ? "xmark" : state.listening ? "stop.fill" : "mic.fill").frame(width: 16)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
+            .accessibilityLabel(state.talkPending ? "Cancel pending microphone" : state.listening ? "Stop listening" : "Talk")
             .help("Talk: hold \(state.companion.talk.display)")
         }
     }

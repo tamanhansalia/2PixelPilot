@@ -293,7 +293,7 @@ In Drive and Dry-run, moving the mouse or typing can interrupt a request while t
 
 In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown pill with Cancel and Now:
 
-The companion shows what 2PixelPilot is doing at a glance:
+The companion shows what 2PixelPilot is doing at a glance. With Settings > General > Follow my cursor when idle off, it waits at the bottom of the main screen instead of beside your pointer:
 
 In Background mode, 2PixelPilot checks that Cmd+A selected the entire text field before replacing its contents.
 

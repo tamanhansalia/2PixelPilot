@@ -35,7 +35,9 @@ final class ModelLists: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let (list, why) = Self.run({ try tool(provider, arguments) }, timeout: timeout)
             DispatchQueue.main.async {
-                if let list {
+                if let list, list.isEmpty, provider == ChatGPTPlan.providerName {
+                    self?.status[provider] = .failed("Codex returned no compatible models. Check your ChatGPT sign-in and reload the list.")
+                } else if let list {
                     self?.entries[provider] = list
                     self?.status[provider] = .ready
                 } else {
@@ -86,12 +88,14 @@ struct ModelMenu: View {
     @ViewState private var typing = false
 
     private var entries: [ModelList.Entry] { lists.entries[state.provider] ?? [] }
+    private var loadingFirstList: Bool { lists.status[state.provider] == .loading && entries.isEmpty }
 
     var body: some View {
+        let providerToLoad = loadProvider
         VStack(alignment: side, spacing: 4) {
             HStack(spacing: 6) {
                 if side == .trailing { loading }
-                Menu(ModelList.title(state.model, in: entries, provider: state.provider)) {
+                Menu(loadingFirstList ? "Loading models…" : ModelList.title(state.model, in: entries, provider: state.provider)) {
                     ForEach(ModelList.groups(entries, provider: state.provider, selected: state.model)) { g in
                         if g.title.isEmpty {
                             items(g.options)
@@ -103,6 +107,7 @@ struct ModelMenu: View {
                     Button("Type a model name") { typing = true }
                     Button("Reload the list") { lists.load(state.provider, fresh: true) }
                 }
+                .disabled(loadingFirstList)
                 .fixedSize()
                 .accessibilityLabel("Model")
                 .accessibilityHint(hint)
@@ -118,11 +123,11 @@ struct ModelMenu: View {
             }
             if case .failed(let why) = lists.status[state.provider] {
                 Text(why).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                Button("Retry") { lists.load(state.provider, fresh: true) }.buttonStyle(.link)
             }
         }
-        // Again when the provider changes or its key was just saved; without
-        // the key there is no list to ask for.
-        .task(id: "\(state.provider) \(keySaved)") { if keySaved { lists.load(state.provider) } }
+        // A ChatGPT login can finish while this provider is already selected.
+        .task(id: providerToLoad) { if let providerToLoad { lists.load(providerToLoad) } }
         .onChange(of: state.provider) { _, _ in typing = false }
     }
 
@@ -130,8 +135,10 @@ struct ModelMenu: View {
         if lists.status[state.provider] == .loading { ProgressView().controlSize(.small) }
     }
 
-    private var keySaved: Bool {
-        BrainLaunch.provider(named: state.provider).keyAccount.map { state.keyIsSaved($0) } ?? true
+    private var loadProvider: String? {
+        if state.useChatGPTPlan { return state.chatgptSignIn.usable ? state.provider : nil }
+        if let account = BrainLaunch.provider(named: state.provider).keyAccount, !state.keyIsSaved(account) { return nil }
+        return state.provider
     }
 
     private func items(_ options: [ModelList.Option]) -> some View {
@@ -142,6 +149,9 @@ struct ModelMenu: View {
                 state.model = o.id
                 apply()
             }))
+            // Settings uses a custom switch. Inside a macOS menu it creates
+            // empty rows for the switch's spacer and button instead of a checkmark.
+            .toggleStyle(.automatic)
         }
     }
 }

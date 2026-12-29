@@ -142,13 +142,14 @@ extension PopoverView {
     var barAction: BarAction {
         if barWorking { return .stopTask }
         if !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .send }
-        return state.live || state.listening ? .stopListening : .talk
+        return state.live || state.listening || state.talkPending ? .stopListening : .talk
     }
 
     func perform(_ action: BarAction) {
         switch action {
         case .stopTask: state.stop()
         case .send: state.ask(state.draft)
+        case .stopListening where state.talkPending: state.cancelTalk()  // the microphone never opened
         case .stopListening: state.live ? state.setLive(false) : state.stopListening()
         case .talk where state.talksLive:
             state.talkLive()

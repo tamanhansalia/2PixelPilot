@@ -149,6 +149,8 @@ public enum Theme {
         public static let center = CGPoint(x: 12, y: 12)
         public static let tipToCenter = CGSize(width: center.x - tip.x, height: center.y - tip.y)
         public static let restOffset = CGSize(width: 24, height: 20)
+        /// Body centre above the bottom of the usable screen: room for the pill and half a bubble.
+        public static let homeInset: CGFloat = 76
         public static let breathPeriod: Double = 3.6
         public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) / speed.factor }
 

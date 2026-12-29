@@ -185,3 +185,10 @@ def test_all_good_line():
     assert cli.all_good_line(False, True).startswith("All good. Try a safe dry run: pixelpilot run")
     assert "pixelpilot run" not in cli.all_good_line(True, False)
     assert cli.all_good_line(True, True).endswith(cli.CLI_TRY)
+
+
+@pytest.mark.parametrize("seen, works", [(True, True), (False, False), ("false", False), (None, False)])
+def test_a_real_frame_can_confirm_screen_recording_when_preflight_fails(seen, works):
+    lines, fixes = app_status.report(status(screen_recording=False, screen_frames_seen=seen), None, now=NOW)
+    assert ("MISSING" not in lines[1]) is works
+    assert (not fixes) is works

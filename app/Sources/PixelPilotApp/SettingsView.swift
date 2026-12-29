@@ -220,8 +220,11 @@ struct SettingsView: View {
                     Text("Show the companion")
                     Text("The pointer that shows where 2PixelPilot is working.")
                 }
-                Toggle("Follow my cursor when idle", isOn: $state.followCursor)
-                    .disabled(!state.showBuddy)
+                Toggle(isOn: $state.followCursor) {
+                    Text("Follow my cursor when idle")
+                    Text("Off: it waits at the bottom of the screen and moves only to show what it is doing.")
+                }
+                .disabled(!state.showBuddy)
                 Picker("Pointer speed", selection: $state.cursorSpeed) {
                     Text("Slow").tag(Theme.Buddy.Speed.slow)
                     Text("Normal").tag(Theme.Buddy.Speed.normal)
@@ -353,11 +356,7 @@ struct SettingsView: View {
             hero(.models)
             Section {
                 LabeledContent("Provider") {
-                    Picker("Provider", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = ModelChoice.preselectedModel(provider: name)
-                        state.brainSettingsChanged()
-                    })) {
+                    Picker("Provider", selection: Binding(get: { state.provider }, set: { state.chooseModel($0) })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
                     }.labelsHidden().fixedSize()
                 }

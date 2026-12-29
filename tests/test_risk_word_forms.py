@@ -282,6 +282,28 @@ def test_a_joined_name_reads_like_the_spaced_one(joined, spaced):
     assert risky(joined) == risky(spaced) is True
 
 
+def test_ascii_risk_check_matches_all_readings(monkeypatch):
+    # Pin the assumptions behind skipping the other three scans on ASCII.
+    ascii_chars = "".join(map(chr, range(128)))
+    assert ascii_chars.translate(local._LOOKALIKES) == ascii_chars
+    assert local._MARKED_SAFE.search(ascii_chars) is None
+    match = local._match
+    scans = []
+
+    def record(t, hinglish):
+        scans.append(t)
+        return match(t, hinglish)
+
+    monkeypatch.setattr(local, "_match", record)
+    for text in ("ordinary text", "share_my_contacts", "Ｓｅｎｄ", "bhejo", "post_code", "a\u200bb"):
+        n = local.normalize(text).replace("_", " ")
+        assert n.isascii()
+        for hinglish in (True, False):
+            scans.clear()
+            assert risky(text, hinglish) == any(match(t, hinglish) for t in local.readings(n))
+            assert scans == [n]
+
+
 def _risky_before_joiners(text: str) -> bool:
     """`risky` as it was before underscores and hyphens counted as joiners."""
     old = re.compile(local.RISKY.pattern.replace(r"[\s-]*", r"\s*"), re.I)
