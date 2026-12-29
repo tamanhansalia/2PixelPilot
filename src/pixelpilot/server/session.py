@@ -1542,6 +1542,8 @@ class Session:
         if not text.strip():
             raise ValueError("empty task")
         if key is None and (listed := queue.split(text)) is not None:
+            if not listed.items:
+                raise ValueError(queue.ALL_CHECKED)
             return await self.start_list(listed, mode, provider, decider, user)
         self.validate_mode(mode or self.mode)
         if mode and mode != self.mode:
@@ -1707,6 +1709,8 @@ class Session:
             more = queue.TaskList([], keep_going=True)  # the user's say about the list, not a task
         else:
             more = queue.split(text) or queue.TaskList([text.strip()])
+            if not more.items:
+                raise ValueError(queue.ALL_CHECKED)
         if self.list is None:
             if self.list_job is not None and not self.list_job.done():
                 await asyncio.wait([self.list_job])  # the list is reporting its end: start as usual
