@@ -1132,13 +1132,63 @@ public final class ClientSession {
     }
 
     /// The front app's bundle id for client.state, only while a key line
-    /// would go to that same app (`keysPID`: `Executor.targetPID(at: nil)`).
+    /// would go to that same app (`keysPID`: `reportedKeysPID`).
     /// In Background mode keys go to the app last acted on, which need not be
     /// in front: a Return for a chat window behind must not borrow the
     /// exemption of the editor in front. Unknown or over 255 characters: nil.
     static func reportedBundle(_ bundle: String?, frontPID: pid_t?, keysPID: pid_t?) -> String? {
         guard let bundle, bundle.count <= 255, let frontPID, let keysPID, frontPID == keysPID else { return nil }
         return bundle
+    }
+
+    /// The last answer of the launch lookup below (main thread only).
+    var launchLookup: (path: String, pid: pid_t?)?
+    /// A launch lookup is running; the next one starts after it answers.
+    var lookingUpLaunch = false
+    let launchLookupQueue = DispatchQueue(label: "pixelpilot.launch-lookup", qos: .utility)
+
+    /// The app key lines go to, for the state report (public #3444). Runs on
+    /// the main thread and never waits: while an app a Background `open`
+    /// launched is not in the running list yet, the report used to wait up to
+    /// `launchWait` for it on every tick, and the running list only catches
+    /// up on the main run loop, so everything on screen froze for 2 s. Now
+    /// the running list is asked once on a background queue, and the answer
+    /// comes back to the main thread for a later report. Until it names the
+    /// app, no app is reported. The key line itself still waits for the app
+    /// on the executor's queue.
+    func reportedKeysPID() -> pid_t? {
+        let target = executor.keysTarget()
+        guard case .launching(let path) = target else {
+            launchLookup = nil
+            if case .app(let pid) = target { return pid }
+            return nil
+        }
+        if let done = launchLookup, done.path == path, let pid = done.pid, executor.isRunning(pid) { return pid }
+        if !lookingUpLaunch {
+            lookingUpLaunch = true
+            let trip = LaunchLookupTrip(lookup: executor.runningPID, session: self)
+            launchLookupQueue.async {
+                let pid = trip.lookup(path)
+                DispatchQueue.main.async {
+                    guard let session = trip.session else { return }
+                    session.lookingUpLaunch = false
+                    session.launchLookup = (path, pid)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Takes the running-list check to its queue and the answer back to the
+    /// main thread. `lookup` is the executor's check, which key lines already
+    /// call off the main thread; `session` is read only on the main thread.
+    final class LaunchLookupTrip: @unchecked Sendable {
+        let lookup: (String) -> pid_t?
+        weak var session: ClientSession?
+        init(lookup: @escaping (String) -> pid_t?, session: ClientSession) {
+            self.lookup = lookup
+            self.session = session
+        }
     }
 
     /// Frames held for a while (SecureFieldMask): the brain pauses until they
@@ -1207,7 +1257,7 @@ public final class ClientSession {
         s.frontmost_bundle = Self.reportedBundle(
             Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
-            frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
+            frontPID: front?.processIdentifier, keysPID: reportedKeysPID())
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         s.speaking = replyingAloud ? true : nil

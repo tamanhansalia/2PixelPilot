@@ -296,12 +296,31 @@ public final class Executor {
 
     // MARK: - Target resolution
 
+    /// Where a key line goes now, without waiting: an app, an app a
+    /// Background `open` is still launching (keys wait for it), or none.
+    public enum KeysTarget: Equatable {
+        case app(pid_t)
+        case launching(String)
+        case none
+    }
+
+    /// `targetPID(at: nil)` without the launch wait, changing nothing: for the
+    /// state report on the main thread, which must never block (public #3444).
+    public func keysTarget() -> KeysTarget {
+        if let name = targetApp { return Apps.find(name).map { .app($0.processIdentifier) } ?? .none }
+        if let path = launchingPath { return .launching(path) }
+        if let last = lastPID { return .app(last) }
+        if let f = frontmostPID(), f != ownPID { return .app(f) }
+        return .none
+    }
+
+    /// Runs on the executor's queue: a key line may wait here for the app.
     public func targetPID(at point: CGPoint?) -> pid_t? {
-        if let name = targetApp {
-            return Apps.find(name)?.processIdentifier
-        }
-        if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
-        if let path = launchingPath {
+        if targetApp == nil, let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
+        switch keysTarget() {
+        case .app(let pid): return pid
+        case .none: return nil
+        case .launching(let path):
             // A Background `open` of an app still launching: its keys wait for
             // it, and never go to the app used before or the one in front.
             guard let pid = waitRunning(path) else { return nil }
@@ -309,9 +328,6 @@ public final class Executor {
             lastPID = pid
             return pid
         }
-        if let last = lastPID { return last }
-        if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
-        return nil
     }
 
     // MARK: - Execute
@@ -974,6 +990,9 @@ public final class Executor {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url }?.processIdentifier
     }
+
+    /// Whether this process still runs. Replaceable in tests.
+    public var isRunning: (pid_t) -> Bool = { NSRunningApplication(processIdentifier: $0).map { !$0.isTerminated } ?? false }
 
     /// The app a Background `open` launched that was not in the running list
     /// yet (bundle path); nil once found, or after a click names another app.
