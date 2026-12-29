@@ -48,6 +48,8 @@ _AROUND = set(
 )
 _AGREE_PHRASES = ("go ahead", "do it", "please do", "kar do", "theek hai")
 ANSWER_WORDS = 5
+# Words beside a no that ask for nothing: "I said no", "No, not that".
+_INSISTS = set("i said told you not oh hey my god".split())
 # Silence that ends a request, and the shorter one that ends an answer (ms).
 HANGOVER_MS, ANSWER_HANGOVER_MS = 680, 500
 # Audio arrives in packets. A syllable that starts just before zero can
@@ -116,6 +118,16 @@ def yes_no(text: str, *, deleting: bool = False) -> bool | None:
         return None
     # "go ahead" and "do it" say yes without a yes word.
     return True if any(w in _AGREE for w in said) or " ".join(said) in _AGREE_PHRASES else None
+
+
+def only_answers(text: str) -> bool:
+    """A yes or a no and nothing more, so there is no request in it to lose.
+    "Pause the music" and "Open the second one, not the first" hold a word
+    that refuses, but ask for something."""
+    said = _words(clean_transcript(text))
+    if yes_no(text, deleting=True) is True:
+        return True
+    return any(w in _REFUSE for w in said) and all(w in _AGREE | _REFUSE | _AROUND | _INSISTS for w in said)
 
 
 def command(text: str) -> str:
@@ -564,8 +576,10 @@ class HandsFree(VoiceCountdown):
                 # A late answer belongs only to the exact prompt visible when
                 # speech began. It must never approve the next operation.
                 question = phrase.question
+                answers = only_answers(heard)
                 if self.resolve_answer(heard, question):
-                    pass
+                    if yes_no(heard) is False and not (answers or phrase.over_reply):
+                        await self.notice("I took that as a no. If you want something else, please say it again.")
                 elif question and question == s.asking and not question[1] and yes_no(heard, deleting=s.asking_delete):
                     await self.notice("This action needs a click to approve.")
                 elif is_stop(text):
@@ -573,12 +587,16 @@ class HandsFree(VoiceCountdown):
                     if s.live is self:
                         await s.live_stop()
                     return
-                elif (
-                    question
-                    or s.asking
-                    or (time.monotonic() - self.last_answered < 3 and yes_no(heard, deleting=True) is not None)
-                ):
+                elif question or s.asking:
                     note("ignored a non-answer or an answer to an expired question")
+                    if text and not answers:
+                        await self.notice(
+                            "Please answer yes or no first. Then say that again."
+                            if s.asking
+                            else "That question has closed. Please say that again."
+                        )
+                elif time.monotonic() - self.last_answered < 3 and answers:
+                    note("ignored an answer said twice")
                 elif text or (self.partial and heard.strip()):  # nothing heard (or the app's own voice): wait on
                     busy = phrase.busy
                     # Decode an overlapping phrase before dispatching anything.

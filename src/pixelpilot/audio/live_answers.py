@@ -7,7 +7,7 @@ import re
 import time
 
 from . import local_speech
-from .hands_free import ANSWER_HANGOVER_MS, RATE, VoiceCountdown, _words, command, note, yes_no
+from .hands_free import ANSWER_HANGOVER_MS, RATE, VoiceCountdown, _words, command, note, only_answers
 from .stt import make_stt
 from .utterance import is_stop
 from .vad import EnergyVAD
@@ -132,7 +132,9 @@ class LiveAnswers(VoiceCountdown):
                     s.resolve(question[0], False)
                     await s.stop()
             elif request := command(text):
-                if yes_no(text, deleting=True) is not None or is_stop(request):
+                # "Open the second one, not the first" is a request, although
+                # it holds a word that refuses.
+                if only_answers(text) or is_stop(request):
                     return
                 self.blocked = False
                 if _TRASH.fullmatch(" ".join(_words(request))):
