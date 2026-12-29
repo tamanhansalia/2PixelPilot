@@ -526,6 +526,57 @@ import PixelPilotCore
         }
     }
 
+    /// A page nobody clicked yet, with a password field somewhere in it (even
+    /// scrolled out of view), stayed held until a click: "can't check this
+    /// page". Its fields are known, so they are masked and the page is sent.
+    @Test func aPageWithPasswordFieldsIsSentWithAllOfThemMasked() {
+        let (m, c) = mask()
+        let other = CGRect(x: 1, y: 2, width: 30, height: 10)  // the app scan's
+        var now: [CGRect]? = [CGRect(x: 10, y: 500, width: 300, height: 22)]
+        c.result = .found
+        m.pageFields = { page in page == 2 ? now : nil }
+        #expect(m.verdict(.app(42)) == .hold(.webFieldUnknown))  // not checked yet
+        runAll(c)
+        #expect(m.verdict(.app(42)) == .mask([CGRect(x: 10, y: 500, width: 300, height: 22), other]))
+        // The page scrolled: the new place, and the last frame's as well.
+        c.t = 0.1
+        now = [CGRect(x: 10, y: 440, width: 300, height: 22)]
+        #expect(m.verdict(.app(42)) == .mask([CGRect(x: 10, y: 440, width: 300, height: 22),
+                                              CGRect(x: 10, y: 500, width: 300, height: 22), other]))
+        c.t = 0.2
+        #expect(m.verdict(.app(42)) == .mask([CGRect(x: 10, y: 440, width: 300, height: 22), other]))
+        // A field that cannot say where it is: nothing is sent.
+        now = nil
+        #expect(m.verdict(.app(42)) == .hold(.webFieldUnknown))
+        // And a check that is too old counts for nothing.
+        now = []
+        c.queued.removeAll()
+        c.t = 1.5
+        #expect(m.verdict(.app(42)) == .hold(.webFieldUnknown))
+    }
+
+    @Test func whereEveryPasswordFieldIsOrNothing() {
+        let t = page()
+        for id in [10, 11, 12] { t.field(id, secure: true) }
+        let a = CGRect(x: 5, y: 6, width: 200, height: 22), gone = CGRect(x: 5, y: 850, width: 200, height: 0)
+        t.frame[10] = .value(a)
+        t.frame[11] = .value(gone)  // scrolled out of view: Chrome gives it no height
+        #expect(SecureFieldMask.fieldBounds([10, 11], t.ops) == [a])
+        #expect(SecureFieldMask.fieldBounds([11], t.ops) == [])
+        // Somebody is typing a password and a field claims to show nothing.
+        t.secureInput = true
+        #expect(SecureFieldMask.fieldBounds([10, 11], t.ops) == nil)
+        #expect(SecureFieldMask.fieldBounds([10], t.ops) == [a])
+        t.secureInput = false
+        for bad in [SecureFieldMask.AXRead<CGRect>.absent, .failed(.cannotComplete), .failed(.invalidUIElement),
+                    .value(CGRect(x: CGFloat.nan, y: 0, width: 5, height: 5)),
+                    .value(CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 5))] {
+            t.frame[12] = bad
+            #expect(SecureFieldMask.fieldBounds([10, 12], t.ops) == nil, "\(bad)")
+        }
+        #expect(SecureFieldMask.fieldBounds([10], t.ops, deadline: 0) == nil)  // out of time
+    }
+
     /// N3 and S1: another page has its own check; a page found clean says
     /// nothing about the next one.
     @Test func eachPageIsCheckedOnItsOwn() {
@@ -554,10 +605,14 @@ import PixelPilotCore
         let t = page()
         t.field(10, secure: false)
         t.field(11, secure: true)
-        t.search[2] = .value([10, 11])
-        #expect(SecureFieldMask.checkPage(2, t.ops) == .found)
+        t.field(12, secure: true)
+        t.search[2] = .value([11, 10, 12])
+        var kept = [Int]()
+        #expect(SecureFieldMask.checkPage(2, t.ops, keep: { kept = $0 }) == .found)
+        #expect(kept == [11, 12])  // every one, not the first
         t.search[2] = .value([10])
-        #expect(SecureFieldMask.checkPage(2, t.ops) == .clean)
+        #expect(SecureFieldMask.checkPage(2, t.ops, keep: { kept = $0 }) == .clean)
+        #expect(kept.isEmpty)
         t.search[2] = .value([])
         #expect(SecureFieldMask.checkPage(2, t.ops) == .clean)
         #expect(!t.log.contains { $0.hasPrefix("children") })  // the search answered: no walk
@@ -663,6 +718,8 @@ import PixelPilotCore
             #expect(hold.overlayText.contains("a password field") == (hold == .noBounds), "\(hold)")
         }
         #expect(SecureFieldMask.Hold.webFieldUnknown.overlayText.contains("Click into the page"))
+        // The pill shows 40 characters: longer texts lost the part that says what to do.
+        for hold in all { #expect(CompanionNotice.fit(hold.overlayText) == hold.overlayText, "\(hold)") }
     }
 
     // MARK: The flipped list survives a crash (S5)

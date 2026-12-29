@@ -32,7 +32,8 @@ import PixelPilotCore
 /// Accessibility (its app is then asked for AXManualAccessibility, whatever
 /// it is), when any read on the way fails, and when neither answers, until a
 /// check of that page alone (`checkPage`, in the background, cached clean
-/// for `pageTTL`) finds no password field in it.
+/// for `pageTTL`) finds no password field in it, or finds them all and can
+/// say where each one is: then those are masked and the rest is sent.
 public final class SecureFieldMask: @unchecked Sendable {
     public static let shared = SecureFieldMask()
 
@@ -50,15 +51,16 @@ public final class SecureFieldMask: @unchecked Sendable {
         case webPageTooLarge = "frame held: the web page is too large to check for password fields"
         case webPageHidden = "frame held: the web page shows no content to Accessibility"
 
-        /// What the overlay says: "a password field" only when one is focused.
+        /// What the overlay says, within its 40 characters (the log has the
+        /// reason): "a password field" only when one is focused.
         public var overlayText: String {
             switch self {
             case .noAccess: return "Allow Accessibility to share the screen"
-            case .noBounds: return "Screen paused: a password field is focused"
-            case .focusedUnknown: return "2PixelPilot can't check the focused field for a password. Click into the app to continue."
-            case .webFieldUnknown: return "2PixelPilot can't check this page for password fields. Click into the page to continue."
-            case .webPageTooLarge: return "This page is too large to check for password fields. Click into a field to continue."
-            case .webPageHidden: return "2PixelPilot can't see this page's content, so it can't check it for password fields."
+            case .noBounds: return "Paused: a password field is focused"
+            case .focusedUnknown: return "Click into the app so I can see it"
+            case .webFieldUnknown: return "Click into the page so I can see it"
+            case .webPageTooLarge: return "Big page: click into a field to go on"
+            case .webPageHidden: return "I can't see this page's content"
             }
         }
     }
@@ -74,6 +76,9 @@ public final class SecureFieldMask: @unchecked Sendable {
     var scan: (pid_t) -> Scan = { SecureFieldMask.scanSecure(pid: $0) }
     /// A check of one web page (by `identity`) for password fields.
     var checkPage: (Int) -> PageCheck = { SecureFieldMask.checkRememberedPage($0) }
+    /// Where the password fields of a checked page are now; nil when one of
+    /// them cannot say.
+    var pageFields: (Int) -> [CGRect]? = { SecureFieldMask.rememberedFieldBounds($0) }
     /// Local log lines (the client log, never the brain).
     public var onLog: ((String) -> Void)?
     private var cappedLogged = Set<pid_t>()
@@ -91,6 +96,8 @@ public final class SecureFieldMask: @unchecked Sendable {
     private var scanning = false
     private var pageChecks: [Int: (at: Double, result: PageCheck)] = [:]
     private var pageChecking = Set<Int>()
+    /// The page's password fields as read for its previous frame.
+    private var pageRects: (page: Int, at: Double, rects: [CGRect])?
     private var trust: (at: Double, ok: Bool)?
 
     public func verdict(_ scope: Scope) -> Verdict {
@@ -114,8 +121,14 @@ public final class SecureFieldMask: @unchecked Sendable {
         case .app(let p): pid = p
         }
         // A page that would not say where its focus is: only once a check of
-        // that page alone found no password field in it.
-        let pageHold = webPage.flatMap { self.pageHold($0) }
+        // that page alone found no password field in it, or all of them.
+        var pageHold: Hold?
+        if let webPage {
+            switch pageVerdict(webPage) {
+            case .mask(let fields): out += fields
+            case .hold(let why): pageHold = why
+            }
+        }
         guard let pid else { return pageHold.map { .hold($0) } ?? .mask(out) }
         lock.lock()
         let known = last?.pid == pid ? last?.rects ?? [] : []
@@ -151,12 +164,15 @@ public final class SecureFieldMask: @unchecked Sendable {
         return .mask(out)
     }
 
-    /// Focus is somewhere in this page and the page would not say where. Held
-    /// unless a check of the page under `pageTTL` old found no password field;
-    /// a page check is started when none is under `pageRefresh` old. Held on
-    /// the first frames of a page, while a check fails or times out, and
-    /// with its own reason when even the page check stops at its limit.
-    private func pageHold(_ page: Int) -> Hold? {
+    /// Focus is somewhere in this page, or nowhere (a page nobody clicked yet),
+    /// and the page would not say. Held unless a check of the page is under
+    /// `pageTTL` old and found no password field, or every one of them; then
+    /// all of those are masked, whichever has the focus. A page check is
+    /// started when none is under `pageRefresh` old. Held on the first frames
+    /// of a page, while a check fails or times out, while a field it found
+    /// cannot say where it is, and with its own reason when even the page
+    /// check stops at its limit.
+    private func pageVerdict(_ page: Int) -> Verdict {
         lock.lock()
         let cached = pageChecks[page]
         let age = cached.map { now() - $0.at } ?? .infinity
@@ -174,11 +190,22 @@ public final class SecureFieldMask: @unchecked Sendable {
                 lock.unlock()
             }
         }
-        guard let cached, age < pageTTL else { return .webFieldUnknown }
+        guard let cached, age < pageTTL else { return .hold(.webFieldUnknown) }
         switch cached.result {
-        case .clean: return nil
-        case .capped: return .webPageTooLarge
-        case .found, .failed: return .webFieldUnknown
+        case .clean: return .mask([])
+        case .capped: return .hold(.webPageTooLarge)
+        case .failed: return .hold(.webFieldUnknown)
+        case .found:
+            // Read for this frame, like the focused field: the page may have
+            // scrolled since the check. The frame's pixels are a little older,
+            // so where the fields were for the last frame is masked as well.
+            guard let rects = pageFields(page) else { return .hold(.webFieldUnknown) }
+            lock.lock()
+            defer { lock.unlock() }
+            let t = now()
+            let before = pageRects.flatMap { $0.page == page && t - $0.at < pageTTL ? $0.rects : nil } ?? []
+            pageRects = (page, t, rects)
+            return .mask(rects + before.filter { !rects.contains($0) })
         }
     }
 
@@ -579,7 +606,7 @@ public final class SecureFieldMask: @unchecked Sendable {
     /// What a check of one page found.
     public enum PageCheck: Equatable, Sendable {
         case clean  // no password field in the page
-        case found  // a password field in the page
+        case found  // password fields in the page, every one of them known
         case capped  // stopped at its limit: fields past it are not known
         case failed  // a read failed or timed out
     }
@@ -591,9 +618,16 @@ public final class SecureFieldMask: @unchecked Sendable {
     /// for its text fields, then each one's role and subrole. When the
     /// browser does not support the search, only that page's subtree is
     /// walked, with its own budget. A failed read or a timeout is `failed`:
-    /// it never lets frames through.
-    static func checkPage<E>(_ page: E, _ ax: AXOps<E>, maxNodes: Int = 3000, deadline: Double = 0.3) -> PageCheck {
+    /// it never lets frames through. `keep` gets every password field of a
+    /// page that is `found`.
+    static func checkPage<E>(_ page: E, _ ax: AXOps<E>, maxNodes: Int = 3000, deadline: Double = 0.3,
+                             keep: ([E]) -> Void = { _ in }) -> PageCheck {
         ax.setTimeout(page)
+        var found = [E]()
+        func done() -> PageCheck {
+            keep(found)
+            return found.isEmpty ? .clean : .found
+        }
         // nil: a read failed.
         func secure(_ e: E) -> Bool? {
             ax.setTimeout(e)
@@ -614,9 +648,9 @@ public final class SecureFieldMask: @unchecked Sendable {
             if fields.count >= searchLimit { return .capped }
             for f in fields {
                 guard let s = secure(f) else { return .failed }
-                if s { return .found }
+                if s { found.append(f) }
             }
-            return .clean
+            return done()
         case .failed:
             return .failed
         case .absent:
@@ -629,14 +663,35 @@ public final class SecureFieldMask: @unchecked Sendable {
             guard seen < maxNodes, ax.now() < end else { return .capped }
             seen += 1
             guard let s = secure(el) else { return .failed }
-            if s { return .found }  // nothing under a password field is read
+            if s {  // nothing under a password field is read
+                found.append(el)
+                continue
+            }
             switch ax.children(el) {
             case .value(let kids): stack += kids
             case .absent: break
             case .failed: return .failed
             }
         }
-        return .clean
+        return done()
+    }
+
+    /// Where a page's password fields are now. A field scrolled or clipped out
+    /// of view has a place but no size: nothing of it shows, so there is
+    /// nothing to mask. Nil (hold) when a field cannot say, when they take
+    /// longer than `deadline`, and when a field shows nothing while Secure
+    /// Input is on (somebody is typing a password: its place may be wrong).
+    static func fieldBounds<E>(_ fields: [E], _ ax: AXOps<E>, deadline: Double = focusWait) -> [CGRect]? {
+        let end = ax.now() + deadline
+        var out = [CGRect](), empty = false
+        for f in fields {
+            guard ax.now() < end else { return nil }
+            ax.setTimeout(f)
+            guard case .value(let r) = ax.frame(f),
+                  [r.origin.x, r.origin.y, r.size.width, r.size.height].allSatisfy(\.isFinite) else { return nil }
+            if r.size.width > 0, r.size.height > 0 { out.append(r) } else { empty = true }
+        }
+        return empty && ax.secureInput() ? nil : out
     }
 
     /// AXUIElementsForSearchPredicate with the text-field search key, from
@@ -663,11 +718,25 @@ public final class SecureFieldMask: @unchecked Sendable {
     // The pages the probe could not see into, for `checkPage` by identity.
     private static let pagesLock = NSLock()
     nonisolated(unsafe) private static var pages: [Int: AXUIElement] = [:]
+    /// The password fields the last check of each page found.
+    nonisolated(unsafe) private static var pageSecure: [Int: [AXUIElement]] = [:]
+    /// The timeout of a page check's reads: off the capture queue, so a busy
+    /// browser gets more time than a frame would wait (a page of 20,000 rows
+    /// takes 50 ms on a quiet Mac).
+    static let pageTimeout: Float = 0.25
+    static let pageAX: AXOps<AXUIElement> = {
+        var ax = liveAX
+        ax.setTimeout = { AXUIElementSetMessagingTimeout($0, pageTimeout) }
+        return ax
+    }()
 
     static func rememberPage(_ page: AXUIElement) {
         pagesLock.lock()
         defer { pagesLock.unlock() }
-        if pages.count >= 16 { pages.removeAll() }
+        if pages.count >= 16 {
+            pages.removeAll()
+            pageSecure.removeAll()
+        }
         pages[identity(page)] = page
     }
 
@@ -676,7 +745,20 @@ public final class SecureFieldMask: @unchecked Sendable {
         let page = pages[id]
         pagesLock.unlock()
         guard let page else { return .failed }
-        return checkPage(page, liveAX)
+        return checkPage(page, pageAX) { fields in
+            pagesLock.lock()
+            pageSecure[id] = fields
+            pagesLock.unlock()
+        }
+    }
+
+    static func rememberedFieldBounds(_ id: Int) -> [CGRect]? {
+        pagesLock.lock()
+        let fields = pageSecure[id]
+        pagesLock.unlock()
+        // None known for a page that has some: it was forgotten since. Hold.
+        guard let fields, !fields.isEmpty else { return nil }
+        return fieldBounds(fields, liveAX)
     }
 
     /// An element's identity across reads: CFHash agrees with CFEqual.
