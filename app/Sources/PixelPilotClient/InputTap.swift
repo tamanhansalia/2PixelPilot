@@ -10,6 +10,8 @@ public final class UserInputTap {
     public var onDecision: ((InputArbiter.Decision, ObservedInput) -> Void)?
     /// Every Esc the user presses (not ours): stops speech and clears ink.
     public var onEscape: (() -> Void)?
+    /// Every other key and click of the user's (not ours); a click with its place.
+    var onPress: ((CGPoint?) -> Void)?
     /// Direction only, at the start of a gesture and occasionally during long scrolls.
     var onScroll: ((String) -> Void)?
     private var lastScroll: (time: Double, direction: String)?
@@ -85,7 +87,11 @@ public final class UserInputTap {
     /// Feed one event through the arbiter (also used by tests).
     @discardableResult
     public func handle(_ input: ObservedInput) -> InputArbiter.Decision {
-        if input.kind == .keyDown, input.keyCode == 53, !input.isOurs { onEscape?() }
+        if input.kind == .keyDown, input.keyCode == 53, !input.isOurs {
+            onEscape?()
+        } else if input.kind == .keyDown || input.kind == .mouseDown, !input.isOurs {
+            onPress?(input.x.flatMap { x in input.y.map { CGPoint(x: x, y: $0) } })
+        }
         let d = arbiter.observe(input, agentBusy: agentBusy())
         if d != .ignore { onDecision?(d, input) }
         return d

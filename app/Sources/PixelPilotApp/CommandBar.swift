@@ -114,20 +114,27 @@ extension PopoverView {
         state.current != nil || (state.status == .connected && CommandBarController.busy(state.label))
     }
 
-    /// The running task in place of the field: its current step, and the
-    /// countdown while it waits for an answer.
+    /// What the row says while it works: the open question and the seconds
+    /// left to answer it, else the task.
+    func barNow(at t: Double = BuddyModel.now) -> (text: String, seconds: Int?) {
+        if let c = state.overlay.model.confirm { return (c.step, Int(c.remaining(at: t).rounded(.up))) }
+        return (state.current?.title ?? "\(state.label.word)…", nil)
+    }
+
+    /// The running task in place of the field, and the countdown while it
+    /// waits for an answer.
     var barStep: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            let step = state.current?.steps.last { $0.status == .active || $0.status == .waiting }
+            let now = barNow()
             HStack(spacing: 6) {
-                StepGlyph(status: step?.status ?? .active)
-                Text(step?.text ?? state.current?.title ?? "\(state.label.word)…")
+                StepGlyph(status: now.seconds == nil ? .active : .waiting)
+                Text(now.text)
                     .font(.system(size: 12))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(state.current.map { "\($0.title) · \(elapsed($0.duration))" } ?? "")
-                if step?.status == .waiting {
-                    Text("\(state.countdown) s").font(.system(size: 12).monospacedDigit()).foregroundStyle(P.holdText)
+                if let s = now.seconds {
+                    Text("\(s) s").font(.system(size: 12).monospacedDigit()).foregroundStyle(P.holdText)
                 }
             }
             .accessibilityElement(children: .combine)

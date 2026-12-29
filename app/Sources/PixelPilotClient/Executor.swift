@@ -296,12 +296,31 @@ public final class Executor {
 
     // MARK: - Target resolution
 
+    /// Where a key line goes now, without waiting: an app, an app a
+    /// Background `open` is still launching (keys wait for it), or none.
+    public enum KeysTarget: Equatable {
+        case app(pid_t)
+        case launching(String)
+        case none
+    }
+
+    /// `targetPID(at: nil)` without the launch wait, changing nothing: for the
+    /// state report on the main thread, which must never block (public #3444).
+    public func keysTarget() -> KeysTarget {
+        if let name = targetApp { return Apps.find(name).map { .app($0.processIdentifier) } ?? .none }
+        if let path = launchingPath { return .launching(path) }
+        if let last = lastPID { return last == ownPID ? .none : .app(last) }  // never into 2PixelPilot's own windows
+        if let f = frontmostPID(), f != ownPID { return .app(f) }
+        return .none
+    }
+
+    /// Runs on the executor's queue: a key line may wait here for the app.
     public func targetPID(at point: CGPoint?) -> pid_t? {
-        if let name = targetApp {
-            return Apps.find(name)?.processIdentifier
-        }
-        if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
-        if let path = launchingPath {
+        if targetApp == nil, let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
+        switch keysTarget() {
+        case .app(let pid): return pid
+        case .none: return nil
+        case .launching(let path):
             // A Background `open` of an app still launching: its keys wait for
             // it, and never go to the app used before or the one in front.
             guard let pid = waitRunning(path) else { return nil }
@@ -309,9 +328,6 @@ public final class Executor {
             lastPID = pid
             return pid
         }
-        if let last = lastPID { return last }
-        if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
-        return nil
     }
 
     // MARK: - Execute
@@ -854,6 +870,20 @@ public final class Executor {
     public var targetBrowser: () -> URL? = { nil }
     public var defaultHandler: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
 
+    /// Is the app at this path 2PixelPilot itself (this copy, or another copy
+    /// with the same identifier, which macOS takes for the running one)?
+    /// Replaceable in tests.
+    public var isThisApp: (String) -> Bool = { path in
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        if url == Bundle.main.bundleURL.standardizedFileURL { return true }
+        guard let own = Bundle.main.bundleIdentifier else { return false }
+        return Bundle(url: url)?.bundleIdentifier == own
+    }
+
+    /// `open` of 2PixelPilot itself: shows its Settings, brought forward or
+    /// not. Set by the app; called on the main queue.
+    public var showThisApp: (_ front: Bool) -> Void = { _ in }
+
     /// With a target app, `open` may only bring that app forward.
     func isTargetApp(_ path: String) -> Bool {
         guard let t = targetApp?.lowercased() else { return true }
@@ -906,7 +936,16 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
-        if let err = performOpen(target, mode == .drive) { return fail(err) }
+        let itself: Bool = { if case .app(let path) = target { return isThisApp(path) } else { return false } }()
+        if itself {
+            // Opening a running app reaches it as a click on its Dock icon,
+            // and here the second one closes the pill, stops the task and
+            // turns listening off. It is open already: show its window.
+            let front = mode == .drive
+            DispatchQueue.main.async { [showThisApp] in showThisApp(front) }
+        } else if let err = performOpen(target, mode == .drive) {
+            return fail(err)
+        }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.
@@ -921,7 +960,9 @@ public final class Executor {
                 // running can be missing from it here. Keys then went to the
                 // app in front ("open calculator and add 2 and 2" typed into
                 // Finder, public benchmark). Its keys wait for it instead.
-                if let pid = runningPID(path) {
+                if itself {
+                    lastPID = ownPID  // keys are refused until a click or another open
+                } else if let pid = runningPID(path) {
                     lastPID = pid
                 } else {
                     lastPID = nil
@@ -974,6 +1015,9 @@ public final class Executor {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url }?.processIdentifier
     }
+
+    /// Whether this process still runs. Replaceable in tests.
+    public var isRunning: (pid_t) -> Bool = { NSRunningApplication(processIdentifier: $0).map { !$0.isTerminated } ?? false }
 
     /// The app a Background `open` launched that was not in the running list
     /// yet (bundle path); nil once found, or after a click names another app.

@@ -341,12 +341,28 @@ public final class ClientSession {
         publishState(force: true)
     }
 
-    /// One Esc: stop talking and wipe the drawings (the brain hears it).
-    /// Esc twice still stops everything.
+    /// One Esc: answer an open question with no, stop talking and wipe the
+    /// drawings (the brain hears it). Esc twice still stops everything. The
+    /// card promises this key, and its window never has the keyboard while
+    /// another app is in front, so the card's own shortcut cannot keep the promise.
     func escapePressed() {
+        overlay?.model.answerConfirm(false, source: .key)
+        hush()
+    }
+
+    private func hush() {
         stopSpeaking()
         overlay?.model.clearInk()
         overlay?.drawing.store.clear(byUser: true)
+    }
+
+    /// The user types, or clicks somewhere else, while a card counts down to
+    /// going ahead by itself: they are not watching it run out, so it waits
+    /// for their answer instead. Not in Background, where they go on working.
+    func userPressed(at point: CGPoint?) {
+        guard config.interruptsOnInput, let m = overlay?.model, m.confirm?.auto == true else { return }
+        if let point, m.pillRect?.contains(point) == true { return }  // a click on the card is an answer
+        m.waitForAnswer(confirmCountdown)
     }
 
     /// What this client tells the brain it can do.
@@ -396,9 +412,12 @@ public final class ClientSession {
             t.onEscape = { [weak self] in
                 DispatchQueue.main.async { self?.escapePressed() }
             }
+            t.onPress = { [weak self] at in
+                DispatchQueue.main.async { self?.userPressed(at: at) }
+            }
             if !t.start() {
                 if config.mode == .drive {
-                    events.disconnected("Drive requires Input Monitoring")
+                    events.disconnected(InputReadiness.driveNeedsInputMonitoring)
                     return
                 }
                 events.log("input tap unavailable; user takeover detection is off")
@@ -1116,13 +1135,63 @@ public final class ClientSession {
     }
 
     /// The front app's bundle id for client.state, only while a key line
-    /// would go to that same app (`keysPID`: `Executor.targetPID(at: nil)`).
+    /// would go to that same app (`keysPID`: `reportedKeysPID`).
     /// In Background mode keys go to the app last acted on, which need not be
     /// in front: a Return for a chat window behind must not borrow the
     /// exemption of the editor in front. Unknown or over 255 characters: nil.
     static func reportedBundle(_ bundle: String?, frontPID: pid_t?, keysPID: pid_t?) -> String? {
         guard let bundle, bundle.count <= 255, let frontPID, let keysPID, frontPID == keysPID else { return nil }
         return bundle
+    }
+
+    /// The last answer of the launch lookup below (main thread only).
+    var launchLookup: (path: String, pid: pid_t?)?
+    /// A launch lookup is running; the next one starts after it answers.
+    var lookingUpLaunch = false
+    let launchLookupQueue = DispatchQueue(label: "pixelpilot.launch-lookup", qos: .utility)
+
+    /// The app key lines go to, for the state report (public #3444). Runs on
+    /// the main thread and never waits: while an app a Background `open`
+    /// launched is not in the running list yet, the report used to wait up to
+    /// `launchWait` for it on every tick, and the running list only catches
+    /// up on the main run loop, so everything on screen froze for 2 s. Now
+    /// the running list is asked once on a background queue, and the answer
+    /// comes back to the main thread for a later report. Until it names the
+    /// app, no app is reported. The key line itself still waits for the app
+    /// on the executor's queue.
+    func reportedKeysPID() -> pid_t? {
+        let target = executor.keysTarget()
+        guard case .launching(let path) = target else {
+            launchLookup = nil
+            if case .app(let pid) = target { return pid }
+            return nil
+        }
+        if let done = launchLookup, done.path == path, let pid = done.pid, executor.isRunning(pid) { return pid }
+        if !lookingUpLaunch {
+            lookingUpLaunch = true
+            let trip = LaunchLookupTrip(lookup: executor.runningPID, session: self)
+            launchLookupQueue.async {
+                let pid = trip.lookup(path)
+                DispatchQueue.main.async {
+                    guard let session = trip.session else { return }
+                    session.lookingUpLaunch = false
+                    session.launchLookup = (path, pid)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Takes the running-list check to its queue and the answer back to the
+    /// main thread. `lookup` is the executor's check, which key lines already
+    /// call off the main thread; `session` is read only on the main thread.
+    final class LaunchLookupTrip: @unchecked Sendable {
+        let lookup: (String) -> pid_t?
+        weak var session: ClientSession?
+        init(lookup: @escaping (String) -> pid_t?, session: ClientSession) {
+            self.lookup = lookup
+            self.session = session
+        }
     }
 
     /// Frames held for a while (SecureFieldMask): the brain pauses until they
@@ -1191,7 +1260,7 @@ public final class ClientSession {
         s.frontmost_bundle = Self.reportedBundle(
             Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
-            frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
+            frontPID: front?.processIdentifier, keysPID: reportedKeysPID())
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         s.speaking = replyingAloud ? true : nil
@@ -1617,7 +1686,12 @@ public final class ClientSession {
         // own frame: a screen that changed since is not a reason to fail it
         // (public #938).
         let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
-        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+        // A scroll presses no button: pixels that moved under it (a video, a
+        // blinking caret) are no reason to refuse it and wait for a new plan.
+        // Only a picture that now shows another display or area is.
+        let scrollsSamePlace: Bool = { if case .scroll = command { return mapping == latest } else { return false } }()
+        if !readsItsFrame, !scrollsSamePlace, let pt = command.point,
+           history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
@@ -1768,7 +1842,7 @@ public final class ClientSession {
             events.inputStopped()
             talk.begin(keeping: false)  // discard any partial push-to-talk recording
             voice.flush()
-            escapePressed()
+            hush()
         }
         inFlight = nil
         busy = false

@@ -302,6 +302,8 @@ final class AppState: ObservableObject {
     }
     /// Shows the disclosure window (set by the app delegate).
     var showDisclosure: () -> Void = {}
+    /// "Open 2PixelPilot" from the agent: Settings, brought forward or not. Set by the app delegate.
+    var showSettings: (_ front: Bool) -> Void = { _ in }
 
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
@@ -1180,6 +1182,7 @@ final class AppState: ObservableObject {
     /// What the app does with a session's events. Separate from opening it,
     /// so tests can drive a session that never connects anywhere.
     func wire(_ s: ClientSession) {
+        s.executor.showThisApp = { [weak self] front in self?.showSettings(front) }
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -1254,6 +1257,12 @@ final class AppState: ObservableObject {
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
             if lost { self.recover(after: why) }
+            // Not the brain: say which switch Drive needs, with Retry beside it (public #2862).
+            if why == InputReadiness.driveNeedsInputMonitoring {
+                let problem = InputReadiness.inputMonitoring()
+                self.brainNote = problem.full
+                self.overlay.model.showError(problem.short)
+            }
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
