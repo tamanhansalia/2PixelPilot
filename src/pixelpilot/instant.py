@@ -127,8 +127,13 @@ def sure_open(said: str, name: str, apps: Iterable[str]) -> bool:
 
 
 # Where the first step of a longer request ends: "Go to Chrome, open my email
-# and ...", "Open Notes and then write ...".
-_NEXT_STEP = re.compile(r"\s*[,;.]\s+(?:and\s+|then\s+)*|\s+(?:and\s+then|and|then)\s+", re.I)
+# and ...", "Open Notes and then write ...". Speech often arrives without the
+# comma ("Go to Chrome open email, ..."), so a verb after the name ends it too.
+_NEXT_STEP = re.compile(
+    r"\s*[,;.]\s+(?:and\s+|then\s+)*|\s+(?:and\s+then|and|then)\s+|"
+    r"(?<=\w)\s+(?=(?:open|search|find|look|click|type|write|play|select|delete|check)\s+\w)",
+    re.I,
+)
 
 
 def first_open(text: str, *, platform: str | None = None, app: str | None = None, apps: Iterable[str] = ()):
@@ -142,7 +147,7 @@ def first_open(text: str, *, platform: str | None = None, app: str | None = None
     request = _POLITE.sub("", text.strip())
     if lead := _LEAD_IN.match(request):
         request = request[lead.end() :]
-    end = _NEXT_STEP.search(request)
+    end = _NEXT_STEP.search(request, len(request.split(None, 1)[0]) + 1 if request.strip() else 0)
     if end is None or not end.start() or not request[end.end() :].strip(" .!?"):
         return None
     said = request[: end.start()]

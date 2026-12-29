@@ -29,6 +29,12 @@ APPS = ("Google Chrome", "Finder", "Notes")
     [
         ("Go to Chrome, open email, and search for invoice", "Google Chrome"),
         ("Okay, go to Chrome. Then open YouTube", "Google Chrome"),
+        # As the speech model writes it for Indian voices: no comma.
+        ("Go to Chrome Open Email, search for invoice, and after that select all", "Google Chrome"),
+        ("Go to Chrome open email, search for invoice", "Google Chrome"),
+        ("open Notes write buy milk", "Notes"),
+        ("Search for open source apps", None),
+        ("find open Notes windows", None),
         ("I want you to go to Chrome and open YouTube", "Google Chrome"),
         ("open Notes and then write buy milk", "Notes"),
         ("open YouTube and search for cats", "YouTube"),
