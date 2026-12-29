@@ -15,7 +15,7 @@ Environment:
                     ends-turn (the model ends an open turn instead of calling the tool again)
 
 A tool call stays open until 2PixelPilot answers it. An answer that carries the
-next step ("2PixelPilot handled your lines. ...") is followed by the next tool
+next step ("2PixelPilot is done with your lines ...") is followed by the next tool
 call in the same turn, like a model that keeps working; any other answer ends
 the turn.
 """
@@ -190,7 +190,7 @@ def serve():
             tid, turn = open_calls.pop(rid)
             result = msg.get("result") or {}
             items = result.get("contentItems") or [{}]
-            goes_on = result.get("success") and str(items[0].get("text") or "").startswith("2PixelPilot handled")
+            goes_on = result.get("success") and str(items[0].get("text") or "").startswith("2PixelPilot is done with")
             if goes_on and MODE != "ends-turn":
                 call_tool(tid, turn)
                 continue

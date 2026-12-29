@@ -144,8 +144,13 @@ def test_ambiguous_and_named_followups(monkeypatch):
         trail = s.scroll_context
         assert await trail.lookup("Write a new email") is None
         assert trail.matches_name("Interstellar") and not trail.matches_name("Safari")
-        unknown = await trail.lookup("open that video")
+        unknown = await trail.lookup("open that video I saw")
         assert unknown.ambiguous
+        # On screen now, as far as anyone can tell: the model looks and clicks.
+        for on_screen in ("Play this video", "open that video", "Open this link.", "click it", "Show me this result"):
+            assert await trail.lookup(on_screen) is None, on_screen
+        above = await trail.lookup("click the link above")
+        assert above.direction == "up" and not above.ambiguous
         named = await trail.lookup("play the Inter Stellar trailer I saw")
         assert named.keys and named.direction == "up"
         assert (await trail.lookup("open it")).keys == named.keys

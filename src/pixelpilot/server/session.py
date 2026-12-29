@@ -1200,7 +1200,7 @@ class Session:
                         answer = AUTO_YES
                     self.resolve(d["confirm_id"], answer)
             case "computer.input.nack":
-                await self.stop()
+                await self.stop(reason=self.NACK_REASONS.get(d.get("scope"), "Stopped by the app."))
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
             case "routines.set":
@@ -1882,12 +1882,21 @@ class Session:
             self.fresh_after = None
             return
 
+    NACK_REASONS = {"user-input": "Stopped: you moved the mouse or pressed a key.", "escape": "Stopped with Esc."}
+
+    def record_stop(self, task_id, reason):
+        """Say in History why a task ended. Fixed words only, never the
+        request or screen text. A reason already noted stays the last one."""
+        self.stopped.add(task_id)
+        self.tasks.note(reason, task_id)
+        log(f"task {task_id} stopped: {reason}")
+
     async def _cancelled_job(self, t):
         # Closing Live can cancel a job through its delegate watcher.
         # Explicit Stop and session shutdown already finish it in stop().
         if self.stopping or self.job is not asyncio.current_task() or self.current != t.id:
             return
-        self.stopped.add(t.id)
+        self.record_stop(t.id, "Stopped before it was finished.")
         self.tasks.done(t.id)
         self.current = None
         with suppress(Exception):  # a disconnected client must not mask cancellation
@@ -2190,6 +2199,8 @@ class Session:
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}”: {why}"[:300])
             elif not ran:
                 self.stopped.add(t.id)
+                # Not a stop by the user: requests waiting behind it still run.
+                status = "failed"
                 why = (
                     failed[0].extra.get("error")
                     if failed and failed[0].extra.get("error")
@@ -2210,6 +2221,8 @@ class Session:
                     if b.gate.asked_cmd is not None and b.gate.asked_cmd == getattr(self, "cmd_id", None)
                     else None
                 )
+                if declined or self.stopping or b.killswitch.stopped and why == "stopped":
+                    status = "stopped"
                 reason = (
                     declined
                     or self.INSTANT_ERRORS.get(code)
@@ -2226,6 +2239,7 @@ class Session:
             self.tasks.note(str(exc), t.id)
             await self.emit("error", code=acting_code(exc), message=str(exc))
         except instant.InstantError as exc:
+            status = "failed"  # nobody stopped it
             self.stopped.add(t.id)
             self.tasks.note(str(exc), t.id)
             await self.emit("error", code="instant", message=str(exc))
@@ -2668,7 +2682,7 @@ class Session:
         self.job = asyncio.create_task(run())
         return self.job
 
-    async def stop(self, notify=True):
+    async def stop(self, notify=True, reason="Stopped by you."):
         self.profile_question = None
         self.scroll_context.clear()
         self.recent_work.clear()
@@ -2710,7 +2724,7 @@ class Session:
                 self.end_list_tasks(self.list[1])
             self.list = None
             if self.current:
-                self.stopped.add(self.current)
+                self.record_stop(self.current, reason)
                 self.tasks.done(self.current)
                 self.current = None
         finally:

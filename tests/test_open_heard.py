@@ -178,3 +178,31 @@ def test_only_a_missing_name_is_recoverable_in_drive():
     for error in ("no_target_app", "off_target_app", "element_disabled: x", "open_failed", "stale_target", None):
         assert recoverable(error, "drive") is None
     assert recoverable("open_not_found", "guide") is None
+
+
+@pytest.mark.parametrize(
+    "scope, says", [("user-input", "you moved the mouse"), ("escape", "Esc"), (None, "Stopped by you")]
+)
+def test_history_says_why_a_task_stopped(monkeypatch, scope, says):
+    """24 of 46 stopped tasks in the owner's history gave no reason."""
+
+    class Slow(FakeProvider):
+        async def stream(self, *a, **kw):
+            await asyncio.sleep(30)
+            yield 'done "late"\n'
+
+    monkeypatch.setattr(Session, "warm_provider", AsyncMock())
+    monkeypatch.setattr(Session, "planner", lambda *args: Slow(script=[]))
+
+    async def run():
+        async with client("drive", provider="chatgpt:test", decider="local") as (ws, s):
+            await send(ws, "input.text.append", text="find the cheapest flight to Pune")
+            await until(ws, "computer.label.updated", label="Thinking")
+            if scope:
+                await send(ws, "computer.input.nack", scope=scope, cmd_ids=[], released=[])
+            else:
+                await s.stop()
+            ended = await until(ws, "task.updated", state="stopped")
+            assert says in " ".join(ended["notes"])
+
+    asyncio.run(run())

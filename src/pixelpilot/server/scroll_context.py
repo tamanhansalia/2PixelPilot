@@ -33,6 +33,10 @@ _LOOK = re.compile(r"\b(open|play|click|select|watch|find|show|read|look|take me
 _ABOVE = re.compile(r"\b(above|upper|higher|up there|back up|up top|further up|upward)\b", re.I)
 _BELOW = re.compile(r"\b(below|lower|down there|back down|further down)\b", re.I)
 _REFERENCE = re.compile(r"\b(it|one|that|this|earlier|before|previous|scrolled|saw|passed|back|again)\b", re.I)
+# Only these say the item is from an earlier view. "Play this video" or "open
+# that link" right after a scroll means one on screen: read as an earlier one,
+# every click on it was refused and the task ended.
+_EARLIER = re.compile(r"\b(earlier|before|previous|previously|scrolled|saw|passed|back)\b", re.I)
 _MEDIA = re.compile(r"\b(video|poster|link|thumbnail|result|trailer|movie|card)\b", re.I)
 
 
@@ -278,11 +282,13 @@ class ScrollContext:
         if not steps:
             return None
         explicit = "up" if _ABOVE.search(task) else "down" if _BELOW.search(task) else ""
+        earlier = _EARLIER.search(task)
         terms = fingerprints(task)
-        if not (explicit or _REFERENCE.search(task) or _MEDIA.search(task) or self.matches_name(task)):
-            return None
         if self.subject and now - self.subject[0] >= TTL:
             self.subject = None
+        named_before = self.subject and _REFERENCE.search(task)
+        if not (explicit or earlier or named_before or self.matches_name(task)):
+            return None
         if not terms and self.subject:
             terms = self.subject[1]
         best = frozenset()
@@ -294,10 +300,12 @@ class ScrollContext:
                     best, direction = common, step.direction
         if best:
             self.subject = now, best
-        if not best and not explicit and not _REFERENCE.search(task):
+        if not best and not explicit and not earlier:
             return None
         # A single identifier such as a named film is useful. A bare "that
-        # video" with no established subject calls for a question instead.
-        ambiguous = not terms and not self.subject and bool(_MEDIA.search(task) or not self.s.history)
+        # video I saw" with no established subject calls for a question
+        # instead. "The link above" does not: it may be on screen.
+        unnamed = not terms and not self.subject
+        ambiguous = bool(earlier) and not explicit and unnamed and bool(_MEDIA.search(task) or not self.s.history)
         reverse = "up" if direction == "down" else "down"
         return Revisit(self.epoch, explicit or reverse, best, ambiguous)

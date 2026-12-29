@@ -101,6 +101,9 @@ def crop_png(frame, a):
 READS_ITS_FRAME = frozenset({"inspect"})
 
 
+NOISE_LEVELS = 16  # of 255; selection_changed ignores the same
+
+
 def stale(cmd, frame, latest, now, *, immediate=False):
     if cmd.verb in ELEMENT_REF_VERBS:
         return False  # the client re-reads the element itself before acting
@@ -115,6 +118,11 @@ def stale(cmd, frame, latest, now, *, immediate=False):
         latest.meta.get("display"),
     ):
         return True
+    if cmd.verb == "scroll":
+        # It presses nothing: the same place on the same display is enough.
+        # A moving picture under the pointer cost a planned scroll a whole
+        # model turn (4 of 15 in the owner's history).
+        return False
     if frame.jpeg == latest.jpeg:
         return False
     x, y = point["x"], point["y"]
@@ -123,9 +131,12 @@ def stale(cmd, frame, latest, now, *, immediate=False):
 
     def pixels(f):
         with Image.open(BytesIO(f.jpeg)) as im:
-            return im.crop(box).tobytes()
+            return im.convert("RGB").crop(box)
 
-    return pixels(frame) != pixels(latest)
+    # A change next to the target shifts its pixels by a few levels when the
+    # picture is compressed again: not a change of the target.
+    levels = ImageChops.difference(pixels(frame), pixels(latest)).getextrema()
+    return max(high for _, high in levels) >= NOISE_LEVELS
 
 
 def selection_changed(frame, latest):

@@ -140,8 +140,9 @@ PRIME_TEXT = (
 )
 PRIME_BUDGET_S = 15.0  # a turn that has not reached its call by then is dropped
 KEEP_NOTE = (
-    "2PixelPilot handled your lines. Below is the request and state now, then the screen now. An earlier "
-    "request is finished unless the text below still names it.\n\n"
+    "2PixelPilot is done with your lines, but a line may have been stopped or declined: only what the text below "
+    "lists as confirmed ran. Below is the request and state now, then the screen now. An earlier request is over, "
+    "finished or not, unless the text below still names it.\n\n"
 )
 
 # Codex features turned off for the 2PixelPilot process, when this Codex version

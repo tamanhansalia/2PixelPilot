@@ -278,7 +278,28 @@ def test_region_freshness():
     s.media(frame(19, "red"))
     assert not stale(cmd, old, s.ring.newest(), old.t + 1)
     assert stale(cmd, old, s.ring.newest(), old.t + 2)
+    # A scroll presses nothing: a moving picture under the pointer is no reason
+    # to ask the model again. Another display still is.
+    scroll = parse_line("scroll 5 5 0 120")
+    assert not stale(scroll, old, s.ring.newest(), old.t + 2)
+    s.ring.newest().meta["display"] = 99
+    assert stale(scroll, old, s.ring.newest(), old.t + 2)
     s.tasks.close()
+
+
+def test_compression_noise_is_not_a_changed_target():
+    from io import BytesIO
+    from PIL import Image
+    from pixelpilot.types import Frame
+
+    def gray(level):
+        buf = BytesIO()
+        Image.new("RGB", (64, 48), (level, level, level)).save(buf, "JPEG")
+        return Frame(buf.getvalue(), 64, 48, 0.0)
+
+    click = parse_line("click 20 20")
+    assert not stale(click, gray(120), gray(124), 4)
+    assert stale(click, gray(120), gray(145), 4)
 
 
 def test_brain_rejects_browser_origins_and_bad_handshakes(monkeypatch):

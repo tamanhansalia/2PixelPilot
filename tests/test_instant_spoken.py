@@ -325,3 +325,23 @@ def test_open_a_site_here_or_now_drops_the_last_words():
         assert got == instant.Intent("open", text="Finder" if "Finder" in said else "Gmail"), said
     for said in ("open the menu here", "open Budget here", "open this now"):
         assert instant.match(said, app="Google Chrome", apps=seen) is None, said
+
+
+@pytest.mark.parametrize(
+    "text, kind",
+    [
+        ("Can you scroll down?", "scroll"),
+        ("Could you open Chrome?", "open"),
+        ("Open Chrome?", "open"),
+        ("Can you go back?", "press"),
+        # A question or a doubt, not a command.
+        ("Undo?", None),
+        ("Delete?", None),
+        ("Is Chrome open?", None),
+        ("Can you open Chrome and search for cats?", None),
+        ("What is this?", None),
+    ],
+)
+def test_a_command_with_the_question_mark_speech_recognition_adds(text, kind):
+    got = instant.match(text, app="Google Chrome")
+    assert (got.kind if got else None) == kind

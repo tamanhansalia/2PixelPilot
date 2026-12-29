@@ -84,6 +84,7 @@ _LEAD_IN = re.compile(
     r"(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+)+",
     re.I,
 )
+_ASKS = re.compile(r"^(?:can|could|would|will)\s+you\b", re.I)
 LED_KINDS = frozenset({"open", "scroll", "press", "repeat", "chrome_profile"})
 # "Hello?", "Are you there?": the user checks that the app hears them. The
 # model took 2.5 to 7.7 s to say hello back; this answers at once.
@@ -290,6 +291,14 @@ def match(
     # belong to the address. Keep multi-part requests on the planner path.
     if spoken and _HELLO.match(text.strip().rstrip(" .!?").replace("’", "'")):
         return Intent("say", text=HELLO_REPLY)
+    if spoken and (asked := text.strip()).endswith("?"):
+        # "Can you scroll down?", and "Open Chrome?" with a rising voice:
+        # speech recognition writes the question mark. A bare "Undo?" may be
+        # a doubt, so a key needs the "can you".
+        bare = asked.rstrip("? ")
+        led = match(bare, last_scroll=last_scroll, now=now, platform=platform, app=app, apps=apps)
+        if led is not None and led.kind in (LED_KINDS if _ASKS.match(bare) else ("open", "scroll")):
+            return led
     request = _POLITE.sub("", text.strip())
     if spoken and (lead := _LEAD_IN.match(request)) and lead.end() < len(request):
         said = request[lead.end() :]
