@@ -509,6 +509,7 @@ class Session:
         self.scroll_context = ScrollContext(self)
         self.recent_work = RecentWork()
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
+        self.marks_until = 0.0  # until when a drawing of this session can be on screen (WireSink.wipe_marks)
         self.seen_apps: dict[str, float] = {}  # apps the client reported in front, oldest first
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs

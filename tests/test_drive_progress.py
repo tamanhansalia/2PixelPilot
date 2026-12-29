@@ -123,6 +123,7 @@ def test_filtered_selection_and_bulk_action_require_distinct_views_and_approvals
             'click 15 25\nclick 44 20\ndone "premature"\n',
             "click 67 25\n",
             'done "Moved two selected conversations to Trash"\n',
+            'say "I could not check the selection. Should I go on?"\n',
         ],
         chunk=500,
     )
@@ -172,7 +173,12 @@ def test_filtered_selection_and_bulk_action_require_distinct_views_and_approvals
                                 if color:
                                     await page_moved(ws, s, color)
                         elif kind == "task.updated" and d.get("title") == title and d["state"] in ("done", "stopped"):
-                            assert d["state"] == ("done" if not i or reply == "yes" else "stopped")
+                            # "changed": the step did not run, and a planner
+                            # that claims it did is not believed.
+                            asked = reply == "changed" and i
+                            assert d["state"] == ("done" if not i or reply == "yes" or asked else "stopped")
+                            if asked:
+                                assert "could not check" in " ".join(d["notes"])
                             await s.job
                             break
             assert posted.count("click 15 25") == 1

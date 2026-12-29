@@ -33,7 +33,7 @@ from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
 from ..safety.gate import element_describe, element_names
 from ..tasks.routines import Recording
-from .progress import _DELETE, NEEDS_YES, SECRET_FIELD, Heard, action_name
+from .progress import _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name
 
 
 def log(line: str) -> None:
@@ -621,7 +621,7 @@ class WireSink(Executor):
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
-        if self.work and self.work.bulk and cmd.verb in MUTATING and not self.releasing():
+        if self.work and self.work.bulk and cmd.verb in MUTATING and not self.releasing() and not _only_holds(cmd):
             if not self.work.current(s):
                 log("bulk action held: app, display or capture context changed")
                 return ExecResult(cmd, error="off_target_app")
@@ -670,6 +670,9 @@ class WireSink(Executor):
                     acked_t=acked,
                 )
             )
+        if cmd.verb in draw.ALL_DRAW_VERBS:
+            stay = math.inf if cmd.args.get("keep") else s.clock.now() + MARKS_S
+            s.marks_until = 0.0 if cmd.verb == "clear" else max(getattr(s, "marks_until", 0.0), stay)
         if cmd.verb == "copy" and s.mode != "dry-run" and not self.clipboard_said:
             # The picture replaced whatever the user had copied: say so, once per task.
             self.clipboard_said = True
@@ -695,7 +698,41 @@ class WireSink(Executor):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
+        if cmd.verb == "open" and self.work:
+            link = result.opened_kind in ("url", "draft") or (result.opened_kind is None and "://" in cmd.args["text"])
+            self.work.opened(None if link else result.opened_app or cmd.args["text"], s.clock.now())
         return result
+
+    async def wipe_marks(self, frame) -> None:
+        """Take 2PixelPilot's own marks off the screen before a check that
+        compares it with the frame the model saw.
+
+        The planner boxes the button it is about to press ("Move to trash"),
+        and where the drawings are in the frames, that box alone made the view
+        look changed: every approved delete on 29 Dec 2026 was refused as "The
+        target changed". Only marks this session drew, and only while they can
+        still be on screen; the picture is compared after they are gone."""
+        s = self.s
+        if s.clock.now() >= getattr(s, "marks_until", 0.0) or "draw.visible" not in getattr(s, "capabilities", ()):
+            return
+        s.marks_until = 0.0
+        s.serial += 1
+        cmd_id = f"c_{s.serial:012d}"
+        before = s.ring.newest()
+        line = dict(cmd_id=cmd_id, line="clear", seq=frame.seq, frame_seq=frame.seq, mode=s.mode)
+        reply = await s.request(cmd_id, "computer.commands", 5, cmds=[line])
+        if not isinstance(reply, dict) or reply.get("ok") is not True:
+            return  # the check below then sees the marks and holds the line
+        at = reply.get("at")
+        client_t = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+        if await s.ring.wait_change_after(s.clock.now(), MARKS_GONE_S, client_t) is None and before is s.ring.newest():
+            log("own marks cleared, no new frame came")
+
+
+# How long a drawing stays on screen, fade included (Draw.swift: life 6.0 s,
+# DrawItem.fadeOut 0.8 s), and how long a frame without it may take to come.
+MARKS_S = 7.0
+MARKS_GONE_S = 1.0
 
 
 def near_names(observed) -> tuple[tuple[str, ...], bool]:
@@ -1032,6 +1069,19 @@ class SessionBrain(Brain):
             return  # too long for Windows Drive: no command id, the model splits it next turn
         if not s.local:
             sync_held(self.executor.held, s.state.get("held", []))
+        changes_many = self.work and self.work.bulk and cmd.verb in MUTATING and not _only_holds(cmd)
+        if changes_many and not self._releasing and await self.moved_on(frame):
+            # The page went on loading while the planner thought: look again
+            # now, instead of asking about a view that is gone.
+            if assessment:
+                assessment.cancel()
+            self._not_run(cmd)
+            timing.extra["skipped"] = True
+            self._done_summary = None
+            self._refused_turn = True
+            self.interrupt("inspect the fresh view")
+            await self.look_again(cmd, frame)
+            return
         preview = await self._start_cmd(cmd, frame)
         try:
             await super()._dispatch(cmd, timing, frame, assessment, plan)
@@ -1091,8 +1141,10 @@ class SessionBrain(Brain):
                 # a third time.
                 self._turn_actions.pop()
             self.interrupt("command rejected")
-            if self.work and self.work.bulk and error in ("off_target_app", "stale_target"):
+            if self.work and self.work.bulk and error == "off_target_app":
                 self.killswitch.trigger("The target changed. Check the selection before trying again.")
+            elif self.work and self.work.bulk and error == "stale_target" and not held_back(error, s, frame):
+                await self.look_again(cmd, frame)
             elif held_back(error, s, frame):
                 pass  # the next turn waits for the pictures, at most frames_held_max_s
             elif error == "stale_target":
@@ -1130,6 +1182,30 @@ class SessionBrain(Brain):
                     x, y = ("x1", "y1") if cmd.verb == "drag" else ("x", "y")
                     hit = self._hit(cmd.args[x], cmd.args[y])
                 self.recording.acknowledge(cmd, hit)
+
+    async def moved_on(self, frame) -> bool:
+        s = self.executor.s
+        if s.local or s.frame_hold(frame) is not None:
+            return False  # held frames have their own path
+        await self.executor.wipe_marks(frame)
+        latest = s.ring.newest()
+        return latest is not None and selection_changed(frame, latest)
+
+    async def look_again(self, cmd, frame) -> None:
+        """A step of a bulk change was held because the view is not the one it
+        was planned on. Nothing was posted. The planner looks at the fresh
+        view and decides again, and the step asks again: an approval never
+        carries over to another view. A view that will not hold still ends
+        the task, as every such step did before."""
+        self.work.held += 1
+        if self.work.held > MAX_RECOVERIES or not await self.executor.s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
+            self.killswitch.trigger("The target changed. Check the selection before trying again.")
+            return
+        self.feedback.append(
+            f"{cmd.as_written} did not run: the screen changed after your screenshot. Look at the new one. If the "
+            "same items are still selected, do the step again; if not, select them again first. If you cannot tell, "
+            "ask the user with say."
+        )
 
     def refuses_long_type(self, cmd, timing, assessment) -> bool:
         """A Windows Drive `type` line over WINDOWS_DRIVE_TYPE_CHARS is refused

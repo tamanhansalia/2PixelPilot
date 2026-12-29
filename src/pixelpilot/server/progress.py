@@ -9,9 +9,11 @@ from __future__ import annotations
 import re
 from collections import deque
 
+from ..brain.loop import same_app
 from ..commands import MUTATING
 
 TTL_S = 120
+OPENED_FRONT_S = 10.0  # an app the task opened comes to the front within this long
 _SEARCH = re.compile(r"\b(search(?:ing)?|find|filter|look up|look for)\b", re.I)
 # Requests that look something up without saying "search": the search box is
 # where "play X" goes when X is not on screen.
@@ -157,6 +159,10 @@ class Progress:
         self.recheck = False
         self.last_image = None
         self.misses = 0
+        # (app name, or None for a link, until when): the task's own `open`
+        # may bring this to the front. See `current`.
+        self.opening = None
+        self.held = 0  # steps in a row held because the view changed (SessionBrain.look_again)
         rows = s.recent_work.sync(s)
         self.generation = s.recent_work.generation
         self.looks = self.search or self._looks_up(s, task, rows)
@@ -223,14 +229,30 @@ class Progress:
         return answers and len(task.split()) <= ANSWER_WORDS
 
     def current(self, s):
-        return self.key is not None and self.key == scope(s) and self.generation == s.recent_work.generation
+        """Is this still the app and view the task works in? An app the task
+        itself opened becomes that app ("go to Chrome, ... and delete them"
+        started in Finder ended right after Chrome opened). Any other change
+        of app, one the user made, does not."""
+        key = scope(s)
+        if self.key is None:
+            return False
+        if self.opening and key and key != self.key:
+            name, until = self.opening
+            same_screen = (key[0], *key[3:]) == (self.key[0], *self.key[3:])
+            if same_screen and s.clock.now() <= until and (name is None or same_app(name, key[1])):
+                self.key, self.generation, self.opening = key, s.recent_work.generation, None
+        return self.key == key and self.generation == s.recent_work.generation
+
+    def opened(self, name, now):
+        self.opening = (name, now + OPENED_FRONT_S)
 
     def delivered(self, cmd, frame):
         if cmd.verb not in MUTATING:
             return
+        self.opening = None
         self.actions.append(action_name(cmd))
         self.navigation = cmd.verb == "open" or (self.search and action_name(cmd) == "Return")
-        self.misses = 0
+        self.misses = self.held = 0
         if self.bulk and cmd.verb in _CHANGE and not _only_holds(cmd):
             self.recheck = True
             self.last_image = hash(frame.jpeg)
@@ -244,6 +266,8 @@ class Progress:
                 return "The interrupted search is still on screen. Ask the user to finish the search first."
             if self.recheck or self.last_image == hash(frame.jpeg):
                 return "No verified new view yet. Check the selection and filter. If unchanged, ask the user."
+            if cmd.verb == "done" and self.held:
+                return "The last step did not run. Do it on the current view, or ask the user. Do not claim success."
             if cmd.verb == "done" and not self.actions:
                 return "No input has run. Verify the result or ask the user. Do not claim success."
         return None
