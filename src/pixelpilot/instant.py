@@ -44,7 +44,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable
 
 from . import chrome_profiles
@@ -127,16 +127,22 @@ def sure_open(said: str, name: str, apps: Iterable[str]) -> bool:
 
 
 # Where the first step of a longer request ends: "Go to Chrome, open my email
-# and ...", "Open Notes and then write ...". Speech often arrives without the
-# comma ("Go to Chrome open email, ..."), so a verb after the name ends it too.
-_NEXT_STEP = re.compile(
-    r"\s*[,;.]\s+(?:and\s+|then\s+)*|\s+(?:and\s+then|and|then)\s+|"
-    r"(?<=\w)\s+(?=(?:open|search|find|look|click|type|write|play|select|delete|check)\s+\w)",
-    re.I,
-)
+# and ...", "Open Notes and then write ...".
+_NEXT_STEP = re.compile(r"\s*[,;.]\s+(?:and\s+|then\s+)*|\s+(?:and\s+then|and|then)\s+", re.I)
+# Speech often arrives without the comma ("Go to Chrome open email, ..."). Then
+# a verb ends it, but only after the name of an app that is there: "Google Play
+# Console" is one name.
+_NEXT_VERB = re.compile(r"(?<=\w)\s+(?=(?:open|search|find|look|click|type|write|play|select|delete|check)\s+\w)", re.I)
 
 
-def first_open(text: str, *, platform: str | None = None, app: str | None = None, apps: Iterable[str] = ()):
+def first_open(
+    text: str,
+    *,
+    platform: str | None = None,
+    app: str | None = None,
+    apps: Iterable[str] = (),
+    at_hand: Iterable[str] = (),
+):
     """The `open` a longer request starts with, or None. It runs at once and
     the model gets the rest: planned like any other step, "go to Chrome" took
     it 3 s, and nothing moved on the screen until then. Only a name that is
@@ -147,12 +153,23 @@ def first_open(text: str, *, platform: str | None = None, app: str | None = None
     request = _POLITE.sub("", text.strip())
     if lead := _LEAD_IN.match(request):
         request = request[lead.end() :]
-    end = _NEXT_STEP.search(request, len(request.split(None, 1)[0]) + 1 if request.strip() else 0)
-    if end is None or not end.start() or not request[end.end() :].strip(" .!?"):
+    if not request.strip():
         return None
-    said = request[: end.start()]
-    step = match(said, platform=platform, app=app, apps=apps)
-    return step if step and step.kind == "open" and sure_open(said, step.text, apps) else None
+    known, first = (*apps, *at_hand), len(request.split(None, 1)[0]) + 1
+
+    def step(end):
+        if end is None or not end.start() or not request[end.end() :].strip(" .!?"):
+            return None
+        said = request[: end.start()]
+        found = match(said, platform=platform, app=app, apps=apps, at_hand=at_hand)
+        sure = found and found.kind == "open" and sure_open(said, found.text, known)
+        return replace(found, said=said) if sure else None
+
+    end, verb = _NEXT_STEP.search(request), _NEXT_VERB.search(request, first)
+    if verb and (end is None or verb.start() < end.start()):
+        if (found := step(verb)) and app_named(found.text, known):
+            return found
+    return step(end)
 
 
 # "Open Gmail here", "open Notes for me": the last words are not the name.
@@ -272,6 +289,7 @@ class InstantError(ValueError):
 class Intent:
     kind: str  # open | scroll | press | click | type | repeat | say | chrome_profile
     text: str = ""  # open: the name; type: the text; say: the reply
+    said: str = ""  # first_open: the words of that step, out of the longer request
     keys: tuple[str, ...] = ()
     dx: int = 0
     dy: int = 0
@@ -298,6 +316,7 @@ def match(
     platform: str | None = None,
     app: str | None = None,
     apps: Iterable[str] = (),
+    at_hand: Iterable[str] = (),
     spoken: bool = True,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
@@ -310,6 +329,9 @@ def match(
     tab match only when it is a known browser (BROWSER_ONLY).
     `apps`: the apps this session has seen in front, as the client names
     them; "go to <one of them>" opens it.
+    `at_hand`: the apps in the Dock or running. The same, but in a browser
+    "go to messages", "notes" or "photos" may be a part of the page, so there
+    it takes a browser's name, a name of two words, or the word "app".
     `spoken`: also the commands as people say them (a greeting, a lead-in,
     "go down", "go to <app>", "open <site> in a new tab"). False for a
     request that arrives while a task runs: those wait for it, as before.
@@ -325,19 +347,19 @@ def match(
         # speech recognition writes the question mark. A bare "Undo?" may be
         # a doubt, so a key needs the "can you".
         bare = asked.rstrip("? ")
-        led = match(bare, last_scroll=last_scroll, now=now, platform=platform, app=app, apps=apps)
+        led = match(bare, last_scroll=last_scroll, now=now, platform=platform, app=app, apps=apps, at_hand=at_hand)
         if led is not None and led.kind in (LED_KINDS if _ASKS.match(bare) else ("open", "scroll")):
             return led
     request = _POLITE.sub("", text.strip())
     if spoken and (lead := _LEAD_IN.match(request)) and lead.end() < len(request):
         said = request[lead.end() :]
-        led = match(said, last_scroll=last_scroll, now=now, platform=platform, app=app, apps=apps)
+        led = match(said, last_scroll=last_scroll, now=now, platform=platform, app=app, apps=apps, at_hand=at_hand)
         if led is None or led.kind not in LED_KINDS:
             return None
         # "I want to open my email" is a sentence about the screen more often
         # than a name: after a lead-in, only a name that is surely an app, a
         # site or an address opens. The rest goes to the model, as before.
-        return led if led.kind != "open" or sure_open(said, led.text, apps) else None
+        return led if led.kind != "open" or sure_open(said, led.text, (*apps, *at_hand)) else None
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
     profile = chrome_profiles.requested(request)
@@ -426,8 +448,8 @@ def match(
         # request. The name before it opens when it surely is one; anything
         # else ("open the menu here") is about the screen, for the model.
         bare = rest[: tail.start()].strip()
-        led = match(f"open {bare}", platform=platform, app=app, apps=apps) if bare else None
-        return led if led and led.kind == "open" and sure_open(f"open {bare}", led.text, apps) else None
+        led = match(f"open {bare}", platform=platform, app=app, apps=apps, at_hand=at_hand) if bare else None
+        return led if led and led.kind == "open" and sure_open(f"open {bare}", led.text, (*apps, *at_hand)) else None
 
     if verb == "open" and rest:
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
@@ -538,8 +560,13 @@ def match(
         return Intent("click")
 
     m = _GO_TO.match(s)
-    if spoken and m and (name := app_named(m.group(1), apps)):
-        return Intent("open", text=name)
+    if spoken and m:
+        if name := app_named(m.group(1), apps):
+            return Intent("open", text=name)
+        name = app_named(m.group(1), at_hand)
+        page = is_browser(app) and not re.search(r"\s(?:app|application)$", s, re.I)
+        if name and not (page and not is_browser(name) and " " not in name.strip()):
+            return Intent("open", text=name)
 
     m = _REPEAT.match(low)
     if m and last_scroll is not None and now is not None:

@@ -1087,6 +1087,8 @@ class Brain:
         self._answered = False  # an answer line ran since the last refused draw-only done
         self._draw_refused = False  # a done after only drawings was refused in this run
         self._ran_action = False  # an action (click, type, press, ...) ran in this run
+        self.ran_first: str | None = None  # the `open` that ran before the model was asked (Session.first_step)
+        self.steps_before: list[str] = []  # what ran for this request before the user corrected or answered it
         self._drew = False  # a drawing (box, circle, ...) ran in this run
         # A `say` of this turn held back (`tells_instead`): (id of its line, its text).
         self._held_say: tuple[int, str] | None = None
@@ -3633,7 +3635,7 @@ class Brain:
         may be done by a drawing alone, and a question may be done by a
         drawing with a spoken answer (say or answer). Saying "Skipping the
         ad." does not skip it."""
-        if self.cfg.guide or self.cfg.dry_run or not self._drew or self._ran_action:
+        if self.cfg.guide or self.cfg.dry_run or not self._drew or self._ran_action or self.ran_first:
             return False
         task = getattr(self, "task", "") or ""
         if show_task(task):

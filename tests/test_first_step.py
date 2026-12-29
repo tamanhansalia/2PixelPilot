@@ -33,6 +33,11 @@ APPS = ("Google Chrome", "Finder", "Notes")
         ("Go to Chrome Open Email, search for invoice, and after that select all", "Google Chrome"),
         ("Go to Chrome open email, search for invoice", "Google Chrome"),
         ("open Notes write buy milk", "Notes"),
+        # ... but a verb can be part of a name.
+        ("Open Google Play Console and check my app reviews", None),
+        ("Open Google Search Console and check my site", None),
+        ("Open the Google Play Store and find Riptide", None),
+        ("Open YouTube search history and clear it", None),
         ("Search for open source apps", None),
         ("find open Notes windows", None),
         ("I want you to go to Chrome and open YouTube", "Google Chrome"),
@@ -111,6 +116,7 @@ def test_a_first_step_that_opens_nothing_leaves_all_of_it_to_the_model(monkeypat
             await show(ws, s, picture("white"))
             await send(ws, "input.text.append", text="Open Pixelmator application and make a new image")
             assert await answer(ws) == 'open "Pixelmator"'
+            assert await answer(ws) == 'open "Pixelmator application"'  # called an app: maybe that is its name
             assert (await answer(ws, ok=True)).startswith("done")
             await asyncio.wait_for(s.job, 5)
 
@@ -150,6 +156,39 @@ def test_a_correction_knows_the_app_is_open_already(monkeypatch):
     asked = p.calls[-1]["messages"][-1].content
     assert 'oldest first: open "Google Chrome"' in asked and "No, open YouTube instead" in asked
     assert "already ran just now" not in asked
+
+
+@pytest.mark.parametrize(
+    "said, name",
+    [
+        ("Go to messages.", None),
+        ("Go to photos", None),
+        ("Go to messages and reply to Priya", None),
+        ("Go to the messages app", "Messages"),
+        ("Go to Safari", "Safari"),
+        ("Go to Grok Bot", "Grok Bot"),
+    ],
+)
+def test_go_to_in_a_browser_may_mean_a_part_of_the_page(said, name):
+    hand = ("Messages", "Photos", "Safari", "Grok Bot")
+    ask = instant.first_open if " and " in said else instant.match
+    found = ask(said, platform="macos", app="Google Chrome", apps=("Google Chrome",), at_hand=hand)
+    assert (found and found.text) == name
+    found = ask(said, platform="macos", app="Finder", apps=("Finder",), at_hand=hand)
+    assert found and found.kind == "open"
+
+
+def test_the_planner_knows_what_the_first_step_did(monkeypatch):
+    """A second `open` of the same address made a second tab."""
+    page = 'open "https://example.com"'
+    lines, _, end, p = run(
+        monkeypatch,
+        "Open example.com and read it to me",
+        [page + "\n", 'done "It is an example page"\n'],
+        lambda line: picture("beige") if line == page else None,
+    )
+    assert end["state"] == "done" and lines.count(page) == 1, lines
+    assert page + " (ok)" in p.calls[0]["messages"][-1].content
 
 
 def test_an_app_in_the_dock_is_known_before_it_was_ever_in_front(monkeypatch):
@@ -315,6 +354,79 @@ def test_the_name_under_the_point_has_the_last_word(monkeypatch, said, at, asks)
     assert (len(r.asks), r.refused) == (asks, [])
 
 
+GONE = "Delete this photo? This cannot be undone."
+LINK, ITEM, BUTTON = "AXLink", "AXMenuItem", "AXButton"
+
+
+@pytest.mark.parametrize(
+    "said, role, name, dialog",
+    [
+        ("Delete my hotel booking in Goa", LINK, "Cancel booking", None),
+        ("Remove my appointment with Dr Mehta", LINK, "Cancel appointment", None),
+        ("Delete the API key called test", LINK, "Revoke", None),
+        ("Remove me from this group", LINK, "Leave group", None),
+        ("Delete my search history", LINK, "Clear history", None),
+        ("Remove my Adobe plan", LINK, "Cancel your plan", None),
+        ("Remove all the test rows in the users table", LINK, "Empty", None),
+        ("Remove all the test rows in the users table", LINK, "Drop", None),
+        ("Delete this photo", LINK, "Supprimer la photo", None),
+        ("Delete this photo", LINK, "Yes, I'm sure", GONE),
+        ("Delete this photo", LINK, "Go ahead", GONE),
+        ("Delete this photo", LINK, "Photo 12", GONE),
+        ("Discard all my changes", ITEM, "Discard All Changes", None),
+        ("Discard my changes and delete the branch", ITEM, "Discard Changes…", None),
+        ("Discard all these drafts", ITEM, "Discard drafts", None),
+        ("Clear this chat and delete all the messages", ITEM, "Clear chat", None),
+        ("Exit this group and delete the chat", ITEM, "Exit group", None),
+        ("Delete all these and move them to the bin", ITEM, "Bin", None),
+        ("Archive all these and delete the rest", ITEM, "Archive", None),
+    ],
+)
+def test_what_ends_something_asks_in_a_delete_request(monkeypatch, said, role, name, dialog):
+    """These ran with no question once steps that only look stopped asking."""
+    el = drive_steps.el(role, name, **({"dialog": dialog} if dialog else {}))
+    assert len(drive_steps.play(monkeypatch, said, drive_steps.CLICK, [el]).asks) == 1
+
+
+@pytest.mark.parametrize(
+    "said, text, row, asks",
+    [
+        ("Delete the API key called test", "Revoke", "test", 1),
+        ("Remove my Netflix subscription", "Cancel subscription", "Netflix", 1),
+        ("Delete the second invoice", "Supprimer", "Invoice 2", 1),
+        ("Delete the second invoice", "हटाएं", "Invoice 2", 1),
+        ("Discard all these drafts", None, "Draft to Priya", 1),  # an icon in the row
+        ("Discard all these drafts", "Draft to Priya", None, 0),
+        ("Delete the second invoice", "Invoice from Stripe for May", None, 0),
+        ("Delete the mail about the class", "Cancel my class? It is late, says Priya", None, 0),
+    ],
+)
+def test_words_on_a_row_that_do_something_ask(monkeypatch, said, text, row, asks):
+    top = drive_steps.el("AXStaticText", value=text) if text else drive_steps.el("AXImage")
+    chain = [top, drive_steps.el("AXGroup"), drive_steps.el("AXCell", row), drive_steps.el("AXRow")]
+    assert len(drive_steps.play(monkeypatch, said, drive_steps.CLICK, chain).asks) == asks
+
+
+@pytest.mark.parametrize(
+    "said, name, dialog, waits",
+    [
+        ("Transfer 5000 rupees to Rahul", "Confirm", None, True),
+        ("Pay the electricity bill", "Proceed", None, True),
+        ("Permanently delete the selected photo", "Yes", "Delete 1 photo?", True),
+        ("Delete everything in the bin", "Delete", None, True),
+        ("Delete the selected photo", "Delete", None, False),
+    ],
+)
+@pytest.mark.parametrize("table", [True, False])
+def test_silence_is_no_yes_to_confirm(monkeypatch, said, name, dialog, waits, table):
+    el = drive_steps.el(BUTTON, name, **({"dialog": dialog} if dialog else {}))
+    r = drive_steps.play(
+        monkeypatch, said, drive_steps.CLICK, [el], reply="silence", auto=5, table=[el] if table else None
+    )
+    assert len(r.asks) == 1 and bool(r.asks[0].get("auto_s")) is not waits
+    assert bool(r.posted) is not waits
+
+
 def test_shift_on_a_row_only_selects():
     async def go():
         s = session()
@@ -339,6 +451,9 @@ FIELD = dict(role="AXTextField", title="Search mail")
         ('open "Google Chrome"', None, True),
         ('open "https://mail.google.com"', None, True),
         ('open "mailto:jo@example.com"', None, False),
+        ('open "https://mail.google.com/mail/u/0/#search/invoice"', None, True),
+        ('open "https://lists.example.org/unsubscribe?u=123&confirm=1"', None, False),
+        ('open "https://example.org/account/delete"', None, False),
         ("click 5 5", dict(role="AXLink", title="Gmail"), True),
         ("click 5 5", dict(role="AXLink", title="Select all 1,234 conversations in Inbox"), False),
         ("click 5 5", dict(role="AXLink", title="Delete forever"), False),

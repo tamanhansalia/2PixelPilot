@@ -550,6 +550,9 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     /// The brain takes `input.text.start`. Absent from older brains, which
     /// answer that event with an error.
     public var text_start: Bool? = nil
+    /// The brain takes client.state `apps_at_hand` and keeps it out of
+    /// prompts. Absent from older brains, which would put it in one.
+    public var apps_at_hand: Bool? = nil
 }
 
 /// The user's memory changed: they asked, or it learned something they said.

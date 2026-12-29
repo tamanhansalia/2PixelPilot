@@ -100,6 +100,17 @@ def task_needs_a_yes(task: str) -> bool:
     return bool(NEEDS_YES_TASK.search(asked) or FOR_GOOD.search(asked) or _GONE_TWICE.search(asked)) or _abroad(asked)
 
 
+_FOR_GOOD_TASK = re.compile(
+    r"\b(?:permanent|permanently|forever|for good|erase|wipe|empty (?:the |my )?(?:trash|(?:recycle )?bin))\b", re.I
+)
+
+
+def task_for_good(task: str) -> bool:
+    """The request removes something nobody can bring back."""
+    asked = re.sub(r"\bimmediately\b", " ", task, flags=re.I)
+    return bool(_FOR_GOOD_TASK.search(asked) or FOR_GOOD.search(asked) or _GONE_TWICE.search(asked))
+
+
 _DURATION = re.compile(r"\b(wait|pause|delay|sleep|countdown|seconds?|minutes?|hours?|ms|secs?)\b", re.I)
 # Only unambiguous, individually spelled capital letters. No corrections
 # between similar-sounding letters or substitution inside a literal string.
@@ -218,6 +229,7 @@ class Progress:
         self.unsent_view = s.recent_work.unsent_view if related else None
         self.bulk = bool(_DELETE.search(task) and (_BULK.search(task) or related))
         self.needs_yes = task_needs_a_yes(task)  # the task itself sends, pays, signs or removes for good
+        self.for_good = task_for_good(task)
         parts = []
         if rows:
             parts.append(

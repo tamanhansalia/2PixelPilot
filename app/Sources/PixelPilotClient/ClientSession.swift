@@ -808,6 +808,8 @@ public final class ClientSession {
 
     /// The brain said it takes `input.text.start` (session.created `text_start`).
     var takesTextStart = false
+    /// ... and client.state `apps_at_hand`.
+    var takesAppsAtHand = false
 
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
@@ -1287,7 +1289,7 @@ public final class ClientSession {
     /// knows. Never with a target app: other apps' names stay here.
     private func changedAppsAtHand() -> [String]? {
         let new = appsAtHand.session != sessionID
-        guard !config.isPrivate, new || clock.now() - appsAtHandRead >= 20 else { return nil }
+        guard takesAppsAtHand, !config.isPrivate, new || clock.now() - appsAtHandRead >= 20 else { return nil }
         appsAtHandRead = clock.now()
         let names = ApplicationNames.namesAtHand()
         guard new || names != appsAtHand.names else { return nil }
@@ -1306,6 +1308,7 @@ public final class ClientSession {
             guard !brainVerified else { return }  // one per session
             if let c = try? env.payload(SessionCreated.self), created(c) {
                 takesTextStart = c.text_start == true
+                takesAppsAtHand = c.apps_at_hand == true
                 sessionID = c.session
                 seenCmds.reset()  // a new session numbers its commands from 1 again
                 events.connected(c)

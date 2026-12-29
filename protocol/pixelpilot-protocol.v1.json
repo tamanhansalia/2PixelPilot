@@ -403,6 +403,7 @@
         "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"},
         "screen_local": {"type": "boolean", "description": "Outside Live, no frame or app text leaves this computer: the planner, the safety check and the pointer model run on it, and so does every one an MCP caller may pick. Absent from older brains."},
         "text_start": {"type": "boolean", "description": "This brain takes input.text.start. Absent from older brains, which answer that event with an error: a client sends it only after a session.created that says true."},
+        "apps_at_hand": {"type": "boolean", "description": "This brain takes client.state apps_at_hand and keeps it out of prompts and logs. Absent from older brains, which would put it in a prompt: a client sends it only after a session.created that says true."},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Only to the session that proved the owner token: hex HMAC-SHA256(owner token, \"pixelpilot owner brain\\n\" + owner_nonce). The app sends nothing else until it checks."}
       },
       "examples": [{"session": "s_1", "brain": "pixelpilot/0.2", "provider": "fake:demo", "decider": "local", "stt": "off", "voice_local": false}]

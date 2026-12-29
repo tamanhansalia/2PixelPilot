@@ -13,7 +13,7 @@ import Testing
         [app("ChatGPT"), app("Claude", atHand: true), app("Clock"), app("Grok Bot", atHand: true), app("OBS", "OBS Studio", atHand: true),
          app("Antigravity"), app("Antigravity IDE"), app("Google Chrome", "Chrome", atHand: true), app("Chrome Remote Desktop"),
          app("Meld Studio"), app("VoiceStudio"), app("Mail"), app("Maps"), app("Notes"), app("Photos"), app("Photo Booth"),
-         app("System Settings"), app("Calculator"), app("Calendar"), app("Chess"), app("Siri"), app("Siri AI"),
+         app("System Settings", "Settings"), app("Calculator"), app("Calendar"), app("Chess"), app("Siri"), app("Siri AI"),
          app("Roblox"), app("RobloxStudio", "Roblox Studio"), app("TextEdit"), app("2PixelApp")]
     }
 
@@ -41,8 +41,23 @@ import Testing
     @Test func aSmallPartOfALongNameIsAGuessUnlessItIsAtHand() {
         #expect(!AppNameMatch.find("file", in: [app("Bluetooth File Exchange")]).sure)
         #expect(AppNameMatch.find("file", in: [app("Bluetooth File Exchange", atHand: true)]).sure)
-        #expect(AppNameMatch.find("Word", in: [app("Microsoft Word")]).sure)
+        #expect(AppNameMatch.find("Word", in: [app("Microsoft Word", "Word")]).sure)
         #expect(AppNameMatch.find("settings", in: mac).sure)
+    }
+
+    /// Said about a page, each of these opened an app nobody had in mind.
+    @Test(arguments: ["assistant", "center", "editor", "player", "uninstaller", "contact us", "aha", "away", "claude code"])
+    func theLastWordOfANameIsAGuess(said: String) {
+        let list = [app("Migration Assistant"), app("Print Center"), app("Script Editor"), app("QuickTime Player"),
+                    app("Chrome Remote Desktop Host Uninstaller"), app("Contacts"), app("Siri AI"), app("Claude", atHand: true)]
+        let hit = AppNameMatch.find(said, in: list)
+        #expect(!hit.sure, "\(said) would open \(hit.near.first?.names[0] ?? "")")
+    }
+
+    @Test func theLastWordOpensAnAppThatIsAtHand() {
+        #expect(AppNameMatch.find("player", in: [app("QuickTime Player", atHand: true)]).sure)
+        #expect(AppNameMatch.find("contacts", in: [app("Contacts")]).sure)
+        #expect(AppNameMatch.find("contact", in: [app("Contacts")]).sure)
     }
 
     /// What the brain is told, once per session: plain names, no paths.
@@ -67,12 +82,15 @@ import Testing
         return url
     }
 
-    private func write(_ file: String, name: String? = nil, in dir: URL) throws -> URL {
+    private func write(_ file: String, name: String? = nil, id: String = "example.\(UUID().uuidString)", background: Any? = nil,
+                       in dir: URL) throws -> URL {
         let url = dir.appendingPathComponent("\(file).app")
         let contents = url.appendingPathComponent("Contents")
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "example.\(UUID().uuidString)", "CFBundleName": name ?? file],
-                                           format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+        var info: [String: Any] = ["CFBundleIdentifier": id, "CFBundleName": name ?? file]
+        info["LSBackgroundOnly"] = background
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
         return url
     }
 
@@ -89,6 +107,36 @@ import Testing
         #expect(list.filter(\.familiar).map { $0.names[0] } == ["Portable"])
         #expect(ApplicationNames.inCatalog("web mail", apps: list) != nil)
         #expect(ApplicationNames.inCatalog("mail", apps: list) == nil)
+    }
+
+    /// "Open Claude Code" opened "Claude Code URL Handler", which has no
+    /// window; Safari in /Applications is a link that macOS marks hidden.
+    @Test func helpersWithNoWindowAreLeftOutAndHiddenLinksAreIn() throws {
+        let apps = try tempDir(), system = try tempDir()
+        defer { [apps, system].forEach { try? FileManager.default.removeItem(at: $0) } }
+        _ = try write("Code URL Handler", background: true, in: apps)
+        _ = try write("Old Handler", background: "1", in: apps)
+        _ = try write("Shown", background: false, in: apps)
+        let safari = try write("Safari", in: system)
+        var link = apps.appendingPathComponent("Safari.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: safari)
+        var hidden = URLResourceValues()
+        hidden.isHidden = true
+        try? link.setResourceValues(hidden)
+        // Running, it reports where it really is: still one app, and at hand.
+        let list = ApplicationNames.catalog(directories: [apps.path], also: [safari])
+        #expect(list.map { $0.names[0] }.sorted() == ["Safari", "Shown"])
+        #expect(list.first { $0.names[0] == "Safari" }?.familiar == true)
+        #expect(AppNameMatch.find("Safary", in: list).sure)
+    }
+
+    @Test func theMakerNeedNotBeSaid() throws {
+        let apps = try tempDir()
+        defer { try? FileManager.default.removeItem(at: apps) }
+        _ = try write("Microsoft Word", id: "com.microsoft.Word", in: apps)
+        _ = try write("Print Center", id: "com.apple.printcenter", in: apps)
+        let list = ApplicationNames.catalog(directories: [apps.path], also: [])
+        #expect(AppNameMatch.find("word", in: list).sure && !AppNameMatch.find("center", in: list).sure)
     }
 
     // MARK: - what the brain is told

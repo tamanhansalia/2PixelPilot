@@ -33,12 +33,13 @@ from ..commands import (
     parse_line,
     quote,
 )
-from ..decide.local import risky
+from ..decide.local import names_bin, risky
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
-from ..safety.gate import element_describe, element_names, has_line_break
+from ..safety import named_click
+from ..safety.gate import element_describe, element_names, generic_confirm, has_line_break
 from ..tasks.routines import Recording
 from .progress import _BULK, _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name
 from .progress import needs_a_yes, task_needs_a_yes
@@ -345,7 +346,15 @@ class WireGate(SafetyGate):
         if cmd.verb == "open":
             # Not a mail draft or another app's own link.
             text = cmd.args["text"].lower()
-            return text.startswith(("https://", "http://")) or not re.match(r"[a-z][a-z0-9+.-]*:", text)
+            if text.startswith(("https://", "http://")):
+                # ".../unsubscribe?confirm=1" does it by being opened.
+                path = " ".join(re.findall(r"[^\W_]+", text.split("//", 1)[1].partition("/")[2]))
+                return not (
+                    risky(path)
+                    or any(p.search(path) for p in (_DELETE, NEEDS_YES))
+                    or any(named_click.ENDS.match(w) for w in path.split())
+                )
+            return not re.match(r"[a-z][a-z0-9+.-]*:", text)
         if not el:
             return False
         if cmd.verb == "click":
@@ -355,9 +364,9 @@ class WireGate(SafetyGate):
                 return False
             if picks_what_was_asked(el, names, work.task):
                 return True
-            return (row or el.get("role") == "AXLink") and not any(
-                _DELETE.search(n) or NEEDS_YES.search(n) or _BULK.search(n) for n in names
-            )
+            if not (row or el.get("role") == "AXLink") or not named_click.only_a_place(el):
+                return False
+            return not any(_DELETE.search(n) or NEEDS_YES.search(n) or _BULK.search(n) for n in names)
         # "Delete all the unread emails" is found with a search too.
         names = element_names(el)
         search = self.searches_in(el) or (
@@ -429,6 +438,15 @@ class WireGate(SafetyGate):
         if field and cmd.verb in ("click", "double"):
             return seconds
         if needs_a_yes(what) or (not named_it and work.needs_yes):
+            return 0.0
+        # "Confirm" or "Proceed" does not say what it does: in a request that
+        # pays, sends or deletes for good it does that. And what is for good
+        # waits on any button.
+        shown = named or getattr(self, "hit", None) or command_element(cmd) or {}
+        names = element_names(shown)
+        if work.needs_yes and any(generic_confirm(n) or _GOES_ON.match(n) for n in names):
+            return 0.0
+        if getattr(work, "for_good", False) and (not shown or shown.get("role") in _MENU_ROLES):
             return 0.0
         return seconds
 
@@ -579,6 +597,10 @@ _SELECT = re.compile(r"(?:un|de)?select(?: all| none)?", re.I)
 _MENU_ROLES = {"AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem"}
 
 
+# Buttons that only say yes, beside the ones generic_confirm knows.
+_GOES_ON = re.compile(r"\W*(?:yes|confirm|proceed|go ahead|do it|approve|i(?:['’]?m| am) sure)\b", re.I)
+
+
 def picks_what_was_asked(el, names, task: str) -> bool:
     """A "Select" button, or the menu item the request itself names ("delete
     all the unread emails": Select, then Unread). It chooses what the deletion
@@ -588,8 +610,22 @@ def picks_what_was_asked(el, names, task: str) -> bool:
         return True
     if el.get("role") != "AXMenuItem" or el.get("dialog"):
         return False
-    said = set(re.findall(r"\w+", task.lower()))
-    return all(set(re.findall(r"\w+", n.lower())) <= said and not risky(n) for n in names)
+    asked = task.lower()
+    said = set(re.findall(r"\w+", asked))
+
+    def does_it(name: str) -> bool:
+        """ "Discard all my changes": Discard is what to do, not to what."""
+        first = re.search(r"\w+", name.lower())
+        return bool(first) and bool(
+            re.search(rf"\b{first[0]}\s+(?:all|every|everything|each|these|those|them|it|this|that|the|my)\b", asked)
+        )
+
+    return all(
+        set(re.findall(r"\w+", n.lower())) <= said
+        and not (risky(n) or names_bin(n, whole=True) or named_click.ENDS.match(n) or does_it(n))
+        and not (_DELETE.search(n) or NEEDS_YES.search(n))
+        for n in names
+    )
 
 
 class DryRunOnly(ValueError):

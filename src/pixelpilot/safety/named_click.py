@@ -105,6 +105,37 @@ _ALLOWS = re.compile(
 )
 
 
+# How the name of something starts that ends, empties or agrees to something
+# when it is pressed: "Cancel booking", "Leave group", "Yes, I'm sure".
+ENDS = re.compile(
+    r"\W*(?:(?:yes|ok|okay|please|now|just)\b\W+)*(?:cancel|revoke|leave|exit|quit|clear|empty|drop|void|block|"
+    r"disconnect|unlink|unfollow|unfriend|reject|decline|end|terminate|discard|revert|reset|purge|destroy|opt out|"
+    r"unsubscribe|unsend|withdraw|stop|kick|ban|confirm|proceed|continue|go ahead|do it|agree|accept|approve|undo|"
+    r"i(?:['’]?m| am) sure|move to|yes|yep|ok|okay|sure)\b",
+    re.I,
+)
+_ROW_WORDS = 4  # longer words on a row are what it holds ("Cancel my order? - Priya"), not a button
+
+
+def only_a_place(el: dict) -> bool:
+    """A link or a list row that only goes somewhere, as far as its words
+    tell, in a request that deletes: there a click on it runs with no
+    question (server.dispatch.only_looks). So this reads far more words as an
+    action than `check`, which adds questions to everything else. Never in a
+    dialog: what is left to press there is the answer to it."""
+    if element_dialog(el) or el.get("icon"):
+        return False
+    under = el.get("under")
+    names = [under] if under else _shown_names(el)
+    if element_role(el) in ("row", "cell"):
+        names = [n for n in names if len(n.split()) <= _ROW_WORDS]
+
+    def place(n: str) -> str:  # "Payments", "Sent": a part of the site
+        return _PLACES.sub(" ", _NAV_NOUNS.sub(" ", n))
+
+    return not any(ENDS.match(n) or risky(place(n)) or FOR_GOOD.search(n) or generic_confirm(n) for n in names)
+
+
 def acts(el: dict) -> bool:
     """A control that does something when pressed, by its role and, for a
     link, by the length of its name (Freefall's unread_target reads the same)."""

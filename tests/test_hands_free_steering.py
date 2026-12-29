@@ -541,6 +541,119 @@ def test_only_a_yes_answers_it(planner, words):
     asyncio.run(run())
 
 
+async def quiet(s, planner, n):
+    await asyncio.sleep(0.15)
+    assert len(planner.calls) == n and not s.turn_busy()
+
+
+@pytest.mark.parametrize("closes", ["No.", "stop", "open"])
+def test_an_okay_after_the_question_was_closed_is_no_yes(planner, closes):
+    """ "Should I delete these?" "No." ... "Okay, thank you." went on with the deletion."""
+
+    async def run():
+        async with drive_client() as (ws, s):
+            await ends_on_a_question(ws, s, planner)
+            n = len(planner.calls)
+            if closes == "stop":
+                await s.stop(listening=True)
+            elif closes == "open":
+                await send(ws, "input.text.append", text="open Notes")
+                await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+                async with asyncio.timeout(3):
+                    while s.turn_busy():
+                        await asyncio.sleep(0.01)
+            else:
+                hears(s, closes)
+                await utterance(s)
+            assert s.open_question is None and not s.answerable()
+            hears(s, "Okay, thank you.")
+            await utterance(s)
+            await quiet(s, planner, n)
+
+    asyncio.run(run())
+
+
+def test_a_go_ahead_said_before_the_question_does_not_answer_it(planner):
+    async def run():
+        async with drive_client() as (ws, s):
+            planner.scripts[:] = ["click 15 25\n", QUESTION, 'done "Opened"\n']
+            await s.live_start(hands_free.PROVIDER)
+            hears(s, "Open the red ones.", "Okay, go ahead.")
+            await utterance(s)
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            await utterance(s)  # while it works
+            assert not s.live.waiting
+            await ack(ws, first)
+            await page_moved(ws, s, "green")
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            async with asyncio.timeout(5):
+                while s.open_question is None or s.turn_busy():
+                    await asyncio.sleep(0.01)
+            await quiet(s, planner, 2)
+            # Begun before the question, written down after it: the same.
+            s.live.ended_on = None
+            await s.heard("Okay, go ahead then please", question=None)
+            assert "Answer:" not in (s.tasks.get(s.current).title if s.current else "")
+
+    asyncio.run(run())
+
+
+def test_an_okay_after_a_plain_answer_starts_nothing(planner):
+    """The model said "I could not find any red ones." and the task ended.
+    "Okay." started it again, as a yes."""
+
+    async def run():
+        async with drive_client() as (ws, s):
+            planner.scripts[:] = ['say "I could not find any red ones."\n']
+            await s.live_start(hands_free.PROVIDER)
+            hears(s, "Close the red ones.", "Okay.")
+            await utterance(s)
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            async with asyncio.timeout(5):
+                while s.last_end is None or s.turn_busy():
+                    await asyncio.sleep(0.01)
+            n = len(planner.calls)
+            assert s.last_end[1] == "asked" and s.open_question is None
+            await utterance(s)
+            await quiet(s, planner, n)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "said, asks",
+    [
+        ("Should I delete these three?", True),
+        ("Did you mean unread emails? The search returned nothing.", True),
+        ("Voulez-vous continuer ?", True),
+        ("I found none.", False),
+        ('Opened "Where are you?" in Notes.', False),
+        ("The address is https://example.com/a?b=1.", False),
+    ],
+)
+def test_what_counts_as_a_question(said, asks):
+    from pixelpilot.server import session
+
+    assert bool(session._QUESTION.search(session._QUOTED.sub(" ", said))) is asks
+
+
+def test_a_second_correction_still_tells_what_ran_first(planner):
+    async def run():
+        async with drive_client() as (ws, s):
+            await spoken_task(ws, s)  # ran "click 15 25"
+            planner.scripts[:] = ["click 70 40\nclick 80 50\n", "click 70 40\nclick 80 50\n", 'done "ok"\n']
+            await corrected(ws, s, "No, the blue one.")
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await page_moved(ws, s, "green")
+            await until(ws, "computer.commands")
+            n = len(planner.calls)
+            await corrected(ws, s, "No, the green one.")
+            await until(ws, "computer.commands")
+            assert "click 15 25" in prompt(planner, n)
+
+    asyncio.run(run())
+
+
 def test_a_late_yes_or_one_after_another_task_is_no_answer(planner):
     async def run():
         async with drive_client() as (ws, s):

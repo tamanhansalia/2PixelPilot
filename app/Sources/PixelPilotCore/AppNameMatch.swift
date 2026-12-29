@@ -70,7 +70,12 @@ public enum AppNameMatch {
         let guess = !best.app.familiar && best.score < 0.95 && best.app.names.allSatisfy {
             query.joined().count * 4 < words($0).joined().count
         }
-        guard !guess else { return Result(near: near, sure: false) }
+        // Nor is "contact us" Contacts: the name is there without the last
+        // word said, so that word means something else.
+        let more = !best.app.familiar && best.score < 0.999 && query.count > 1 && best.app.names.contains {
+            alike(sounds(query.dropLast()), sounds(words($0))) >= sureFamiliar
+        }
+        guard !guess, !more else { return Result(near: near, sure: false) }
         let needed = best.app.familiar ? sureFamiliar : sureOther
         guard best.score >= needed - 0.001 else { return Result(near: near, sure: false) }
         // An app at hand is not held back by one that is not, unless that one
@@ -117,11 +122,14 @@ public enum AppNameMatch {
         for start in 0...(name.count - query.count) {
             let some = Array(name[start..<(start + query.count)])
             let same = some.joined() == query.joined() ? 1 : alike(sounds(query), sounds(some))
-            // The first words of a name stand for it better than the last.
-            part = max(part, same * (start == 0 ? 0.94 : 0.92))
+            // The first words of a name stand for it better than the last:
+            // "editor" or "assistant" may be anything on the screen, so
+            // Script Editor and Migration Assistant open by their last word
+            // only when they are at hand (`sureOther`).
+            part = max(part, same * (start == 0 ? 0.94 : 0.915))
         }
-        // One or two letters are no part of a name worth opening.
-        return query.joined().count < 3 ? whole : max(whole, part)
+        // One or two letters, or one sound, are no part of a name worth opening.
+        return query.joined().count < 3 || sounds(query).count < 2 ? whole : max(whole, part)
     }
 
     /// "T3 Code (Nightly)" -> ["3" as said, ...]: lower case, no accents,

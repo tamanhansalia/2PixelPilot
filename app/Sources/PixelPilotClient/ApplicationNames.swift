@@ -67,6 +67,11 @@ enum ApplicationNames {
 
     private static func isApp(_ url: URL) -> Bool { url.pathExtension.lowercased() == "app" }
 
+    /// An Info.plist switch: true, 1, "1" or "YES".
+    private static func isOn(_ value: Any?) -> Bool {
+        (value as? Bool) ?? ["1", "yes", "true"].contains((value as? String)?.lowercased())
+    }
+
     /// The apps in the usual folders and one folder deeper ("Chrome Apps",
     /// "Adobe Photoshop 2026"), and those in `also` (the Dock and the running
     /// apps, wherever they are). Reads names only.
@@ -74,19 +79,35 @@ enum ApplicationNames {
         home: FileManager.default.homeDirectoryForCurrentUser.path
     ), also: [URL] = atHand()) -> [AppNameMatch.App] {
         let fm = FileManager.default
+        // Not `.skipsHiddenFiles`: Safari in /Applications is a link that macOS marks hidden.
         func list(_ dir: URL) -> [URL] {
-            (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+            ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .filter { !$0.lastPathComponent.hasPrefix(".") }
         }
-        let near = Set(also.map(\.standardizedFileURL.path))
+        // Where the app really is: a running Safari reports the end of that link.
+        func real(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+        let near = Set(also.map(real))
         var seen: Set<String> = [], apps: [AppNameMatch.App] = []
         func add(_ url: URL) {
-            let path = url.standardizedFileURL.path
-            guard seen.insert(path).inserted else { return }
+            let path = url.standardizedFileURL.path, place = real(url)
+            guard seen.insert(place).inserted else { return }
             let info = Bundle(url: url)?.infoDictionary
+            // A helper that never shows a window ("Claude Code URL Handler"):
+            // opening it looks as if nothing happened.
+            guard !isOn(info?["LSBackgroundOnly"]) else { return }
             var names = [url.deletingPathExtension().lastPathComponent]
             for case let name as String in [info?["CFBundleDisplayName"], info?["CFBundleName"]]
             where !name.isEmpty && !names.contains(name) { names.append(name) }
-            apps.append(.init(path: path, names: names, familiar: near.contains(path)))
+            // "Word" is Microsoft Word: the maker, as the app's own identifier
+            // names it, is not said. "Settings" is macOS's own.
+            let id = (info?["CFBundleIdentifier"] as? String ?? "").lowercased().split(separator: ".")
+            if id.joined(separator: ".") == "com.apple.systempreferences" { names.append("Settings") }
+            for name in names {
+                let parts = name.split(separator: " ", maxSplits: 1)
+                guard parts.count == 2, id.count > 1, parts[0].lowercased() == id[1], !names.contains(String(parts[1])) else { continue }
+                names.append(String(parts[1]))
+            }
+            apps.append(.init(path: path, names: names, familiar: near.contains(place)))
         }
         for dir in directories {
             for url in list(URL(fileURLWithPath: dir)) {
