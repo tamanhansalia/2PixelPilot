@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 
 from .. import chrome_profiles, instant
-from . import local_speech
+from . import local_speech, steering
 from .early import EarlyTranscriber, check_mode
 from .stt import make_stt
 from .utterance import clean_transcript, is_stop
@@ -70,6 +70,8 @@ REPLY_TAIL_MS = 300
 # A request cut off by a pause ("I want to search the song and the name is"):
 # how much longer to listen for its other half, and for how many halves.
 REST_MS, MAX_RESTS = 1500, 3
+# After "wait" or "don't send it" stopped a task, how long what is said next is still about it.
+INSTEAD_S = 15.0
 # Words no request ends on. The speech model also leaves the full stop off a
 # sentence that was cut short and writes one when it was finished ("Tell me
 # what this is."), so both must hold (`unfinished`).
@@ -125,7 +127,7 @@ def only_answers(text: str) -> bool:
     "Pause the music" and "Open the second one, not the first" hold a word
     that refuses, but ask for something."""
     said = _words(clean_transcript(text))
-    if yes_no(text, deleting=True) is True:
+    if yes_no(text, deleting=True) is True or steering.holds(text):
         return True
     return any(w in _REFUSE for w in said) and all(w in _AGREE | _REFUSE | _AROUND | _INSISTS for w in said)
 
@@ -200,6 +202,8 @@ class Phrase:
     # reply or went on after it).
     over_reply: bool = False
     user_spoke: bool = False
+    # Begun right after the phrase before it, as the other half of a sentence is.
+    soon: bool = False
 
 
 class VoiceCountdown:
@@ -261,6 +265,8 @@ class VoiceCountdown:
 class HandsFree(VoiceCountdown):
     name = PROVIDER
 
+    redirecting = False  # a correction is being sent: what waits must not start in between
+
     def __init__(self, session):
         if not session.owner or session.mode != "drive" or not session.consent:
             raise ValueError("Hands-free requires Drive consent and the local brain started by this app.")
@@ -300,6 +306,9 @@ class HandsFree(VoiceCountdown):
         self.partial_busy = False
         self.rests = 0
         self.rest: asyncio.TimerHandle | None = None
+        self.since_end: int | None = None  # sound since the last phrase ended (samples)
+        self.soon = False
+        self.instead_until = float("-inf")
         self.english = (getattr(session.cfg, "stt_language", "") or "en").lower().startswith("en")
         local_speech.preload(spec)
         note(f"listening with {spec} on this computer")
@@ -347,6 +356,8 @@ class HandsFree(VoiceCountdown):
             self.last_pcm = time.monotonic()
         s = self.session
         self.reply_heard(len(payload) // 2)
+        if self.since_end is not None:
+            self.since_end += len(payload) // 2
         self.vad.hangover_ms = ANSWER_HANGOVER_MS if s.asking else HANGOVER_MS
         events = self.vad.feed(payload, emit_speech=False)
         if not events and self.early:
@@ -354,6 +365,8 @@ class HandsFree(VoiceCountdown):
         for event in events:
             if event.kind == "start":
                 self.busy, self.question = s.turn_busy(), s.asking
+                quiet_ms = float("inf") if self.since_end is None else self.since_end * 1000 / RATE
+                self.soon = quiet_ms <= REST_MS
                 self.over_reply, self.user_spoke = self.replying, False
                 if not self.busy and not self.question and not self.replying:
                     s.prime_planner()  # someone began to talk: the request can find its turn open
@@ -364,6 +377,7 @@ class HandsFree(VoiceCountdown):
                     self.early.feed(self.vad.utterance(), self.vad.utterance)
             elif event.kind == "end":
                 early, self.early = self.early, None
+                self.since_end = 0
                 if len(event.pcm) >= self.vad.max_utterance_s * RATE * 2:
                     if early:
                         early.cancel()
@@ -371,7 +385,13 @@ class HandsFree(VoiceCountdown):
                 if early:
                     early.feed(payload, event.pcm)
                 phrase = Phrase(
-                    event.pcm, self.busy or s.turn_busy(), self.question, early, self.over_reply, self.user_spoke
+                    event.pcm,
+                    self.busy or s.turn_busy(),
+                    self.question,
+                    early,
+                    self.over_reply,
+                    self.user_spoke,
+                    self.soon,
                 )
                 self.over_reply = self.user_spoke = False
                 if self.job is None or self.job.done():
@@ -419,9 +439,11 @@ class HandsFree(VoiceCountdown):
 
     async def submit_partial(self):
         text, busy = self.take_partial()
-        note("an unfinished request got no other half; sent as it is")
+        note("an unfinished request got no other half")
         try:
-            if self.session.asking:
+            if steering.bare_no(text) or steering.holds(text):
+                note("nothing followed; there is no request in it")
+            elif self.session.asking:
                 await self.wait(text)  # never lost to a question that came up meanwhile
             else:
                 await self.submit(text, busy)
@@ -508,7 +530,7 @@ class HandsFree(VoiceCountdown):
                         if self.active():
                             await self.notice(f"Stopped. The next {rest} not started.")
                     continue
-                if s.turn_busy() or s.asking:
+                if s.turn_busy() or s.asking or self.redirecting:
                     await asyncio.sleep(IDLE_POLL_S)
                     continue
                 text = self.waiting.pop(0)
@@ -532,16 +554,66 @@ class HandsFree(VoiceCountdown):
             return True  # listening ended meanwhile: nothing starts
         if s.asking or s.turn_busy():
             return False
+        self.instead_until = float("-inf")
         # A pointer from an earlier push-to-talk is not a fresh pointing gesture.
         s.request_pointer = None
         await s.heard(text)
         return True
 
-    async def submit(self, text: str, busy: bool):
+    async def hold(self, text: str):
+        """ "Wait", "don't send it": the task stops at once, like at "stop", but
+        listening goes on, because what to do instead usually follows."""
+        s = self.session
+        waited = len(self.waiting)
+        self.clear_waiting()
+        self.take_partial()
+        note("the task was stopped by voice; listening goes on")
+        await s.emit("live.transcript", role="user", text=text, final=True)
+        await s.stop(listening=True)
+        self.instead_until = time.monotonic() + INSTEAD_S
+        if self.active():
+            rest = " What was waiting will not start." if waited else ""
+            await self.notice(f"Stopped.{rest} What should I do instead?")
+
+    async def steer(self, text: str, soon: bool = False) -> bool:
+        """Words about the task that runs, or was stopped a moment ago, act on
+        it now (steering.py) instead of waiting in line behind it."""
+        s = self.session
+        if not self.english:
+            return False
+        if steering.holds(text):
+            if s.turn_busy():
+                await self.hold(text)
+                return True
+            return time.monotonic() < self.instead_until  # said again: it has stopped already
+        if s.correctable() is None:
+            return False
+        if steering.corrects(text) or (time.monotonic() < self.instead_until and s.plain_request(text)):
+            await self.redirect(text)
+            return True
+        if soon and steering.adds(text) and s.untouched():
+            await self.redirect(text, "more")
+            return True
+        return False
+
+    async def redirect(self, text: str, about: str = "correction"):
+        """The running task goes on with these words in it (Session.correct).
+        What waits in line still starts after it."""
+        s = self.session
+        self.redirecting, self.instead_until = True, float("-inf")
+        try:
+            await s.emit("live.transcript", role="user", text=text, final=True)
+            if self.active():
+                s.request_pointer = None
+                await s.heard(text, about)
+        finally:
+            self.redirecting = False
+
+    async def submit(self, text: str, busy: bool, soon: bool = False):
         """`busy`: a task ran when the phrase began. If it has ended since and
         nothing waits, the request starts now, as one said a moment later would."""
         s = self.session
-        if not self.active() or s.asking:
+        if not self.active() or s.asking or steering.bare_no(text) or await self.steer(text, soon):
             return
         if s.turn_busy() or self.waiting:
             await self.wait(text)
@@ -556,7 +628,7 @@ class HandsFree(VoiceCountdown):
             heard = await self.recognizer.transcribe(phrase.pcm, RATE)
         wait = (time.perf_counter() - began) * 1000
         note(f"{len(phrase.pcm) / 2 / RATE:.1f} s of sound, {wait:.0f} ms after end of speech")
-        if phrase.over_reply and not is_stop(command(heard)):
+        if phrase.over_reply and not (is_stop(command(heard)) or steering.stops(command(heard))):
             if phrase.question and yes_no(heard) is False:
                 return heard  # a possible echo can veto, never approve
             note("not acted on: heard while a reply was read aloud")
@@ -576,13 +648,25 @@ class HandsFree(VoiceCountdown):
                 # A late answer belongs only to the exact prompt visible when
                 # speech began. It must never approve the next operation.
                 question = phrase.question
+                # Something "No, stop" can be about: a task, a question, or a reply read aloud.
+                running = phrase.busy or s.turn_busy() or phrase.over_reply or bool(question or s.asking)
                 answers = only_answers(heard)
-                if self.resolve_answer(heard, question):
-                    if yes_no(heard) is False and not (answers or phrase.over_reply):
+                if (
+                    (question or s.asking)
+                    and not (answers or phrase.over_reply or steering.stops(text))
+                    and steering.corrects(text)
+                    and self.english
+                    and s.correctable()
+                ):
+                    # "No, archive it instead" declines the step and says what
+                    # to do. Never a yes, whatever else is in it.
+                    await self.redirect(text)
+                elif self.resolve_answer(heard, question):
+                    if yes_no(heard) is False and not (answers or phrase.over_reply or steering.stops(text)):
                         await self.notice("I took that as a no. If you want something else, please say it again.")
                 elif question and question == s.asking and not question[1] and yes_no(heard, deleting=s.asking_delete):
                     await self.notice("This action needs a click to approve.")
-                elif is_stop(text):
+                elif is_stop(text) or (running and steering.stops(text)):
                     await s.stop()
                     if s.live is self:
                         await s.live_stop()
@@ -595,6 +679,11 @@ class HandsFree(VoiceCountdown):
                             if s.asking
                             else "That question has closed. Please say that again."
                         )
+                elif s.turn_busy() and self.english and steering.holds(text):
+                    await self.hold(text)
+                elif s.turn_busy() and self.english and not self.partial and steering.bare_no(heard):
+                    # "No." and a pause, then "the blue one": one correction.
+                    self.partial, self.partial_busy, self.rests = clean_transcript(heard), True, 1
                 elif time.monotonic() - self.last_answered < 3 and answers:
                     note("ignored an answer said twice")
                 elif text or (self.partial and heard.strip()):  # nothing heard (or the app's own voice): wait on
@@ -607,7 +696,7 @@ class HandsFree(VoiceCountdown):
                         later = command(more)
                         if not self.active():
                             return
-                        if is_stop(later):
+                        if is_stop(later) or steering.stops(later):
                             await s.stop()
                             if s.live is self:
                                 await s.live_stop()
@@ -617,11 +706,11 @@ class HandsFree(VoiceCountdown):
                             text, busy = joined(before, heard), busy or was_busy
                         if later and self.english and unfinished(text) and not following.question:
                             text, later = joined(text, more), ""
-                        await self.submit(text, busy)
+                        await self.submit(text, busy, phrase.soon)
                         if later and not following.question and not s.asking:
-                            await self.submit(later, True)
+                            await self.submit(later, True, following.soon)
                     elif ready := await self.whole(heard, text, busy):
-                        await self.submit(*ready)
+                        await self.submit(*ready, phrase.soon)
                 if self.partial and not self.rest:
                     self.wait_for_rest()
                 if self.pending is None:

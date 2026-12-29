@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import os
@@ -1083,8 +1084,18 @@ class SessionBrain(Brain):
             await self.look_again(cmd, frame)
             return
         preview = await self._start_cmd(cmd, frame)
+        noted = len(self.confirmed)
         try:
             await super()._dispatch(cmd, timing, frame, assessment, plan)
+        except asyncio.CancelledError:
+            if s.sent_cmd_id == s.cmd_id and len(self.confirmed) == noted:
+                # Stopped after the line went out and before the app answered.
+                # A corrected request (Session.correct) goes on from here: it
+                # must know of this line, and ask before it sends again.
+                self._note_element(cmd, "sent, no acknowledgement: it may have run")
+                if self._sending is not None:
+                    self._sent.append((self._turn_no, self._sending))
+            raise
         finally:
             if preview and s.sent_cmd_id != s.cmd_id:
                 # It showed where it would act but never went out (blocked,

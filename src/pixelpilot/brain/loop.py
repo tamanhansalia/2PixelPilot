@@ -1045,6 +1045,7 @@ class Brain:
         # one turn (public #95). `what` is the line, where it landed and the
         # text typed before it.
         self._sent: list[tuple[int, tuple[str, str, str]]] = []
+        self._sending: tuple[str, str, str] | None = None  # the same for the line being run now
         self._typed = ""  # text typed since the last Return or send
         self._typed_since_click = ""  # text typed, outside a known search field, since the last click
         # Keys go to what a shortcut may have opened: "app" (the app search),
@@ -2243,7 +2244,7 @@ class Brain:
         if focused is None:
             focused = self._focused()
         cmd = self._snap(cmd)
-        sends = self._send_key(cmd, focused) if self._sends(cmd, focused) else None
+        sends = self._sending = self._send_key(cmd, focused) if self._sends(cmd, focused) else None
         if cmd.verb == "point":
             if assessment is not None:
                 assessment.cancel()  # each line the pointer returns is gated on its own
