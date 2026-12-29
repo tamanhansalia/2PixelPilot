@@ -246,6 +246,20 @@ private final class PillMic: MicrophoneStreaming {
         #expect(!state.listening && mic.stops == 1 && bar.panel == nil)
     }
 
+    /// It said only the task's title while a question ran out beside the
+    /// pointer: a step waits only there, never in the task's own list.
+    @Test func theRowShowsTheOpenQuestionAndItsSeconds() {
+        state.tasks = [TaskRecord(id: "1", title: "Send the mail", state: "active", started: Date(), mode: "drive")]
+        #expect(pill.barNow().text == "Send the mail" && pill.barNow().seconds == nil)
+        let model = state.overlay.model
+        model.requestConfirm(id: "c1", summary: "press return (the focused element is unknown)", countdown: 20, auto: true)
+        let asked = model.confirm?.start ?? 0
+        #expect(pill.barNow(at: asked).text == "Press Return" && pill.barNow(at: asked).seconds == 20)
+        #expect(pill.barNow(at: asked + 12.5).seconds == 8)
+        model.answerConfirm(false)
+        #expect(pill.barNow().text == "Send the mail" && pill.barNow().seconds == nil)
+    }
+
     /// The overlay rests while nothing is on screen; the pill still needs to
     /// know every frame whether the pointer is on it.
     @Test func theOverlayKeepsEveryStepWhileThePillIsUp() {

@@ -70,6 +70,8 @@ public final class BuddyModel: ObservableObject {
             let paused = pausedFor + (hoverStart.map { time - $0 } ?? 0)
             return max(0, total - (time - start - paused))
         }
+        /// The step it asks about, in the card's words ("Press Return").
+        public var step: String { ConfirmPill.parts(summary).step }
     }
 
     /// A drawing on the overlay. Shapes: circle, rect (inspect), highlight,
