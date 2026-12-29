@@ -81,3 +81,16 @@ def test_the_words():
         assert risky(name), name
     for name in ("Bin", "Trash can icon", "Binary", "Bin-packing", "Cabin"):
         assert not empties_bin(name), name
+
+
+@pytest.mark.parametrize("place", ["Trash", "Bin"])
+def test_moving_the_selected_mails_asks_once_and_answers_itself(monkeypatch, place):
+    def under(x, y):
+        if x < 56:
+            return [el("AXCheckBox", "Select all")]
+        return [el("AXButton", f"Move to {place}", x=60)]
+
+    for said in ("Select all and delete those mails", f"Move the selected mails to the {place}"):
+        for step in ("click 70 40", "press delete"):
+            r = play(monkeypatch, said, [CLICK, step], under, auto=5, reply="silence")
+            assert [a.get("auto_s") for a in r.asks] == [5.0] and r.lines == [CLICK, step], (said, step)

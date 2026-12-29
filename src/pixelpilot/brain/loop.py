@@ -1645,9 +1645,9 @@ class Brain:
             return v
         ms = round((time.monotonic() - t0) * 1000, 1)
         self._log("looked", line=cmd.verb, role=el.get("role") if el else None, asks=found is not None, ms=ms)
+        self.gate.named_target = el  # also when it runs: a later question about it names it
         if found is None:
             return v
-        self.gate.named_target = el
         return replace(found, risk=v.risk, decision_ms=v.decision_ms, backend=v.backend)
 
     async def _pressed(self, x: int, y: int, plan: dict) -> tuple[dict | None, Verdict | None]:
