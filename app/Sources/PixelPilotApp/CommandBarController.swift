@@ -53,7 +53,7 @@ final class CommandBarController {
     private let openHistory: () -> Void
     /// Hands the keyboard back to the app the user was in, if nothing of ours needs it.
     private let giveBack: () -> Void
-    private(set) var panel: CommandBarPanel?
+    private(set) var panel: CommandBarPanel? { didSet { state.overlay.needsEveryStep = panel != nil } }
     private var dock = DockClick()
     /// The user sent the pill away, and has not asked for it since.
     private(set) var dismissed = false

@@ -246,6 +246,16 @@ private final class PillMic: MicrophoneStreaming {
         #expect(!state.listening && mic.stops == 1 && bar.panel == nil)
     }
 
+    /// The overlay rests while nothing is on screen; the pill still needs to
+    /// know every frame whether the pointer is on it.
+    @Test func theOverlayKeepsEveryStepWhileThePillIsUp() {
+        #expect(!state.overlay.needsEveryStep)
+        bar.show()
+        #expect(state.overlay.needsEveryStep)
+        bar.close()
+        #expect(bar.panel == nil && !state.overlay.needsEveryStep)
+    }
+
     @Test func whatItPostsItselfNeverWorksThePill() throws {
         let event = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero, mouseButton: .left))
         #expect(!InjectedInput.isOurInput(try #require(NSEvent(cgEvent: event))))

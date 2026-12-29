@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Transparent panel covering one screen at screen-saver level. Click-through
@@ -254,7 +255,8 @@ struct PillContent: View {
     }
 }
 
-/// Owns the overlay windows and steps the model at 60 Hz.
+/// Owns the overlay windows and steps the model at 60 Hz, or a few times a
+/// second while nothing is on screen (`rests`).
 public final class OverlayController {
     public let model: BuddyModel
     /// The drawing layer: shapes, ink and the answer card (DrawOverlay.swift).
@@ -262,8 +264,16 @@ public final class OverlayController {
     /// Every frame (60 Hz), with the pointer in Quartz global points: the
     /// command pill follows the same rule for clicks as the pills drawn here.
     public var onStep: ((CGPoint) -> Void)?
+    /// The command pill is up: it must know every frame where the pointer is.
+    public var needsEveryStep = false { didSet { if needsEveryStep { wake() } } }
     var panels: [OverlayPanel] = []
     var timer: Timer?
+    static let frame = 1.0 / 60
+    /// Enough to keep the hidden tip beside the pointer, where it is seen next.
+    static let restFrame = 1.0 / 12
+    /// Seconds between two steps now.
+    private(set) var pace = 0.0
+    private var waking: AnyCancellable?
     var observer: NSObjectProtocol?
 
     public init(model: BuddyModel = BuddyModel()) {
@@ -273,10 +283,7 @@ public final class OverlayController {
     public func show() {
         drawing.show()
         rebuild()
-        timer?.invalidate()
-        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        start()
         if observer == nil {
             observer = NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -287,9 +294,38 @@ public final class OverlayController {
         }
     }
 
+    /// Steps from now on, without the windows (which `show` puts up).
+    func start() {
+        run(every: Self.frame)
+        waking = model.objectWillChange.merge(with: drawing.store.$board.dropFirst().map { _ in () })
+            .sink { [weak self] in self?.wake() }
+    }
+
+    private func run(every seconds: Double) {
+        timer?.invalidate()
+        pace = seconds
+        let t = Timer(timeInterval: seconds, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.step()
+            let next = self.rests ? Self.restFrame : Self.frame
+            if next != self.pace, self.timer != nil { self.run(every: next) }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    /// Nothing is on screen, on its way or due: most of the day.
+    var rests: Bool { !needsEveryStep && !model.needsSteps && drawing.store.items.isEmpty }
+
+    /// Something begins: every frame again, from the next one.
+    func wake() {
+        if timer != nil, pace != Self.frame { run(every: Self.frame) }
+    }
+
     public func hide() {
         timer?.invalidate()
         timer = nil
+        waking = nil
         panels.forEach { $0.orderOut(nil) }
         OwnWindows.setTakingClicks([])
         drawing.hide()

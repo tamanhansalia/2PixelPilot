@@ -6,7 +6,8 @@ import SwiftUI
 
 /// State of the companion and everything around it (label pill, bubble,
 /// confirmation pill, ink). Positions are Quartz global points. Advanced at
-/// 60 Hz by `OverlayController`; views read `pose` and the published fields.
+/// 60 Hz by `OverlayController`; views read `pose` and the published fields,
+/// and are drawn again only when what they show moves (`redraws`).
 public final class BuddyModel: ObservableObject {
     public struct Pose: Equatable {
         public var tip: CGPoint = .zero
@@ -99,7 +100,8 @@ public final class BuddyModel: ObservableObject {
 
     @Published public var state: BuddyState = .idle
     @Published public var labelText: String = ""
-    @Published public private(set) var pose = Pose()
+    /// Not published by itself: `advance` says when a new one is worth drawing.
+    public private(set) var pose = Pose()
     @Published public var bubble: Bubble?
     @Published public var confirm: Confirm?
     @Published public var micLevel: Double = 0
@@ -114,6 +116,12 @@ public final class BuddyModel: ObservableObject {
         case .idle, .done: return holdUntil != nil
         case .paused, .error: return false
         }
+    }
+    /// Is any of it on screen now?
+    var showsAnything: Bool { showsPointer || showsPill || bubble != nil || !ink.isEmpty }
+    /// Something is on screen, on its way, or due at a moment of its own.
+    var needsSteps: Bool {
+        showsAnything || drawn != nil || flight != nil || lead != nil || !landing.isEmpty || stateReset != nil
     }
     // Hiding the companion must never hide a pending decision.
     var showsPill: Bool { (visible && showsTag) || confirm != nil }
@@ -146,6 +154,11 @@ public final class BuddyModel: ObservableObject {
     var errorStart: Double?
     var stateReset: Double?
     var rawLevel: Double = 0
+    /// The pose the views drew last, and nil once there is nothing to draw.
+    var drawn: Pose?
+    /// A companion at rest only breathes, and the bars of its tag swell: less
+    /// than a pixel in this time.
+    static let restDraw = 1.0 / 16
 
     public init() {
         let p = Displays.pointer
@@ -379,6 +392,7 @@ public final class BuddyModel: ObservableObject {
         holdUntil = nil
         previewing = false
         flightRipples = true
+        objectWillChange.send()  // the overlay may be resting: its steps make the flight, and `then`
         if Theme.Motion.reduce {
             pose.tip = target
             flight = nil
@@ -527,11 +541,17 @@ public final class BuddyModel: ObservableObject {
         } else if state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
             // Critically-damped-ish spring toward where it waits.
             let target = restTip(pointer: pointer)
-            let k = 120.0, damp = 2 * sqrt(k) * 0.72
-            let ax = k * (target.x - p.tip.x) - damp * velocity.x
-            let ay = k * (target.y - p.tip.y) - damp * velocity.y
-            velocity = CGPoint(x: velocity.x + ax * dt, y: velocity.y + ay * dt)
-            p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
+            if showsAnything {
+                let k = 120.0, damp = 2 * sqrt(k) * 0.72
+                let ax = k * (target.x - p.tip.x) - damp * velocity.x
+                let ay = k * (target.y - p.tip.y) - damp * velocity.y
+                velocity = CGPoint(x: velocity.x + ax * dt, y: velocity.y + ay * dt)
+                p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
+            } else {
+                // Nobody sees the way there, and the steps are few: be there.
+                velocity = .zero
+                p.tip = target
+            }
             p.trail = []
         }
         // Away on a task: its place beside the pointer stays marked.
@@ -588,7 +608,31 @@ public final class BuddyModel: ObservableObject {
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
+        if redraws(p) { objectWillChange.send() }
         pose = p
+    }
+
+    /// Is this step worth drawing? Every one used to be, 60 times a second all
+    /// day, over the whole of every screen and mostly with nothing on it. What
+    /// is not part of the pose (state, card, bubble, ink) publishes itself.
+    private func redraws(_ p: Pose) -> Bool {
+        guard showsAnything else {
+            defer { drawn = nil }
+            return drawn != nil  // once more, to take away what was there
+        }
+        if let d = drawn, !moves(p, since: d), p.time - d.time < Self.restDraw { return false }
+        drawn = p
+        return true
+    }
+
+    private func moves(_ p: Pose, since d: Pose) -> Bool {
+        if flight != nil || lead != nil || ripple != nil || burstStart != nil || confirm != nil || !ink.isEmpty { return true }
+        if bubble?.style == .say || state == .thinking || state == .working || state == .waiting { return true }
+        var still = d
+        still.time = p.time
+        still.breath = p.breath
+        if hypot(p.tip.x - d.tip.x, p.tip.y - d.tip.y) < 0.1 { still.tip = p.tip }  // the last of the spring
+        return p != still
     }
 }
 
