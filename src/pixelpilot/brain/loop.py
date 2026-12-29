@@ -220,6 +220,13 @@ NAMED_NEAR_PX = 80
 SECURE_FOCUS_REASON = "always asks: credentials: the focused field is a password field, or could not be read"
 
 
+# Why a task stopped when the model kept pressing what is refused.
+PROMPT_WAITS = "macOS is asking for a permission. Answer it yourself, then ask again."
+SYSTEM_REFUSED = (
+    "That would lock, restart or shut down the Mac, or force quit an app. Ask for it by name if you want it."
+)
+
+
 def typed_kind(reason: str | None) -> str:
     """The kind of a typed value, from the reason the gate gave for its line."""
     reason = reason or ""
@@ -1565,7 +1572,12 @@ class Brain:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
             self._plan_app = None
-        return {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
+        # The user's own request, never screen or planner text: only it can
+        # let a lock, a shut down or an answer to a permission prompt ask
+        # instead of being refused (gate.system_check).
+        request = getattr(self, "task", "") or ""
+        plan = {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
+        return {**plan, "request": request}
 
     @property
     def caret(self) -> tuple | None:
@@ -1586,10 +1598,6 @@ class Brain:
         client (dispatch.SessionBrain)."""
         return []
 
-    # A click the risk check let through is looked up before it goes out
-    # (`_looked`). Off for what the user said at their own pointer (Instant).
-    looks_first = True
-
     async def look(self, x: int, y: int) -> list[dict]:
         """`locate` for a click that is about to run anyway: at once, and
         never for long. [] here (dispatch.SessionBrain asks its client)."""
@@ -1598,7 +1606,7 @@ class Brain:
     async def _looked(self, cmd: Command, v: Verdict, plan: dict) -> Verdict:
         """A last look at a line that runs without a question (`_pressed`,
         `_filled`), in Drive on the full screen."""
-        if plan.get("targets") or self.cfg.guide or not self.looks_first:
+        if plan.get("targets") or self.cfg.guide or getattr(self.gate, "own_command", False):
             return v
         a = cmd.args
         t0 = time.monotonic()
@@ -1626,6 +1634,15 @@ class Brain:
         if self.gate.held_keys(plan.get("held", ())):
             return None, None
         els = await self.look(x, y)
+        if els:
+            # A shut down in the Apple menu, a switch in a privacy pane.
+            click = Command("click", {"x": x, "y": y}, f"click {x} {y}")
+            owner = els[0].get("owner")
+            seen = dict(targets=els, app=owner or plan.get("app"), screen=els)
+            if found := self.gate.system_check(click, **seen) or self.gate.permission_check(click, **seen):
+                return els[0], found
+            if owner:
+                return els[0], None
         field = els and els[0].get("role") in TEXT_ROLES
         self._filled_look = ((x, y), els[0]) if field else None  # what is typed next goes there
         wrote = bool(self._typed_since_click.strip())
@@ -1759,6 +1776,12 @@ class Brain:
             els = await self._locate(a["x"], a["y"])
             if not els:
                 return v
+            if owner := els[0].get("owner"):
+                # The system's own window: a permission prompt, a shut down.
+                seen = dict(targets=els, app=owner, screen=els)
+                found = self.gate.system_check(cmd, **seen) or self.gate.permission_check(cmd, **seen)
+                self.gate.named_target = els[0]
+                return replace(found, risk=v.risk, decision_ms=v.decision_ms, backend=v.backend) if found else v
             self._named_now = (id(cmd), els)
         elif cmd.verb == "type" or focus_key:
             if self._named_focus is None and self._clicked_at is not None:
@@ -2394,6 +2417,14 @@ class Brain:
                     "through, or say what went wrong."
                 )
                 self._log("resend_refused", line=cmd.verb, turn=self._turn_no)
+            if verdict.reason.startswith("refused: "):
+                # A permission prompt or a shut down nobody asked for
+                # (gate.system_check): nothing ran, and the model is told, so
+                # it can go on or tell the user, instead of ending the task.
+                self.feedback.append(f"{cmd.as_written} did not run. It was {verdict.reason}.")
+                timing.extra["correctable"] = True
+                prompt = "system permission prompt" in verdict.reason
+                timing.extra["stop_reason"] = PROMPT_WAITS if prompt else SYSTEM_REFUSED
             timing.dispatched_t = self.clock.now()
             self._note_element(cmd, f"denied: {verdict.reason}")
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")

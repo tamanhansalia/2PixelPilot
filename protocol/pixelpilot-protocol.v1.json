@@ -364,7 +364,8 @@
         "elements": {"type": "array", "items": {"$ref": "#/$defs/AXElement"}},
         "windows": {"type": "array", "items": {"$ref": "#/$defs/Rect"}},
         "frame": {"$ref": "#/$defs/Size"},
-        "at": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "The query's at, echoed. elements is then the element the app's own hit test finds at that point and what it sits in, innermost first, up to and including its first control (a button, a link, a checkbox, a text field); the innermost is given whatever its role. Empty when the click would not reach the app (another app's window on top) or the app does not answer. The brain's safety gate names a pixel click by it, so a client answers with nothing when in doubt."}
+        "at": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "The query's at, echoed. elements is then the element the app's own hit test finds at that point and what it sits in, innermost first, up to and including its first control (a button, a link, a checkbox, a text field); the innermost is given whatever its role. Empty when the click would not reach the app (another app's window on top) or the app does not answer. The brain's safety gate names a pixel click by it, so a client answers with nothing when in doubt."},
+        "owner": {"type": "string", "description": "Only with at, in a session without a target app: the bundle id of macOS's own window on top at that point (a permission prompt, the shut down dialog). elements are then that window's. The brain refuses a click there or asks first, unless nothing there answers a prompt."}
       },
       "examples": [
         {"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]},

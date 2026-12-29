@@ -241,6 +241,11 @@ class WireGate(SafetyGate):
         self.held = session.held
         self.line = session.typed_line
 
+    def target_app(self):
+        """The session's target app: element tables come from it only."""
+        target = getattr(self.s, "target_app", None)
+        return target if isinstance(target, str) else None
+
     def reported_held(self) -> set[str]:
         """Keys the client says are down (client.state `held`), named as the
         gate names them (mouse_left is the mouse). The Windows and Linux
@@ -470,7 +475,7 @@ class WireGate(SafetyGate):
         return approved is True
 
     async def finalize(self, cmd, v):
-        v = self.ordered_verdict(cmd, v)
+        v = self.in_order_verdict(cmd, v)
         # An innocent-looking named checkbox can still widen a bulk selection.
         # This can only raise the normal gate, never reduce a denial or forced approval.
         if (
@@ -1354,7 +1359,7 @@ class SessionBrain(Brain):
         self._planned_held = set(self.gate.held)
         # No task text stands behind these lines (gate.assess, `untasked`);
         # cleared when the batch ends.
-        self.gate.untasked = self.looks_first = untasked
+        self.gate.untasked, self.gate.own_command = untasked, not untasked
         with self.acting():
             try:
                 for i, cmd in enumerate(commands, 1):
@@ -1382,7 +1387,7 @@ class SessionBrain(Brain):
                 # MCP act, Live act and Insert end here, and the caller then goes
                 # back to Listening: never leave the mouse button down.
                 await self._let_go_bounded("direct commands ended")
-                self.gate.untasked, self.looks_first = False, True
+                self.gate.untasked = self.gate.own_command = False
         return self.confirmed
 
     async def _release_after_stalled_move(self):

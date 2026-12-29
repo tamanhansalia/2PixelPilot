@@ -230,6 +230,31 @@ public enum AXSearch {
         return info
     }
 
+    /// The processes that show macOS's permission prompts (the brain's
+    /// permission_prompts.PROMPT_APPS) and its shut down, log out and Force
+    /// Quit windows. None is ever the app in front, so `at` cannot name them.
+    static let systemHosts: Set<String> = ["com.apple.usernotificationcenter", "com.apple.coreservices.uiagent",
+                                           "com.apple.universalaccessauthwarn", "com.apple.loginwindow"]
+
+    static func isSystemHost(_ bundle: String?) -> Bool {
+        bundle.map { systemHosts.contains($0.lowercased()) } ?? false
+    }
+
+    /// What `at` cannot name because macOS's own prompt is on top at the
+    /// point: its bundle id and its elements there. Nil for any other window.
+    /// The brain refuses or asks by it, and runs nothing it would not run
+    /// without it.
+    public static func systemWindow(x: Int, y: Int, mapping: Mapping?) -> (owner: String, elements: [AXElementInfo])? {
+        guard let m = mapping, x >= 0, y >= 0, x < m.shotW, y < m.shotH else { return nil }
+        let g = m.toGlobal(Double(x), Double(y))
+        let p = CGPoint(x: g.x, y: g.y)
+        let system = AXNode.systemWide
+        AXUIElementSetMessagingTimeout(system.element, 0.5)
+        guard let top = system.element(at: p),
+              let owner = NSRunningApplication(processIdentifier: top.pid)?.bundleIdentifier, isSystemHost(owner) else { return nil }
+        return (owner, describe(top, at: p, mapping: m))
+    }
+
     /// `at` once the element is found: the reply's elements.
     static func describe<N: PointNode>(_ hit: N, at p: CGPoint, mapping m: Mapping, chrome: Bool = false) -> [AXElementInfo] {
         var out: [AXElementInfo] = []

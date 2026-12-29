@@ -2438,6 +2438,10 @@ class Session:
         around the point is named also with a group in between, since here a
         name can only add a question.
 
+        The system's own window on top there (a permission prompt, the shut
+        down dialog; `ax.result` `owner`, a newer Mac app) is described too,
+        with its bundle id as `owner`: the gate refuses or asks by it.
+
         For the safety gate only (Brain._named): it lets a click on a checkbox
         pass and a click on button "Delete" ask, instead of asking at every
         click of a task whose words are risky. So it fails closed. [] when
@@ -2482,6 +2486,10 @@ class Session:
 
         if not chain:
             return []
+        owner = _clean_text(reply.get("owner"))
+        if owner:
+            els = [clean(c, b) for c, b in chain if c.get("role") in AT_ROLES][:1] or [clean(*chain[0])]
+            return [{**el, "owner": owner} for el in els]
         e, box = chain[0]
         if e.get("role") in AT_ROLES:
             return [clean(e, box)]
