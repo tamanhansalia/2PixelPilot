@@ -70,6 +70,11 @@ REPLY_TAIL_MS = 300
 # A request cut off by a pause ("I want to search the song and the name is"):
 # how much longer to listen for its other half, and for how many halves.
 REST_MS, MAX_RESTS = 1500, 3
+# A request may be this long. The voice detector's own 20 s cut the start off a longer one and ran its end.
+MAX_REQUEST_S = 60.0
+TOO_LONG = "That was too long. Say it in parts."
+# How much of an overlong recording is written down, to tell someone talking from a loud fan.
+OVERLONG_TAIL_S = 10
 # After "wait" or "don't send it" stopped a task, how long what is said next is still about it.
 INSTEAD_S = 15.0
 # Words no request ends on. The speech model also leaves the full stop off a
@@ -204,6 +209,10 @@ class Phrase:
     user_spoke: bool = False
     # Begun right after the phrase before it, as the other half of a sentence is.
     soon: bool = False
+    # As long as a request may be, so its end is missing; and what was said
+    # after such a one with no pause between: the rest of it.
+    full: bool = False
+    goes_on: bool = False
 
 
 class VoiceCountdown:
@@ -280,7 +289,7 @@ class HandsFree(VoiceCountdown):
         # Never use the cloud speech fallback, even if push-to-talk uses it.
         self.recognizer = make_stt(spec, session.cfg)
         self.session = session
-        self.vad = EnergyVAD(rate=RATE, hangover_ms=HANGOVER_MS)
+        self.vad = self.detector()
         self.job = None
         self.busy = False
         self.question = None
@@ -306,12 +315,18 @@ class HandsFree(VoiceCountdown):
         self.partial_busy = False
         self.rests = 0
         self.rest: asyncio.TimerHandle | None = None
-        self.since_end: int | None = None  # sound since the last phrase ended (samples)
-        self.soon = False
+        # Sound since the last phrase ended (samples), and whether it was cut
+        # at MAX_REQUEST_S; whether that one held words, so its rest must not run.
+        self.since_end: int | None = None
+        self.was_full = self.soon = self.goes_on = self.too_long = False
         self.instead_until = float("-inf")
         self.english = (getattr(session.cfg, "stt_language", "") or "en").lower().startswith("en")
         local_speech.preload(spec)
         note(f"listening with {spec} on this computer")
+
+    @staticmethod
+    def detector(**kwargs) -> EnergyVAD:
+        return EnergyVAD(rate=RATE, hangover_ms=HANGOVER_MS, max_utterance_s=MAX_REQUEST_S, **kwargs)
 
     @property
     def backend(self):
@@ -347,7 +362,7 @@ class HandsFree(VoiceCountdown):
             self.early.cancel()
             self.early = None
         self.over_reply = self.user_spoke = False
-        self.vad = EnergyVAD(rate=RATE, hangover_ms=HANGOVER_MS, noise_db=self.vad.noise_db)
+        self.vad = self.detector(noise_db=self.vad.noise_db)
 
     def feed_audio(self, payload: bytes):
         if not self.active():
@@ -367,6 +382,7 @@ class HandsFree(VoiceCountdown):
                 self.busy, self.question = s.turn_busy(), s.asking
                 quiet_ms = float("inf") if self.since_end is None else self.since_end * 1000 / RATE
                 self.soon = quiet_ms <= REST_MS
+                self.goes_on = self.was_full and quiet_ms <= HANGOVER_MS
                 self.over_reply, self.user_spoke = self.replying, False
                 if not self.busy and not self.question and not self.replying:
                     s.prime_planner()  # someone began to talk: the request can find its turn open
@@ -377,21 +393,26 @@ class HandsFree(VoiceCountdown):
                     self.early.feed(self.vad.utterance(), self.vad.utterance)
             elif event.kind == "end":
                 early, self.early = self.early, None
-                self.since_end = 0
-                if len(event.pcm) >= self.vad.max_utterance_s * RATE * 2:
+                pcm = event.pcm
+                self.since_end, self.was_full = 0, len(pcm) >= self.vad.max_utterance_s * RATE * 2
+                if self.was_full:
+                    # Neither its start nor its end may run alone: only
+                    # whether it held words is asked of it (decode).
                     if early:
                         early.cancel()
-                    continue
+                    early, pcm = None, pcm[-OVERLONG_TAIL_S * RATE * 2 :]
                 if early:
-                    early.feed(payload, event.pcm)
+                    early.feed(payload, pcm)
                 phrase = Phrase(
-                    event.pcm,
+                    pcm,
                     self.busy or s.turn_busy(),
                     self.question,
                     early,
                     self.over_reply,
                     self.user_spoke,
                     self.soon,
+                    self.was_full,
+                    self.goes_on,
                 )
                 self.over_reply = self.user_spoke = False
                 if self.job is None or self.job.done():
@@ -628,6 +649,15 @@ class HandsFree(VoiceCountdown):
             heard = await self.recognizer.transcribe(phrase.pcm, RATE)
         wait = (time.perf_counter() - began) * 1000
         note(f"{len(phrase.pcm) / 2 / RATE:.1f} s of sound, {wait:.0f} ms after end of speech")
+        rest = phrase.goes_on and self.too_long
+        self.too_long = rest or (phrase.full and bool(command(heard)))
+        if self.too_long and not is_stop(command(heard)):
+            note("not acted on: longer than a request may be")
+            self.take_partial()  # nor does the half before it run alone
+            if not rest and self.active():
+                await self.notice(TOO_LONG)
+            self.too_long = phrase.full
+            return ""
         if phrase.over_reply and not (is_stop(command(heard)) or steering.stops(command(heard))):
             if phrase.question and yes_no(heard) is False:
                 return heard  # a possible echo can veto, never approve
@@ -727,7 +757,7 @@ class HandsFree(VoiceCountdown):
                 early.cancel()
         self.early = self.decoding = self.pending = None
         self.over_reply = self.user_spoke = False
-        self.vad = EnergyVAD(rate=RATE, hangover_ms=HANGOVER_MS)
+        self.vad = self.detector()
         if self.job and self.job is not asyncio.current_task() and not self.job.done():
             self.job.cancel()
             return [self.job]

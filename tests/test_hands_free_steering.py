@@ -401,3 +401,63 @@ def test_a_request_with_such_a_word_in_it_starts(drive, words):  # noqa: F811
         await drive.close()
 
     asyncio.run(run())
+
+
+def loud(s, seconds, words=True):
+    """Speech with short pauses (never long enough to end a phrase), or a steady fan."""
+    for _ in range(int(seconds / 0.48)):
+        feed(s, 9)
+        feed(s, 3, loud=not words)
+
+
+@pytest.mark.parametrize("seconds", [25, 45])
+def test_a_long_request_stays_whole(drive, seconds):  # noqa: F811
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        lengths = []
+
+        async def transcribe(pcm, rate):
+            lengths.append(len(pcm) / 2 / rate)
+            return "Do all of this."
+
+        drive.live.recognizer.transcribe = transcribe
+        loud(drive, seconds)
+        await feed(drive, 20, loud=False)
+        assert len(lengths) == 1 and lengths[0] > seconds - 1
+        drive.start.assert_awaited_once()
+        await drive.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("seconds", [70, 130])
+def test_of_an_overlong_request_nothing_runs(drive, seconds):  # noqa: F811
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        drive.live.recognizer.transcribe = AsyncMock(return_value="and delete the rest.")
+        loud(drive, 61)
+        await drive.live.job
+        loud(drive, seconds - 61)
+        await feed(drive, 20, loud=False)
+        drive.start.assert_not_called()
+        assert notices(drive) == [hands_free.TOO_LONG]  # said once
+        drive.live.recognizer.transcribe = AsyncMock(return_value="Open the mail.")
+        await utterance(drive)  # the next one is heard as usual
+        drive.start.assert_awaited_once_with("Open the mail.", user=True)
+        await drive.close()
+
+    asyncio.run(run())
+
+
+def test_a_loud_fan_is_no_overlong_request(drive):  # noqa: F811
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        drive.live.recognizer.transcribe = AsyncMock(side_effect=["", "Open the mail."])
+        loud(drive, 61, words=False)
+        await drive.live.job
+        await utterance(drive)
+        assert notices(drive) == []
+        drive.start.assert_awaited_once_with("Open the mail.", user=True)
+        await drive.close()
+
+    asyncio.run(run())
