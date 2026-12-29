@@ -93,6 +93,7 @@ from ..elements import TEXT_KEYS
 from ..platforms import resolve_platform
 from ..types import Frame
 from . import permission_prompts as perm
+from .shell_lines import dangerous, substitution_reading
 from .system_items import EFFECTS, NOT_PRESSED, chord_action, host_names, id_action, system_context, title_action
 from .system_items import request_names
 from .terminal import ask_line
@@ -2640,10 +2641,11 @@ class SafetyGate:
         the whole line typed before a Return (`typed_line`)."""
         # The Windows check reads the raw text: normalize_for_deny drops
         # backslashes, which are path separators on Windows.
-        joined = join_continuations(text)
+        lines = dict.fromkeys((text, join_continuations(text)))
         if (
-            DENY_TEXT.search(normalize_for_deny(text))
-            or (joined != text and DENY_TEXT.search(normalize_for_deny(joined)))
+            any(DENY_TEXT.search(normalize_for_deny(t)) for t in lines)
+            # The same lines spelled another way (shell_lines).
+            or any(dangerous(normalize_for_deny(r)) for t in lines for r in dict.fromkeys((t, substitution_reading(t))))
             or (self.platform == "windows" and windows_deny(text))
         ):
             return Verdict("deny", "dangerous shell text")
