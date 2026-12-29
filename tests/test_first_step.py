@@ -103,6 +103,40 @@ def test_a_first_step_that_opens_nothing_leaves_all_of_it_to_the_model(monkeypat
     assert "already ran" not in p.calls[0]["messages"][-1].content
 
 
+def test_a_correction_knows_the_app_is_open_already(monkeypatch):
+    """ "Go to Chrome and open my email" ... "No, open YouTube instead"."""
+    p = planner(monkeypatch, 'done "Opened"\n')
+
+    async def go():
+        async with client("drive", provider="chatgpt:test", decider="local") as (ws, s):
+            waits = asyncio.Event()
+            real = type(s).plan
+
+            async def slow(self, b, t, routine=None, first=None):
+                if first is None:
+                    return await real(self, b, t, routine)
+                await self.first_step(b, t, first)
+                waits.set()
+                await asyncio.sleep(30)
+
+            monkeypatch.setattr(type(s), "plan", slow)
+            await send(ws, "client.state", **FINDER)
+            await show(ws, s, picture("white"))
+            await send(ws, "input.text.append", text="Go to Chrome and open my email")
+            assert await answer(ws, ok=True) == 'open "Google Chrome"'
+            await asyncio.wait_for(waits.wait(), 5)
+            assert s.untouched()  # nothing the model chose has run yet
+            assert await s.correct("No, open YouTube instead")
+            await show(ws, s, picture("beige"))  # after a stop only a new picture counts
+            assert (await answer(ws, ok=True)).startswith("done")
+            await asyncio.wait_for(s.job, 5)
+
+    asyncio.run(go())
+    asked = p.calls[-1]["messages"][-1].content
+    assert 'oldest first: open "Google Chrome"' in asked and "No, open YouTube instead" in asked
+    assert "already ran just now" not in asked
+
+
 def test_an_app_in_the_dock_is_known_before_it_was_ever_in_front(monkeypatch):
     lines, _, end, p = run(monkeypatch, "Go to Chrome.", [], lambda line: (CHROME, picture("beige")), FINDER)
     assert lines == ['open "Google Chrome"'] and end["state"] == "done" and not p.calls

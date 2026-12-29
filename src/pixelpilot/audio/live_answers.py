@@ -6,8 +6,8 @@ import asyncio
 import re
 import time
 
-from . import local_speech
-from .hands_free import ANSWER_HANGOVER_MS, RATE, VoiceCountdown, _words, command, note, yes_no
+from . import local_speech, steering
+from .hands_free import ANSWER_HANGOVER_MS, RATE, VoiceCountdown, _words, command, note, only_answers
 from .stt import make_stt
 from .utterance import is_stop
 from .vad import EnergyVAD
@@ -121,6 +121,10 @@ class LiveAnswers(VoiceCountdown):
             elif event.kind == "end" and len(event.pcm) < self.vad.max_utterance_s * RATE * 2:
                 self.job = asyncio.create_task(self.decode(event.pcm, self.question, self.over_reply))
 
+    @staticmethod
+    def stops(text):
+        return is_stop(command(text)) or steering.stops(command(text))
+
     async def decode(self, pcm, question, over_reply):
         s = self.session
         try:
@@ -128,11 +132,13 @@ class LiveAnswers(VoiceCountdown):
             if not self.active() or s.asking != question or self.job is not asyncio.current_task():
                 return
             if question:
-                if not self.resolve_answer(text, question, over_reply=over_reply) and is_stop(command(text)):
+                if not self.resolve_answer(text, question, over_reply=over_reply) and self.stops(text):
                     s.resolve(question[0], False)
                     await s.stop()
             elif request := command(text):
-                if yes_no(text, deleting=True) is not None or is_stop(request):
+                # "Open the second one, not the first" is a request, although
+                # it holds a word that refuses.
+                if only_answers(text) or self.stops(text):
                     return
                 self.blocked = False
                 if _TRASH.fullmatch(" ".join(_words(request))):

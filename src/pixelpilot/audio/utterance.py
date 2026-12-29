@@ -225,9 +225,9 @@ def _is_stop_words(cleaned: str) -> bool:
     s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
     if s in _STOP_WORDS:
         return True
-    # "stop, stop" / "arrête arrête"
+    # "stop, stop" / "arrête arrête", however often: four in a row became a task
     parts = s.split()
-    return len(parts) in (2, 3) and len(set(parts)) == 1 and parts[0] in _STOP_WORDS
+    return len(set(parts)) == 1 and parts[0] in _STOP_WORDS
 
 
 def is_stop(text: str) -> bool:

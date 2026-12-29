@@ -80,6 +80,7 @@ def test_noise_tags_are_not_a_request():
         "stop",
         "STOP!",
         "Stop, stop.",
+        "Stop, stop, stop, stop.",
         "please stop",
         "2PixelPilot, stop.",
         "stop it",
