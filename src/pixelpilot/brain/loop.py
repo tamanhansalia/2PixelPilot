@@ -71,6 +71,7 @@ from ..safety.gate import (
     always_ask_target,
     has_line_break,
     leaves_field_at,
+    pastes,
     presses_focus,
     typed_key,
 )
@@ -955,6 +956,8 @@ class Brain:
         # looked (a later line is named only once the screen is still again).
         self._named_now: tuple[int, list[dict]] | None = None
         self._named_focus: dict | None = None
+        # The text field under that click, or None, once `_filled` looked.
+        self._filled_look: tuple[tuple[int, int], dict | None] | None = None
         self._clicked_at: tuple[int, int] | None = None  # the last click, while focus is still where it put it
         self._acted_since_look = False
         self._settled_change = None
@@ -1502,10 +1505,11 @@ class Brain:
             out.append(self._hit(*self._pointer_at))
         elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
             out += self._focused()
-        elif v == "type":
+        elif v == "type" or (v == "press" and pastes(set(a["keys"]) | held)):
             # One word typed into a password, sign-in, signature or card
             # field always asks (SafetyGate.always_ask), so that field is
-            # the target even without a space to press anything.
+            # the target even without a space to press anything. Pasting
+            # fills the same field.
             out += [f for f in self._focused() if always_ask_target(f, screen, weak=True)]
         targets = [e for e in out if e]
         blind = ""
@@ -1592,6 +1596,26 @@ class Brain:
         return []
 
     async def _looked(self, cmd: Command, v: Verdict, plan: dict) -> Verdict:
+        """A last look at a line that runs without a question (`_pressed`,
+        `_filled`), in Drive on the full screen."""
+        if plan.get("targets") or self.cfg.guide or not self.looks_first:
+            return v
+        a = cmd.args
+        t0 = time.monotonic()
+        if cmd.verb in ("click", "double") and "x" in a and a.get("button", "left") == "left":
+            el, found = await self._pressed(a["x"], a["y"], plan)
+        elif cmd.verb == "type" or (cmd.verb == "press" and pastes(set(a["keys"]) | set(plan.get("held", ())))):
+            el, found = await self._filled()
+        else:
+            return v
+        ms = round((time.monotonic() - t0) * 1000, 1)
+        self._log("looked", line=cmd.verb, role=el.get("role") if el else None, asks=found is not None, ms=ms)
+        if found is None:
+            return v
+        self.gate.named_target = el
+        return replace(found, risk=v.risk, decision_ms=v.decision_ms, backend=v.backend)
+
+    async def _pressed(self, x: int, y: int, plan: dict) -> tuple[dict | None, Verdict | None]:
         """A last look at a click that runs without a question, in Drive on
         the full screen: the request's words said nothing risky ("tell Priya
         I'm late"), and the button under the point may still say Send, Pay now
@@ -1599,21 +1623,26 @@ class Brain:
         answer, or nothing it knows there, the click runs as it did. Not for a
         right click, which opens a menu, or a click with a key held, which
         selects."""
-        a = cmd.args
-        if cmd.verb not in ("click", "double") or "x" not in a or a.get("button", "left") != "left":
-            return v
-        if not self.looks_first or self.cfg.guide or plan.get("targets") or self.gate.held_keys(plan.get("held", ())):
-            return v
-        t0 = time.monotonic()
-        els = await self.look(a["x"], a["y"])
-        context = f"Task: {self.task}"
-        found = named_click.check(els, context, wrote=bool(self._typed_since_click.strip()))
-        ms = round((time.monotonic() - t0) * 1000, 1)
-        self._log("looked", line=cmd.verb, role=els[0].get("role") if els else None, asks=found is not None, ms=ms)
-        if found is None:
-            return v
-        self.gate.named_target = els[0]
-        return replace(found, risk=v.risk, decision_ms=v.decision_ms, backend=v.backend)
+        if self.gate.held_keys(plan.get("held", ())):
+            return None, None
+        els = await self.look(x, y)
+        field = els and els[0].get("role") in TEXT_ROLES
+        self._filled_look = ((x, y), els[0]) if field else None  # what is typed next goes there
+        wrote = bool(self._typed_since_click.strip())
+        return (els[0] if els else None), named_click.check(els, f"Task: {self.task}", wrote)
+
+    async def _filled(self) -> tuple[dict | None, Verdict | None]:
+        """The field this task's own last click put the caret in, before text
+        is typed or pasted there: a password, sign-in or card field always
+        asks. Looked up once per click, with the click itself when it can."""
+        if self._clicked_at is None:
+            return None, None
+        if self._named_focus is None and (self._filled_look is None or self._filled_look[0] != self._clicked_at):
+            els = await self.look(*self._clicked_at)
+            self._filled_look = (self._clicked_at, els[0] if els and els[0].get("role") in TEXT_ROLES else None)
+        el = self._named_focus or self._filled_look[1]
+        why = always_ask_target(el, (), f"Task: {self.task}") if el else ""
+        return el, Verdict("confirm", f"always asks: {why}", force=True) if why else None
 
     async def _locate(self, x: int, y: int) -> list[dict]:
         """`locate`, once the screen around the point is still after an

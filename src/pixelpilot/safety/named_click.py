@@ -21,9 +21,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from ..commands import element_describe, element_dialog, element_role
+from ..commands import element_describe, element_dialog, element_name, element_role, quote
 from ..decide.local import (
-    BACKS_OUT,
     RISKY,
     RISKY_HINGLISH,
     RISKY_I18N,
@@ -32,7 +31,7 @@ from ..decide.local import (
     readings,
     risky,
 )
-from .gate import _NAV_NOUNS, Verdict, always_ask_target, split_name
+from .gate import _NAV_NOUNS, Verdict, always_ask_target, generic_confirm, split_name
 
 # What a press acts through: a button, a menu item, or a link that is short
 # enough to be an action ("Delete account") and not a headline.
@@ -104,8 +103,6 @@ _ALLOWS = re.compile(
     r"(?:always )?allow(?: once| always| access| this time| for one day| while using (?:the |this )?(?:app|site))?|"
     r"authori[sz]e(?: \w+)?|grant(?: access| permission)?"
 )
-# A button that only agrees with what its dialog says.
-_AGREES = re.compile(r"(?:yes|ok|okay|continue|confirm|proceed|accept|agree|i agree|do it|got it)")
 
 
 def acts(el: dict) -> bool:
@@ -167,6 +164,14 @@ def check(els: Sequence[dict], context: str = "", wrote: bool = False) -> Verdic
     el = els[0]
     link = element_role(el) == "link"
     dialog = element_dialog(el)
+    if dialog and generic_confirm(element_name(el)):
+        # OK or Continue does what its dialog says: a charge, or a question
+        # about sending or deleting ("Message sent" [OK] only tells).
+        if why := always_ask_target(el, (), context):
+            return Verdict("confirm", f"always asks: {why}", force=True)
+        if ("?" in dialog or FOR_GOOD.search(dialog)) and risky(dialog):
+            return Verdict("confirm", f"target is {element_describe(el)} in dialog {quote(dialog[:80])}")
+        return None
     for name in _shown_names(el):
         for clause in _clauses(name, link):
             own = {"role": el["role"], "title": _NAV_NOUNS.sub(" ", clause)}
@@ -175,9 +180,4 @@ def check(els: Sequence[dict], context: str = "", wrote: bool = False) -> Verdic
                 return Verdict("confirm", f"always asks: {category}: {element_describe(el)}", force=True)
             if _final(clause, link, wrote):
                 return Verdict("confirm", f"target is {element_describe(el)}")
-            if dialog and _AGREES.fullmatch(clause) and not BACKS_OUT.match(clause):
-                if why := always_ask_target(el, (), context):
-                    return Verdict("confirm", f"always asks: {why}", force=True)
-                if risky(dialog):
-                    return Verdict("confirm", f"target is {element_describe(el)} in dialog {dialog[:80]!r}")
     return None

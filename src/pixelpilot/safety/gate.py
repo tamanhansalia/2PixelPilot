@@ -82,7 +82,7 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import BACKS_OUT, SORTED_ORDER, LocalDecider, normalize, readings, risky
+from ..decide.local import BACKS_OUT, SORTED_ORDER, LocalDecider, normalize, readings, risky, strip_marks
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -1605,6 +1605,13 @@ def has_line_break(text: str) -> bool:
     return any(ch in LINE_BREAKS for ch in text)
 
 
+def pastes(keys: set[str]) -> bool:
+    """A key line that pastes the clipboard into what has focus: Cmd+V or
+    Control+V, Paste and Match Style included."""
+    keys = {_unside(k) for k in keys}
+    return "v" in keys and bool(keys & {"cmd", "control"})
+
+
 def fires_at_point(cmd: Command) -> bool:
     """A pixel click or double click, a drag (it lands on the drop), or a
     mouse release (a button fires where it is let go): the line acts on
@@ -1810,8 +1817,14 @@ SENSITIVE_FIELD = re.compile(rf"{_SENSITIVE_LATIN}|{_SENSITIVE_OTHER}|\b(pin|key
 # `readings()` copy of the names of what the action lands on (the element,
 # its dialog, the focused field), never on typed text. Sends and deletes are
 # not here: they follow the confirmations switch.
+# A password name may be spelled apart (Pass code, pass-phrase, pass_word,
+# pass.word, Pass-wort) or the Unix way (passwd, passwd2, user_passwd); a
+# separator is one space, dot, hyphen or underscore. Words that only start
+# with pass (passport, passenger, passive) are not names for one.
+_PASS_SEP = r"[ ._-]?"
 _CREDENTIAL_NAMES = (
-    r"\bpass(?:word|code|phrase|wort)s?\b|\bpwd\b|\b(?:enter (?:your |the )?)?pin (?:code|number)\b|\benter (?:your |the )?pin\b|"
+    rf"\bpass{_PASS_SEP}(?:word|code|phrase|wort)s?\b|\bpasswd\d*\b|\bpwd\b|"
+    r"\b(?:enter (?:your |the )?)?pin (?:code|number)\b|\benter (?:your |the )?pin\b|"
     r"kennw|wachtw|contrase|\bsenha|mot de passe|"
     r"\b(?:user ?name|login|log ?in|logon|sign ?in|signin|credentials?|apple ?id)\b|"
     r"benutzername|\bidentifiant|nom d'utilisateur|nombre de usuario|nome utente|gebruikersnaam|nazwa uzytkownika|"
@@ -2040,6 +2053,115 @@ _DIALOG_PASSES = re.compile(
 _DIALOG_SETTINGS = re.compile(r"\b(?:settings|preferences)\b", re.I)
 
 
+# A button that only goes on with what the dialog or page says: when that
+# text is a charge ("You will be charged $49.00 today."), the button pays.
+# Read without marks, case folded; "Agree and continue", "Yes, continue" and
+# "Continue →" are made of these too.
+_GENERIC_WORD = re.compile(
+    r"^(?:continue|confirm|ok|okay|yes|next|agree|i agree|accept|proceed|"
+    r"start(?: (?:my|your|the))?(?: free)? trial|"
+    r"continuer|confirmer|oui|suivant|valider|accepter|"  # fr
+    r"weiter|fortfahren|bestatigen|bestaetigen|ja|annehmen|akzeptieren|"  # de
+    r"continuar|confirmar|si|siguiente|aceptar|"  # es
+    r"continua|conferma|avanti|accetta|"  # it
+    r"sim|proximo|seguinte|aceitar)$",  # pt
+)
+_GENERIC_JOIN = re.compile(r"\s*(?:,|&|\+|\band\b|\bet\b|\bund\b|\by\b|\be\b)\s*")
+_GENERIC_TRIM = " .!…→›»>-–—:"
+# Money taken: a charge on any page ("You will be charged", "renews at",
+# "due today"), in the languages of the gate's other lists.
+_CHARGED = re.compile(
+    r"\bcharged\b|\bcharges? (?:you|your)\b|\bwill charge\b|\bbilled\b|\bbill (?:you|your)\b|\bdebited\b|"
+    r"\bauto-?renew|\brenews? (?:at|for|on|automatically|each|every|monthly|yearly|annually)\b|"
+    r"\brenewal (?:price|fee|charge|amount)\b|\btrial ends\b|\bafter (?:the |your )?(?:free )?trial\b|"
+    r"\bdue (?:today|now)\b|\brecurring (?:charge|payment|billing|fee)s?\b|"
+    r"\b(?:monthly|yearly|annual) (?:fee|price|charge|payment|subscription)\b|"
+    r"\bberechnet\b|\babgebucht\b|\bbelastet\b|verlangert sich|automatisch verlangert|"  # de
+    r"\bdebite(?:e|es|s)?\b|\bpreleve(?:e|es|s)?\b|\bfacture(?:e|es|s)?\b|renouvel(?:e|ee|lement) automatique|"  # fr
+    r"\bse (?:le|te|les|os) cobrar|\bcobrar(?:a|an|emos)\b|\bcobrad[oa]s?\b|\bcargo de\b|"
+    r"renueva automaticamente|renovacion automatica|"  # es
+    r"\baddebitat[oaie]\b|\baddebiter(?:emo|a|anno)\b|rinnovo automatico|si rinnova|"  # it
+    r"\bsera cobrad|\bcobranca\b|renova automaticamente|renovacao automatica",  # pt
+)
+# Words that are about money only in a dialog that asks to go on: there
+# "Payment", "Subscription" or "Renew" is what Continue agrees to.
+_CHARGE_WEAK = re.compile(
+    r"\bpayments?\b|\bsubscri(?:be|ption)\b|\brenew(?:s|al)?\b|\bberechnung|\bzahlung|\babonnement|"
+    r"\bpaiement|\babonnement|\bsuscripci|\bpago\b|\babbonamento|\bpagamento|\bassinatura"
+)
+# Not a charge: free things, a battery's charge, money coming back.
+_NOT_CHARGE = re.compile(
+    r"\bfree of charge\b|\bno (?:extra )?charge\b|\bat no (?:extra )?cost\b|\bfully charged\b|\bbattery\b|"
+    r"\bcharging\b|\bsans frais\b|\bgratuit\w*|\bkostenlos\w*|\bgratis\b"
+)
+_REFUND = re.compile(r"\brefund\w*|\bcredited\b|\bremboursement|\brembours|\berstattung|\breembolso|\brimborso")
+# A currency amount (_AMOUNT and a few more currencies).
+_CHARGE_AMOUNT = (
+    rf"(?:{_AMOUNT}"
+    r"|(?:\brs\.?|\br\$|\bbrl\b|\bmxn\b|\bpln\b|\bsek\b|\bnok\b|\bdkk\b|[₪₫฿])\s*\d[\d.,\s]*"
+    r"|\d[\d.,\s]*\s*(?:kr\b|zl\b|zł|\bpln\b|\bsek\b|\bnok\b|\bdkk\b|\bbrl\b|[₪₫฿]))"
+)
+_CHARGE_AMOUNT_RX = re.compile(_CHARGE_AMOUNT, re.I)
+# A price that repeats: "$9.99/month", "9,99 €/Monat", "4,99 € par mois".
+_RECURRING_PRICE = re.compile(
+    rf"{_CHARGE_AMOUNT}\s*(?:/|\b(?:per|pro|par|al|por|a|ao|each|every)\b)\s*"
+    r"(?:mo|month|monat|mois|mese|mes|yr|year|jahr|an|anno|ano|wk|week|woche|semaine|settimana|semana)\b",
+    re.I,
+)
+
+
+def charge_signal(text: str, dialog: bool = True) -> bool:
+    """`text` says money is charged. Anywhere: a charge ("charged",
+    "billed", "renews at", "due today") or a repeating price ("$9.99/month").
+    In the dialog of the button (`dialog`), also a currency amount (not a
+    refund) or a word like Payment or Subscription (not in a settings pane)."""
+    if not text:
+        return False
+    for r in readings(_NAV_NOUNS.sub(" ", text)):
+        r = _NOT_CHARGE.sub(" ", r)
+        if _CHARGED.search(r) or _RECURRING_PRICE.search(r):
+            return True
+        if not dialog or _DIALOG_SETTINGS.search(r):
+            continue
+        if _CHARGE_WEAK.search(r) or (_CHARGE_AMOUNT_RX.search(r) and not _REFUND.search(r)):
+            return True
+    return False
+
+
+def generic_confirm(name: str) -> bool:
+    """A button that only goes on: Continue, OK, Next, "Agree and continue",
+    "Yes, continue", "Continue →"."""
+    n = strip_marks(name).casefold().strip(_GENERIC_TRIM)
+    parts = [p.strip(_GENERIC_TRIM) for p in _GENERIC_JOIN.split(n)]
+    return bool(n) and all(p and _GENERIC_WORD.match(p) for p in parts)
+
+
+def charge_around(el: dict, screen: Sequence[dict] = ()) -> str:
+    """The text that makes a generic confirm button (`el`: Continue, OK,
+    Next, Start trial ...) pay, or "": its dialog, ancestor, layer or context
+    (charge_signal in a dialog), or a text element of its dialog, or, when it
+    has none, any text on the screen that says money is charged. A price or
+    a "Subscribe" label alone elsewhere on a page does not count."""
+    if not generic_confirm(element_name(el)):
+        return ""
+    for k in ("dialog", "ancestor", "layer", "context"):
+        v = el.get(k)
+        if isinstance(v, str) and charge_signal(v, dialog=k != "ancestor"):
+            return v.strip()
+    dialog = element_dialog(el)
+    for e in screen:
+        if not isinstance(e, dict) or e is el or _kind(e) != "text":
+            continue
+        if dialog and element_dialog(e) != dialog:
+            continue
+        # Static text carries its words as the value.
+        value = e.get("value") if isinstance(e.get("value"), str) else ""
+        for n in element_names(e) + [value]:
+            if charge_signal(n, dialog=bool(dialog)):
+                return n.strip()
+    return ""
+
+
 def _kind(el: dict) -> str:
     """cell, text, nav, field or press: how an element's names count."""
     role = element_role(el)
@@ -2187,6 +2309,10 @@ def always_ask_target(el: object, screen: Sequence[dict] = (), context: str = ""
         and counts(cat, dialog)
     ):
         return f"{cat}: {element_describe(el)} in dialog {quote(dialog[:80])}"
+    # Continue, OK or Next under "You will be charged $49.00 today.": the
+    # button agrees to the charge (purchases and payments always ask).
+    if kind in ("press", "nav") and (charge := charge_around(el, screen)):
+        return f"payment: {element_describe(el)} under {quote(charge[:80])}"
     return ""
 
 
