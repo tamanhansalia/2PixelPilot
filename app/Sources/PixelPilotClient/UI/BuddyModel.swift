@@ -105,8 +105,18 @@ public final class BuddyModel: ObservableObject {
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
     @Published public var visible = true
+    /// Visibility is a preference. Only draw the pointer while it has a job,
+    /// including a Guide point that outlasts the task that placed it.
+    public var showsPointer: Bool {
+        guard visible else { return false }
+        switch state {
+        case .listening, .thinking, .working, .waiting: return true
+        case .idle, .done: return holdUntil != nil
+        case .paused, .error: return false
+        }
+    }
     // Hiding the companion must never hide a pending decision.
-    var showsPill: Bool { visible || confirm != nil }
+    var showsPill: Bool { (visible && showsTag) || confirm != nil }
     /// The name tag, or the question in its place: nothing while it rests.
     var showsTag: Bool { confirm != nil || (state != .idle && !labelText.isEmpty) }
     @Published public private(set) var burstStart: Double?
@@ -173,6 +183,10 @@ public final class BuddyModel: ObservableObject {
 
     public func setLabel(_ label: String, detail: String? = nil) {
         let s = BuddyState(label: label)
+        // The brain already resolved the question locally (e.g. a spoken yes).
+        // Sending a second "no" here also sent the preview back to the pointer.
+        // A blocked or withdrawn line still cancels it via safety.finished.
+        if label == "Working" { confirm = nil }
         set(state: s, text: s == .working ? String((detail ?? label).prefix(28)) : (s == .idle ? "" : label))
     }
 
@@ -186,7 +200,11 @@ public final class BuddyModel: ObservableObject {
         }
         errorStart = s == .error ? Self.now : nil
         if s == .done { burstStart = Self.now }
-        stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
+        if s == .paused || s == .error { holdUntil = nil }
+        if s == .idle || s == .paused || s == .done || s == .error {
+            if bubble?.style == .transcript { bubble = nil }
+        }
+        stateReset = (s == .error || s == .done || s == .paused) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
             // Never drop a pending confirmation silently: the brain is blocked
             // on the reply. Leaving the waiting state answers no.
@@ -194,6 +212,13 @@ public final class BuddyModel: ObservableObject {
             cancelPreview()  // the previewed line will not run
             onConfirm?(c.id, false)
         }
+    }
+
+    /// An explicit stop also ends any Guide point. Ordinary task completion
+    /// leaves it in place long enough for the user to follow it.
+    public func endActivity() {
+        holdUntil = nil
+        set(state: .idle)
     }
 
     /// A few plain words on the pill: 40 characters at most, never cut mid-word.

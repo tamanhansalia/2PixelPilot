@@ -499,12 +499,15 @@ private func handsFreeReply(_ s: ClientSession, on: Bool = true, provider: Strin
     #expect(mic.starts == 0)
     try handsFreeReply(s)
     #expect(mic.starts == 1 && state.liveRan)
+    #expect(state.overlay.model.showsPointer)
     mic.emit()
     state.stop()
     #expect(!state.live && !state.handsFree)
+    #expect(!state.overlay.model.showsPointer)
     #expect(mic.stops == 1)
     try handsFreeReply(s)
     #expect(mic.starts == 1)
+    #expect(!state.overlay.model.showsPointer)
 }
 
 @MainActor
@@ -538,6 +541,7 @@ private func handsFreeReply(_ s: ClientSession, on: Bool = true, provider: Strin
         state.setLive(true)
         try handsFreeReply(s)
         #expect(state.live && mic.starts == 1)
+        #expect(state.overlay.model.showsPointer)
         switch reason {
         case "spoken": try handsFreeReply(s, on: false)
         case "disconnect":
@@ -548,6 +552,7 @@ private func handsFreeReply(_ s: ClientSession, on: Bool = true, provider: Strin
         default: state.setLive(false)
         }
         #expect(!state.live && !state.handsFree)
+        #expect(!state.overlay.model.showsPointer)
         #expect(mic.stops == 1)
     }
 }

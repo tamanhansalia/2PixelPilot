@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .. import chrome_profiles
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
 from ..types import Frame
@@ -70,6 +71,7 @@ How to work:
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
+- {chrome} The Chrome profile menu shortcut is press {modifier}+shift+m.
 {draw_in_app}
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.
 - A short request is about what is in front in the screenshot: read it the way that app means it, and use that app's own controls. "Select all and delete it" over a list of messages, files or tasks means the list's own select-all control and its Delete button, not the keyboard's Select All; over a document's text it means Select All and the Delete key. "Delete it", "open it" or "reply" mean the item that is open or selected there.
@@ -109,6 +111,7 @@ answer "text"                             (a written answer card: full detail, \
 - When the user asks a question instead of giving a task, write the answer in full with answer "...", then done.
 """
 
+_TEMPLATE = _TEMPLATE.replace("{chrome}", chrome_profiles.HINT)
 _PROMPTS = {
     "macos": _TEMPLATE.format(
         os_name="macOS", modifier="cmd", shortcuts=_MAC_SHORTCUTS, draw=DRAW_SECTION, draw_in_app=DRAW_IN_APP

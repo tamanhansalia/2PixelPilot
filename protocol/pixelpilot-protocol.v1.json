@@ -296,6 +296,7 @@
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
         "drive_consent": {"type": "boolean"},
+        "action_pace": {"enum": ["careful", "fast"], "description": "Screen settling for the next task. Careful waits for a quiet screen after a reaction. Fast rechecks busy apps more often. Omit for normal pacing."},
         "user_scroll": {"enum": ["up", "down"], "description": "One manual vertical scroll gesture in Drive. A transient hint, never a request for input."},
         "ax_focus": {"type": "object", "required": ["role", "title"], "additionalProperties": false,
                      "description": "The focused element of the target app (the frontmost app without a target): what Space or Return would press. title is its name (title, description, placeholder, help, else its nearest named ancestor); context is the title and text of the dialog around it. Never a value.",
@@ -347,6 +348,7 @@
         "enabled": {"type": "boolean"},
         "help": {"type": "string", "description": "AX help text (tooltip)."},
         "ancestor": {"type": "string", "description": "For an element with no name: its nearest named ancestor (not a window)."},
+        "chrome_profile": {"type": "string", "enum": ["menu", "other"], "description": "The browser toolbar profile button or a row in its native Other Chrome profiles group. Omitted for web content."},
         "dialog": {"type": "string", "description": "The title and text of the sheet, dialog or alert the element sits in."},
         "layer": {"type": "string", "enum": ["menu", "popover", "sheet", "dialog"], "description": "The open menu, popover, sheet or dialog the element sits in, on top of the app. Listed first."},
         "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}
@@ -574,9 +576,10 @@
       "properties": {
         "query_id": {"type": "string"},
         "app": {"type": ["string", "null"]},
+        "chrome_profiles": {"type": "boolean", "description": "Request only native Chrome profile controls, skipping page content."},
         "at": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[x, y] in frame pixels."}
       },
-      "examples": [{"query_id": "ax_1"}, {"query_id": "ax_2", "at": [446, 192]}]
+      "examples": [{"query_id": "ax_1"}, {"query_id": "ax_2", "at": [446, 192]}, {"query_id": "ax_3", "chrome_profiles": true}]
     }
   }
 }

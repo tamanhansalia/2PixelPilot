@@ -176,6 +176,7 @@ import Testing
 
     @Test func capabilitiesSayWhatTheClientDraws() {
         var cfg = SessionConfig()
+        cfg.mode = .guide
         #expect(ClientSession(config: cfg).capabilities.contains("draw") == false)  // no overlay (pixelpilot-client)
         let withOverlay = ClientSession(config: cfg, overlay: OverlayController()).capabilities
         #expect(withOverlay.contains("draw") && withOverlay.contains("draw.visible"))
@@ -186,6 +187,25 @@ import Testing
         cfg.targetApp = "FixtureApp"
         // Private mode frames never hold the drawing layer.
         #expect(!ClientSession(config: cfg, overlay: OverlayController()).capabilities.contains("draw.visible"))
+    }
+
+    @Test func approvalAndHighlightNeverCoverTheControlInAnActionFrame() {
+        for mode in [InputMode.drive, .background, .guide, .dryRun] {
+            for include in [false, true] {
+                var cfg = SessionConfig()
+                cfg.mode = mode
+                cfg.capture.includeOwnWindows = include
+                let s = ClientSession(config: cfg, overlay: OverlayController())
+                let capture = s.configCapture()
+                let filter = capture.ownWindowFilter(drawVisible: true, drawWindows: [11], normalWindows: [12])
+                let acts = mode == .drive || mode == .background
+                #expect(s.capabilities.contains("draw.visible") == !acts)
+                #expect(filter.shows(11, isOurs: true) == !acts)  // the model's own highlight
+                #expect(filter.shows(12, isOurs: true) == include)  // Settings
+                #expect(filter.shows(13, isOurs: true) == (include && !acts))  // a new confirmation panel
+                #expect(filter.shows(14, isOurs: false))  // the actual target window
+            }
+        }
     }
 
     @Test func hidingDrawingsFromTheModelReachesTheCaptureFilter() {

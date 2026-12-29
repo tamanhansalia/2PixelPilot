@@ -364,6 +364,7 @@ class BrainConfig:
     # the system, reach another app or copy the whole screen. Refused here
     # like Background's, with the rest of that turn.
     private_drive: bool = False
+    action_pace: str | None = None
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -973,7 +974,9 @@ class Brain:
         # decider instead. `other_acting`: True while the caller knows another
         # agent or model acts on this screen. A hook: nothing sets it yet (a
         # planner run holds the acting lock, so no other run acts meanwhile).
-        self.wait_judge: settle.WaitJudge = settle.LocalJudge()
+        self.wait_judge: settle.WaitJudge = settle.LocalJudge(
+            recheck_s=0.1 if self.cfg.action_pace == "fast" else settle.QUIET_S
+        )
         self.other_acting: Callable[[], bool] = lambda: False
         self.last_wait: settle.StepWait | None = None  # how the last step's wait ended (logs, tests)
         self._step_start_t = float("-inf")  # when this turn (or command batch) began: its own lines count for `wait`
@@ -3711,13 +3714,14 @@ class Brain:
         Once the screen reacted, one act-or-wait decision (brain/settle.py)
         holds the next observation while a page loads, a sheet slides in or
         another agent acts, at most settle.SETTLE_EXTRA_S past it; when nothing
-        is in progress it returns on the first changed frame, as before."""
+        is in progress it returns on the first changed frame unless Careful
+        pacing also requires a quiet interval."""
         no_change = False
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
             step = await self._act_or_wait().wait(
                 self._last_dispatch_t,
                 client_t=self._last_dispatch_client_t,
-                **settle.settle_rule(self.cfg.app_response_timeout_s),
+                **settle.settle_rule(self.cfg.app_response_timeout_s, careful=self.cfg.action_pace == "careful"),
             )
             self._note_wait("settle", step)
             changed = step.changed

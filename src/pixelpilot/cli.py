@@ -99,6 +99,7 @@ def _config_from_args(args) -> Config:
         "runs_dir": getattr(args, "runs_dir", None),
         "pointer": getattr(args, "pointer", None),
         "codex_speed": getattr(args, "codex_speed", None),
+        "confirm_auto_s": getattr(args, "confirm_auto_s", None),
     }
     extra = {"app_provider": args.app_provider} if getattr(args, "app_provider", None) else {}
     cfg = load_config(getattr(args, "config", None), overrides, **extra)
@@ -1725,6 +1726,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="the app's model choice: used unless the config file or the environment sets provider",
     )
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
+    serve.add_argument(
+        "--confirm-auto-s", type=int, help="continue eligible app steps after this many seconds of silence (0 disables)"
+    )
     serve.add_argument(
         "--codex-speed",
         choices=["standard", "fast"],

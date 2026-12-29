@@ -460,7 +460,7 @@ struct PopoverView: View {
                 .foregroundStyle(s.status == .todo ? .tertiary : .primary).lineLimit(1)
             Spacer()
             if s.status == .waiting {
-                Text("in \(state.countdown) s").font(.callout.monospacedDigit()).foregroundStyle(P.holdText)
+                Text("Waiting").font(.callout).foregroundStyle(P.holdText)
             } else if s.totalMs > 0 {
                 Text(String(format: "%.1f s", s.totalMs / 1000)).font(.callout.monospacedDigit()).foregroundStyle(.tertiary)
             }

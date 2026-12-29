@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import sys
 import time
 from pathlib import Path
@@ -18,8 +19,10 @@ from pixelpilot.brain import settle
 from pixelpilot.brain.settle import ActOrWait, DecisionJudge, LocalJudge, Signals, StepPlan, View
 from pixelpilot.capture.ring import FrameRing
 from pixelpilot.clock import SessionClock
+from pixelpilot.config import Config
 
 from pixelpilot.decide.fake import FakeDecider
+from pixelpilot.server.session import Session
 from pixelpilot.types import Frame
 from test_brain import make
 
@@ -256,6 +259,38 @@ def test_trust_first_acts_on_the_reaction_when_nothing_is_in_progress(bench):
     # Without it (a `wait MS` line), the screen must also stay still for quiet_s.
     t, out = run_virtual(bench, frames, LocalJudge(), react_s=1.5, cap_s=4.0, need_reaction=False)
     assert t == pytest.approx(0.25 + settle.QUIET_S)
+
+
+def test_client_pacing_is_per_task_and_omission_restores_the_default():
+    s = Session(Config(provider="fake", decider="fake"), ws=object())
+
+    def report(**settings):
+        data = {"held": [], "pointer": {"x": 10, "y": 20}, **settings}
+        asyncio.run(s.receive(json.dumps({"type": "client.state", "data": data})))
+        assert "action_pace" not in s.state
+        return s.brain_config()
+
+    first = report(action_pace="careful")
+    assert report(action_pace="fast").action_pace == "fast"
+    assert report().action_pace is None
+    assert report(action_pace="unknown").action_pace is None
+    assert first.action_pace == "careful"
+
+
+def test_speed_adjusts_settling_without_skipping_a_busy_app(bench):
+    def duration(pace, busy_until=0):
+        brain, *_ = make("", dry_run=False, action_pace=pace)
+        brain.clock = bench.VirtualClock()
+        brain.ring = bench.VirtualRing([fr(-0.5), fr(0.25, [400, 300, 120, 40])], brain.clock)
+        brain.other_acting = lambda: brain.clock.now() < busy_until
+        brain._last_dispatch_t = 0.0
+        asyncio.run(brain._settle())
+        assert brain.last_wait.reason == "settled"
+        return brain.clock.now()
+
+    assert duration(None) == pytest.approx(0.25)
+    assert duration("careful") == pytest.approx(0.25 + settle.QUIET_S)
+    assert 0.6 <= duration("fast", 0.6) < duration(None, 0.6)
 
 
 def test_a_wait_line_never_lasts_longer_than_its_ms(bench):

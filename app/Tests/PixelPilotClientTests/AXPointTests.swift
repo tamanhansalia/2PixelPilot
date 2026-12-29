@@ -17,6 +17,38 @@ import Testing
         return (window, toolbar)
     }
 
+    @Test func theProfileMenuButtonBelongsToTheNativeToolbar() {
+        let (window, _) = tree()
+        func toolbar(_ parent: PointFake) -> PointFake {
+            let bar = parent.add(PointFake("AXToolbar", frame: nil))
+            bar.add(PointFake("AXButton", title: "Person 1", frame: nil))
+            bar.add(PointFake("AXPopUpButton", title: "Chrome", frame: nil))
+            return bar
+        }
+        #expect(AXSearch.profileButton(toolbar(window))?.title == "Person 1")
+        #expect(AXSearch.profileButton(toolbar(window.add(PointFake("AXWebArea", frame: nil)))) == nil)
+        #expect(AXSearch.profileButton(toolbar(PointFake("AXGroup", frame: nil))) == nil)
+    }
+
+    @Test func chromeProfilesAreNativeRowsOnly() {
+        let (window, toolbar) = tree()
+        let frame = CGRect(x: 420, y: 170, width: 80, height: 40)
+        func row(_ parent: PointFake, chrome: Bool = true, enabled: Bool = true) -> Bool {
+            let group = parent.add(PointFake("AXGroup", label: "Other Chrome Profiles", frame: frame))
+            let button = group.add(PointFake("AXMenuItem", title: "Work", frame: frame))
+            button.enabled = enabled
+            let text = button.add(PointFake("AXStaticText", value: "Work", frame: frame))
+            return AXSearch.describe(text, at: CGPoint(x: 440, y: 180), mapping: m, chrome: chrome).last?.chrome_profile == "other"
+        }
+        #expect(row(window))
+        #expect(!row(window, chrome: false))
+        #expect(!row(window, enabled: false))
+        #expect(!row(toolbar.add(PointFake("AXWebArea", frame: frame))))
+        #expect(!row(PointFake("AXGroup", frame: frame)))
+        let account = toolbar.add(PointFake("AXButton", label: "Google Account", frame: frame))
+        #expect(AXSearch.describe(account, at: CGPoint(x: 440, y: 180), mapping: m, chrome: true).last?.chrome_profile == nil)
+    }
+
     @Test func aCheckboxIsReportedAlone() {
         let (_, toolbar) = tree()
         let box = toolbar.add(PointFake("AXCheckBox", label: "Select", value: "0", frame: CGRect(x: 280, y: 180, width: 20, height: 20)))
@@ -114,6 +146,7 @@ import Testing
 
 /// A small accessibility tree with frames, for `AXSearch.describe`.
 final class PointFake: PointNode {
+    var enabled = true
     let role: String, subrole: String, title: String, label: String, value: String?
     let frame: CGRect?
     let identifier: String

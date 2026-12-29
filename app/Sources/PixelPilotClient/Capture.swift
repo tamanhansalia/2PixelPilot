@@ -42,6 +42,18 @@ public struct CaptureOptions: Sendable {
     public var heartbeat: Double = 1.0
     /// Let the model see 2PixelPilot's own windows (overlay, popover).
     public var includeOwnWindows = false
+    /// An action is checked against the pixels from which it was planned.
+    /// A moving pointer, a highlight or a countdown must never change them.
+    var checksInput = false
+
+    func ownWindowFilter(drawVisible: Bool, drawWindows: [UInt32], normalWindows: [UInt32]) -> OwnWindowFilter {
+        if checksInput {
+            // Exclude the process, including panels created AFTER capture
+            // started. Only our ordinary windows (e.g. Settings) can opt in.
+            return .excludeApp(except: includeOwnWindows ? normalWindows : [])
+        }
+        return OwnWindowFilter.choose(includeOwn: includeOwnWindows, drawVisible: drawVisible, drawWindows: drawWindows)
+    }
     /// Black out password manager windows (PasswordManagers) in every frame,
     /// on the whole screen and in Private mode. On unless Settings turns it off.
     public var hidePasswordManagers = true
@@ -173,7 +185,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         case .display:
             // Whole display: only in screen mode, never in Private mode.
             guard options.mode == .screen else { throw Self.stoppedError }
-            filter = Self.displayFilter(scDisplay, content: content, includeOwn: options.includeOwnWindows, me: me)
+            filter = displayFilter(scDisplay, content: content, me: me)
             followDrawLayer(scDisplay)
         case .refuse:
             throw Self.stoppedError  // handled above; never capture on refuse
@@ -418,11 +430,12 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return display
     }
 
-    /// The whole display, with 2PixelPilot's own windows left out except the
-    /// drawing layer while the model may see its drawings (OwnWindowFilter).
-    static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t) -> SCContentFilter {
+    /// Filter before FrameGate, so the client and brain check the same view.
+    func displayFilter(_ d: SCDisplay, content: SCShareableContent, me: pid_t) -> SCContentFilter {
         let layer = OwnWindows.drawLayer()
-        let choice = OwnWindowFilter.choose(includeOwn: includeOwn, drawVisible: layer.visible, drawWindows: layer.ids)
+        let normal = content.windows.filter { $0.owningApplication?.processID == me && $0.windowLayer == 0 }
+        let choice = options.ownWindowFilter(drawVisible: layer.visible, drawWindows: layer.ids,
+                                             normalWindows: normal.map(\.windowID))
         switch choice {
         case .excludeApp(let except):
             let own = content.applications.filter { $0.processID == me }
@@ -439,7 +452,6 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// model: rebuild the filter of a running full-display capture.
     func followDrawLayer(_ d: SCDisplay) {
         guard drawObserver == nil else { return }
-        let includeOwn = options.includeOwnWindows
         drawObserver = NotificationCenter.default.addObserver(forName: DrawOverlayController.windowsChanged, object: nil,
                                                               queue: .main) { [weak self] _ in
             guard let self, let s = self.stream else { return }
@@ -447,7 +459,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 else { return }
                 let me = ProcessInfo.processInfo.processIdentifier
-                let filter = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: me)
+                let filter = self.displayFilter(d, content: content, me: me)
                 try? await s.updateContentFilter(filter)
                 self.setSnapshotFilter(filter)  // quiet-stream snapshots see the same windows
             }

@@ -13,7 +13,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-from .. import instant
+from .. import chrome_profiles, instant
 from . import local_speech
 from .early import EarlyTranscriber, check_mode
 from .stt import make_stt
@@ -41,7 +41,7 @@ _AGREE = set(
     "yes yeah yep yup yah ya sure ok okay confirm confirmed allow allowed approve approved proceed continue "
     "fine haan han".split()
 )
-_REFUSE = set("no nope nah cancel deny denied reject dont not never nahi nahin mat".split())
+_REFUSE = set("no nope nah cancel deny denied reject dont not never nahi nahin mat pause wait".split())
 _AROUND = set(
     "go ahead do it that this please just and then now thanks thank you so well alright right is its "
     "thats theek hai karo kar".split()
@@ -50,6 +50,10 @@ _AGREE_PHRASES = ("go ahead", "do it", "please do", "kar do", "theek hai")
 ANSWER_WORDS = 5
 # Silence that ends a request, and the shorter one that ends an answer (ms).
 HANGOVER_MS, ANSWER_HANGOVER_MS = 680, 500
+# Audio arrives in packets. A syllable that starts just before zero can
+# cross the voice detector's 90 ms threshold after the timer message.
+ANSWER_GRACE_S = 0.22
+ANSWER_FINISH_S = 4.0
 # Requests said while a task runs wait in line and start by themselves when it
 # ends: at most this many, so an open microphone beside a talking video cannot
 # line up task after task.
@@ -88,7 +92,7 @@ def _words(text: str) -> list[str]:
     return re.findall(r"\w+", text.lower().replace("'", "").replace("’", ""))
 
 
-def yes_no(text: str) -> bool | None:
+def yes_no(text: str, *, deleting: bool = False) -> bool | None:
     """True for a spoken yes, False for a no, None for anything else.
 
     "Yeah, go ahead", "okay do it" and "no, don't" count; a request such as
@@ -97,10 +101,19 @@ def yes_no(text: str) -> bool | None:
     if match := _ADDRESS.match(text):
         text = text[match.end() :]
     said = _words(text)
+    if any(w in _REFUSE for w in said):
+        return False  # "No, don't delete those" is a veto too.
+    if " ".join(said) in {"i approve", "i approve that", "allow this action", "approve this action"}:
+        return True
+    if (
+        deleting
+        and said
+        and said[0] in {"yes", "yeah", "yep"}
+        and said[1:] in (["delete"], ["delete", "it"], ["delete", "them"], ["delete", "those"], ["delete", "these"])
+    ):
+        return True
     if not said or len(said) > ANSWER_WORDS or any(w not in _AGREE | _REFUSE | _AROUND for w in said):
         return None
-    if any(w in _REFUSE for w in said):
-        return False
     # "go ahead" and "do it" say yes without a yes word.
     return True if any(w in _AGREE for w in said) or " ".join(said) in _AGREE_PHRASES else None
 
@@ -128,6 +141,8 @@ def unfinished(text: str) -> bool:
     request cannot end on. Everything else is a whole request and starts at
     once, as before: a wrong yes here costs REST_MS, a wrong no nothing new."""
     text = clean_transcript(text)
+    if chrome_profiles.incomplete(text):
+        return True
     if not text or text[-1] in ".!?…":
         return False
     intent = instant.match(text)
@@ -152,6 +167,8 @@ def joined(before: str, heard: str) -> str:
         return before
     if len(said) > 2 and said[:2] == _words(before)[:2]:
         return more
+    if chrome_profiles.incomplete(before) and re.match(r"^files?\b", more, re.I):
+        return before.rstrip(" .,…-") + more
     return f"{before} {more}"
 
 
@@ -173,7 +190,63 @@ class Phrase:
     user_spoke: bool = False
 
 
-class HandsFree:
+class VoiceCountdown:
+    """A client timer can finish while the local microphone is still decoding."""
+
+    timed_question: str | None = None
+    last_answered = float("-inf")
+    last_pcm = float("-inf")
+
+    def countdown_ended(self, key: str, automatic: str) -> None:
+        """Keep the socket reading audio while the last syllable is recognized.
+
+        An explicit reply wins. Speech that cannot be resolved is not silence.
+        A timer belongs to one question and can never answer a later one.
+        """
+        s = self.session
+        future = s.pending.get(key)
+        if not future or future.done() or not s.asking or s.asking[0] != key or key == self.timed_question:
+            return
+        self.timed_question = key
+        loop = asyncio.get_running_loop()
+
+        def decide():
+            if future.done() or not s.asking or s.asking[0] != key:
+                return
+            if not self.active() or time.monotonic() - self.last_pcm > 1:
+                note("countdown cancelled: microphone audio unavailable")
+                s.resolve(key, False)
+                return
+            listening = bool(self.vad.utterance()) or (self.job and not self.job.done())
+            if self.question != s.asking and not listening:
+                s.resolve(key, automatic)
+                return
+            # The VAD saw speech during this question. A yes or no goes
+            # straight to the same future in recognize(), even after zero.
+            note("countdown held for a spoken answer")
+            delay = ANSWER_FINISH_S if listening else 0
+            limit = loop.call_later(delay, s.resolve, key, None)
+            future.add_done_callback(lambda _: limit.cancel())
+
+        timer = loop.call_later(ANSWER_GRACE_S, decide)
+        future.add_done_callback(lambda _: timer.cancel())
+
+    def resolve_answer(self, heard, question, *, over_reply=False):
+        s = self.session
+        if not question or question != s.asking:
+            return False
+        answer = yes_no(heard, deleting=s.asking_delete)
+        if answer is None:
+            return False
+        key, by_voice = question
+        if answer and (over_reply or not by_voice):
+            return False
+        note("approval by voice" if answer else "declined by voice")
+        s.resolve(key, answer)
+        return True
+
+
+class HandsFree(VoiceCountdown):
     name = PROVIDER
 
     def __init__(self, session):
@@ -245,8 +318,9 @@ class HandsFree:
         if self.reply_tail:
             return
         self.replying = False
-        if self.vad.utterance() and self.vad.voiced:
-            self.user_spoke = True  # the reply is over and someone still talks
+        if self.vad.utterance() and (self.vad.voiced or self.question):
+            # Keep even a short, already quiet "no" until its endpoint.
+            self.user_spoke = self.user_spoke or self.vad.voiced
             return
         if self.early:
             self.early.cancel()
@@ -257,6 +331,8 @@ class HandsFree:
     def feed_audio(self, payload: bytes):
         if not self.active():
             return
+        if payload:
+            self.last_pcm = time.monotonic()
         s = self.session
         self.reply_heard(len(payload) // 2)
         self.vad.hangover_ms = ANSWER_HANGOVER_MS if s.asking else HANGOVER_MS
@@ -289,9 +365,19 @@ class HandsFree:
                 if self.job is None or self.job.done():
                     self.decoding = early
                     self.job = asyncio.create_task(self.recognize(phrase))
+                elif self.pending is not None:
+                    # Never overwrite an undecoded "no" or "stop" under load.
+                    # Stop instead of acting on a partial sequence of phrases.
+                    self.job.cancel()
+                    self.job = asyncio.create_task(self.stop_overflow())
                 else:
                     # Never queue unbounded microphone audio behind a cold load.
                     self.pending = phrase
+
+    async def stop_overflow(self):
+        if self.active():
+            await self.session.stop()
+            await self.session.live_stop(reason="Speech recognition fell behind. Stopped before continuing.")
 
     def stop_waiting(self):
         if self.rest:
@@ -459,6 +545,8 @@ class HandsFree:
         wait = (time.perf_counter() - began) * 1000
         note(f"{len(phrase.pcm) / 2 / RATE:.1f} s of sound, {wait:.0f} ms after end of speech")
         if phrase.over_reply and not is_stop(command(heard)):
+            if phrase.question and yes_no(heard) is False:
+                return heard  # a possible echo can veto, never approve
             note("not acted on: heard while a reply was read aloud")
             if phrase.user_spoke and command(heard) and self.active():
                 await self.notice("I was still talking. Please say that again.")
@@ -476,25 +564,26 @@ class HandsFree:
                 # A late answer belongs only to the exact prompt visible when
                 # speech began. It must never approve the next operation.
                 question = phrase.question
-                answer = yes_no(heard) if question and question == s.asking else None
-                if answer is not None:
-                    key, by_voice = question
-                    if answer and not by_voice:
-                        await self.notice("This action needs a click to approve.")
-                    else:
-                        s.resolve(key, answer)
+                if self.resolve_answer(heard, question):
+                    pass
+                elif question and question == s.asking and not question[1] and yes_no(heard, deleting=s.asking_delete):
+                    await self.notice("This action needs a click to approve.")
                 elif is_stop(text):
                     await s.stop()
                     if s.live is self:
                         await s.live_stop()
                     return
-                elif question or s.asking:
+                elif (
+                    question
+                    or s.asking
+                    or (time.monotonic() - self.last_answered < 3 and yes_no(heard, deleting=True) is not None)
+                ):
                     note("ignored a non-answer or an answer to an expired question")
                 elif text or (self.partial and heard.strip()):  # nothing heard (or the app's own voice): wait on
                     busy = phrase.busy
                     # Decode an overlapping phrase before dispatching anything.
                     # Stop preempts the first command, even during model startup.
-                    if self.pending:
+                    if self.pending and not self.pending.question:
                         following, self.pending = self.pending, None
                         more = await self.decode(following)
                         later = command(more)

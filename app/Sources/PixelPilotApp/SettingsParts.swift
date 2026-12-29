@@ -58,7 +58,7 @@ enum SettingsSearch {
     }
 
     static let index: [Hit] = names(.general, [
-        "Open at login", "Check for updates daily", "Show the companion", "Follow my cursor when idle", "Pointer speed",
+        "Open at login", "Check for updates daily", "Show the companion", "Follow my cursor", "Pointer speed",
         "Let 2PixelPilot draw on my screen", "Let the model see its drawings", "Written answers", "Keyboard shortcuts", "Talk (hold)",
         "Open the command box", "Stop everything", "Confirm / cancel", "Diagnostic report", "First-run setup",
         "Version", "Credits",
@@ -69,7 +69,8 @@ enum SettingsSearch {
         "Understand speech with", "Models on this Mac", "Speak replies", "Voice engine", "Voice", "Rate",
         "Play sample", "Gemini Live", "Live voice", "Hands-free Drive",
     ]) + names(.privacy, [
-        "Mode", "Speed", "Ask before sending, deleting, paying or entering a password", "Countdown", "Allow Drive mode",
+        "Mode", "Speed", "Ask before sending, deleting, paying or entering a password", "Manual approval timeout",
+        "Auto-approve after countdown", "Allow Drive mode",
         "Pointer tolerance", "Stop everything", "Share", "App to share (Private mode)", "Sent to",
         "Hide password managers", "Let the model see 2PixelPilot", "Screen Recording", "Accessibility", "Microphone",
     ]) + names(.privacy, sub: .memory, [

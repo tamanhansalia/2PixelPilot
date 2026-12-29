@@ -269,6 +269,8 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 public struct AXQuery: Codable, Equatable, Sendable {
     public var query_id: String
     public var app: String?
+    /// A small native query. Skip web pages even when their labels match.
+    public var chrome_profiles: Bool? = nil
     /// [x, y] in frame pixels (capability `ax.at`): answer with what a click
     /// there lands on now, not with the app's whole element list.
     public var at: [Int]?
@@ -298,6 +300,8 @@ public struct AXElementInfo: Codable, Equatable, Sendable {
     public var dialog: String?
     /// The open menu, popover, sheet or dialog it sits in (`ElementContext.layer`), on top of the app.
     public var layer: String?
+    /// Chrome's native profile menu button or another profile. Omitted for page content.
+    public var chrome_profile: String?
     public init(role: String, title: String? = nil, label: String? = nil, placeholder: String? = nil, id: String? = nil, value: String? = nil,
                 x: Int, y: Int, w: Int, h: Int, n: Int? = nil, enabled: Bool? = nil,
                 help: String? = nil, ancestor: String? = nil, dialog: String? = nil, layer: String? = nil) {
@@ -475,6 +479,8 @@ public struct ClientState: Codable, Equatable, Sendable {
     public var frames_held_since: Double? = nil
     /// True while a reply is read aloud with the hands-free microphone open.
     public var speaking: Bool? = nil
+    public enum ActionPace: String, Codable, Sendable { case careful, fast }
+    public var action_pace: ActionPace? = nil
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
                 focusContext: String? = nil, focusAfterCmd: String? = nil) {
         self.held = held

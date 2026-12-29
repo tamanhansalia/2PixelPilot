@@ -370,9 +370,9 @@ class StepPlan:
         return Decision(True, "settled")
 
 
-def settle_rule(react_s: float) -> dict:
+def settle_rule(react_s: float, *, careful: bool = False) -> dict:
     """ActOrWait.wait arguments after a turn (Brain._settle; the bench uses the same)."""
-    return dict(react_s=react_s, cap_s=react_s + SETTLE_EXTRA_S, need_reaction=True, trust_first=True)
+    return dict(react_s=react_s, cap_s=react_s + SETTLE_EXTRA_S, need_reaction=True, trust_first=not careful)
 
 
 def early_wait_rule() -> dict:

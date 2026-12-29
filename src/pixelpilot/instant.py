@@ -5,6 +5,7 @@
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
     next tab | previous tab    -> press control+tab | press control+shift+tab
+    switch Chrome profiles     -> Chrome's profile menu, optionally followed by a verified native row
     zoom in | zoom out         -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
     find | open the find bar | go back | go forward | reload | new tab | undo
     (and Spanish: buscar en esta página, atrás, adelante, recargar, nueva pestaña, deshacer)
@@ -46,6 +47,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Iterable
 
+from . import chrome_profiles
 from .act.keys import parse_combo
 from .audio.utterance import SPOKEN_NAME
 from .platforms import resolve_platform
@@ -82,7 +84,7 @@ _LEAD_IN = re.compile(
     r"(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+)+",
     re.I,
 )
-LED_KINDS = frozenset({"open", "scroll", "press", "repeat"})
+LED_KINDS = frozenset({"open", "scroll", "press", "repeat", "chrome_profile"})
 # "Hello?", "Are you there?": the user checks that the app hears them. The
 # model took 2.5 to 7.7 s to say hello back; this answers at once.
 _HELLO = re.compile(
@@ -126,7 +128,8 @@ def sure_open(said: str, name: str, apps: Iterable[str]) -> bool:
 # "Open Gmail here", "open Notes for me": the last words are not the name.
 # One separator only, as for the other trailing words above.
 _OPEN_TAIL = re.compile(r"\s(?:(?:right\s+)?(?:here|now)|for\s+me)$", re.I)
-_IN_NEW_TAB = re.compile(r"^(.+?)\s+in\s+(?:a\s+|the\s+)?new\s+tab$", re.I)
+# End the name at a non-space so a long separator is scanned only once.
+_IN_NEW_TAB = re.compile(r"^(.*\S)\s+in\s+(?:a\s+|the\s+)?new\s+tab$", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(?:(?:it|this|the page|back)\s+)?(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
@@ -237,7 +240,7 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat | say
+    kind: str  # open | scroll | press | click | type | repeat | say | chrome_profile
     text: str = ""  # open: the name; type: the text; say: the reply
     keys: tuple[str, ...] = ()
     dx: int = 0
@@ -299,6 +302,16 @@ def match(
         return led if led.kind != "open" or sure_open(said, led.text, apps) else None
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
+    profile = chrome_profiles.requested(request)
+    if chrome_profiles.is_chrome(app) and re.fullmatch(
+        r"(switch|change) (?:to )?(?:the |my |another |a different )?profiles?", request.rstrip(" .!?"), re.I
+    ):
+        profile = ""
+    if profile is not None:
+        # "Open Chrome profile menu" must never launch an app by that name.
+        if not chrome_profiles.is_chrome(app):
+            return None
+        return Intent("chrome_profile", text=profile, keys=chrome_profiles.shortcut(platform))
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1]
         quoted = _quoted(rest)
@@ -525,8 +538,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"scroll {x} {y} {intent.dx} {dy}"]
     if k == "repeat":
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
-    if k == "press":
-        return ["press " + "+".join(intent.keys)]
+    if k in ("press", "chrome_profile"):
+        return ["press " + "+".join(intent.keys)] if intent.keys else []
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "say":

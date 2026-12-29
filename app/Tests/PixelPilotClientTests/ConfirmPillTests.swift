@@ -275,7 +275,7 @@ import PixelPilotCore
     let going = ConfirmPill.words(auto: true, voice: false, hovering: false, secs: 5)
     #expect(going.title == "Going ahead with this step" && going.time == "Continues in 5 s" && going.hint == "Esc stops it" && going.allow == "Allow now")
     #expect(ConfirmPill.words(auto: true, voice: true, hovering: true, secs: 5).time == "Paused")
-    #expect(ConfirmPill.words(auto: true, voice: true, hovering: false, secs: 5).hint == "Say “no” to stop it")
+    #expect(ConfirmPill.words(auto: true, voice: true, hovering: false, secs: 5).hint == "Say “yes” or “no”")
     let asking = ConfirmPill.words(auto: false, voice: false, hovering: false, secs: 20)
     #expect(asking.title == "Allow this step?" && asking.time == "Skips in 20 s" && asking.hint == "Esc cancels" && asking.allow == "Allow")
     #expect(BuddyModel.confirmAnnouncement(summary: "Click Delete", seconds: 5, auto: true).contains("in 5 seconds. Choose Don’t allow to stop it."))

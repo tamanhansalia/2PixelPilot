@@ -78,6 +78,7 @@ public struct SessionConfig {
     /// on by default). Full-screen capture only: Private mode frames never
     /// hold the drawing layer.
     public var drawingsVisible = true
+    var checksInput: Bool { mode == .drive || mode == .background }
     public init() {}
 }
 
@@ -129,6 +130,12 @@ public final class ClientSession {
     /// Pill timeout, copied from `config` so Settings can change it on the
     /// session that is already open.
     public var confirmCountdown: Double
+    /// Report a speed change before the next task, without reconnecting.
+    public var actionPace: ClientState.ActionPace? {
+        didSet {
+            if actionPace != oldValue, brainVerified, !closed, config.captureEnabled { publishState() }
+        }
+    }
     /// Live voice playback, copied from `config` so turning spoken replies off
     /// in Settings silences the session that is already open.
     public var speakLive: Bool { didSet { if oldValue, !speakLive { voice.flush() } } }
@@ -345,7 +352,9 @@ public final class ClientSession {
         if config.brainKeepsMemory { c.append("memory") }
         if overlay != nil {
             c.append("draw")
-            if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
+            if config.drawingsVisible && !config.checksInput && config.captureMode == .screen && !config.isPrivate {
+                c.append("draw.visible")
+            }
         }
         return c
     }
@@ -426,6 +435,7 @@ public final class ClientSession {
         connection.onOpen = nil
         connection.onClose = nil
         halt(nack: nil)
+        if overlay?.model.state != .error { overlay?.model.endActivity() }
         (appObservers + screenObservers).forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
         screenObservers.removeAll()
@@ -745,6 +755,7 @@ public final class ClientSession {
 
     func configCapture() -> CaptureOptions {
         var o = config.capture
+        o.checksInput = config.checksInput
         if o.targetApp == nil { o.targetApp = config.targetApp }
         o.mode = config.captureMode
         // Screen mode: the display the user is working on (the pointer's).
@@ -961,7 +972,7 @@ public final class ClientSession {
         }
         axWork.async { [weak self] in
             let app = AXSearch.app(target: target, bound: bound)
-            let (name, els) = AXSearch.elements(of: app, mapping: mapping)
+            let (name, els) = AXSearch.elements(of: app, mapping: mapping, profilesOnly: q.chrome_profiles == true)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -1181,6 +1192,7 @@ public final class ClientSession {
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         s.speaking = replyingAloud ? true : nil
+        s.action_pace = actionPace
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
@@ -1219,7 +1231,9 @@ public final class ClientSession {
                     takeoverPending = false
                     halt(nack: nil)
                 }
-                overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
+                if !stopped {
+                    overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
+                }
                 events.label(l)
             }
         case EventType.commands:
@@ -1273,7 +1287,11 @@ public final class ClientSession {
                     voice.flush()
                     if wasHandsFree { stopSpeaking() }  // "stop", or the switch: quiet at once
                 }
-                overlay?.model.set(state: l.on && config.sendsMicrophone ? .listening : .idle)
+                if !l.on {
+                    overlay?.model.endActivity()
+                } else if microphoneCapturing && !stopped {
+                    overlay?.model.set(state: .listening)
+                }
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }
@@ -1286,7 +1304,9 @@ public final class ClientSession {
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
                 if a.interrupted == true { voice.flush() }
-                if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
+                if a.who == "user", a.active, microphoneCapturing, !stopped, !busy, overlay?.model.confirm == nil {
+                    overlay?.model.set(state: .listening)
+                }
                 events.liveActivity(a)
             }
         case EventType.clockReport:
@@ -1348,14 +1368,14 @@ public final class ClientSession {
     func confirm(_ r: ConfirmRequest) {
         askedFor = r.cmd_id.map { ($0, clock.now()) }
         if let o = overlay {
-            // Hands-free answers by voice: hearing the question, saying yes and
-            // having it recognized takes longer than the click the setting is for.
-            let handsFree = live?.provider == Self.handsFreeProvider
-            let limit = handsFree ? max(confirmCountdown, Self.handsFreeConfirmWait) : confirmCountdown
+            let provider = live?.provider ?? ""
+            let gemini = (provider.hasPrefix("gemini-live:") || provider.hasPrefix("gemini-duplex:")) && r.voice_allowed == true
+            let spoken = config.sendsMicrophone && (live?.provider == Self.handsFreeProvider || gemini)
+            let limit = spoken ? max(confirmCountdown, Self.handsFreeConfirmWait) : confirmCountdown
             let auto = Self.autoSeconds(r.auto_s)
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                    countdown: auto ?? Self.confirmWait(requested: r.countdown_s, limit: limit),
-                                   voice: handsFree && r.voice_allowed != false, auto: auto != nil)
+                                   voice: spoken && r.voice_allowed != false, auto: auto != nil)
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")
@@ -1544,6 +1564,7 @@ public final class ClientSession {
         let cmd = queue.removeFirst()
         inFlight = cmd
         busy = true
+        if cmd.confirmed == true { overlay?.yieldAfterApproval() }
         // An Insert's `type` line, checked before any backend is picked.
         if insertPending, case .type? = CommandParser.parse(cmd.line)?.command {
             insertPending = false
@@ -1709,16 +1730,14 @@ public final class ClientSession {
         switch d {
         case .ignore: return
         case .interrupt: halt(nack: .userInput)
-        case .killAll:
-            halt(nack: .escape)
-            stopped = true
-            overlay?.model.set(state: .paused, text: "Stopped")
+        case .killAll: userStop()
         }
     }
 
     public func userStop() {
         stopped = true
         halt(nack: .escape)
+        overlay?.model.set(state: .paused, text: "Stopped")
     }
 
     /// Cancel pending work, release held input, tell the brain.

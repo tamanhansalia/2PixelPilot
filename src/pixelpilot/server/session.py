@@ -15,10 +15,11 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant
+from .. import chrome_profiles, draw, instant
 from ..act.events import sync_held
 from ..app_notes import AppNotes
 from ..audio import hands_free, local_speech
+from ..audio.live_answers import LiveAnswers
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import (
@@ -39,7 +40,7 @@ from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from .scroll_context import ScrollContext
-from .progress import Progress, RecentWork
+from .progress import _DELETE, Progress, RecentWork, scope
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
 from ..open_links import known_site
@@ -55,7 +56,7 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..elements import SECURE_ROLES, TEXT_KEYS, ElementStore, _clean_text
 from ..types import Frame
-from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, refusal_reason, scripted
+from .dispatch import AUTO_YES, DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, refusal_reason, scripted
 from . import routines
 from .memory import SessionMemory
 
@@ -386,8 +387,10 @@ class Session:
         # Tasks whose last run ended on a question to the user (public #1164):
         # MCP reports them as needing input, not completed.
         self.asked = set()
+        self.profile_question = None
         self.state = {}
         self.state_t = 0.0  # monotonic time of the last client.state
+        self.action_pace: str | None = None
         # When and after which command a line last moved keyboard focus
         # (SessionBrain); a focus report older than that does not count.
         self.focus_moved_t = 0.0
@@ -411,6 +414,7 @@ class Session:
         self.speech_error: SpeechSetting | None = None
         self.codex_connection = None
         self.asking = None  # (confirm id, a spoken yes may approve) while the user is asked
+        self.asking_delete = False
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.priming = None  # the planner's turn being opened ahead of a request (prime_planner)
         self.primed_t = 0.0  # when that last began (time.monotonic)
@@ -1129,6 +1133,10 @@ class Session:
                 if previous_app != d.get("frontmost_app"):
                     self.last_scroll = None
                 gesture = d.pop("user_scroll", None)
+                # A task takes its own snapshot. Omission restores normal
+                # pacing, and the preference stays out of the model's view.
+                pace = d.pop("action_pace", None)
+                self.action_pace = pace if pace in ("careful", "fast") else None
                 # Never kept in `state`: it is about the microphone, not the screen.
                 speaking = d.pop("speaking", None) is True
                 if isinstance(self.live, hands_free.HandsFree):
@@ -1170,7 +1178,10 @@ class Session:
                     if answer is True and d.get("auto") is True:
                         # Nobody answered and the client went ahead by the
                         # default this question offered (WireGate.ask checks that it did).
-                        answer = "auto"
+                        if voice := self.confirmation_voice():
+                            voice.countdown_ended(d["confirm_id"], AUTO_YES)
+                            return
+                        answer = AUTO_YES
                     self.resolve(d["confirm_id"], answer)
             case "computer.input.nack":
                 await self.stop()
@@ -1332,6 +1343,7 @@ class Session:
             max_tokens=cfg.max_tokens,
             frames_per_turn=cfg.frames_per_turn,
             app_response_timeout_s=cfg.app_response_timeout_s,
+            action_pace=self.action_pace,
             coordinate_space=cfg.coordinate_space,
             language=cfg.stt_language,
             guide=self.mode == "guide",
@@ -1535,6 +1547,12 @@ class Session:
                 app=app,
                 apps=tuple(self.seen_apps),
             )
+            if user and intent is None and chrome_profiles.incomplete(text) and chrome_profiles.is_chrome(app):
+                intent = instant.Intent("say", text="Did you mean to switch Chrome profiles?")
+            if user and self.profile_question:
+                if intent is None and (name := chrome_profiles.answer(self, text)):
+                    intent = instant.Intent("chrome_profile", text=name)
+                self.profile_question = None
             if user and intent and self.scroll_context.steps:
                 if (
                     intent.kind == "open"
@@ -2056,7 +2074,23 @@ class Session:
                     raise instant.InstantError("No screen frame yet: 2PixelPilot needs Screen Recording to act.")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
-                await b.raw(lines, untasked=False)
+                question = None
+                if intent.kind == "chrome_profile":
+                    lines = []
+
+                    async def run(line, step):
+                        b.executor.profile_step = step
+                        lines.append(line)
+                        await b.raw([line], untasked=False)
+                        return len(b.timings) == len(lines) and not any(
+                            m.extra.get("error") or m.extra.get("verdict") == "deny" for m in b.timings
+                        )
+
+                    question = await chrome_profiles.switch(self, intent.text, run, followup=not intent.keys)
+                    if question:
+                        await self.emit("say", text=question)
+                else:
+                    await b.raw(lines, untasked=False)
                 site = known_site(intent.text) if intent.kind == "open" else None
                 if site and b.timings and str(b.timings[-1].extra.get("error") or "").split(":")[0] == "open_not_found":
                     # "open YouTube" on a computer with no app or folder of
@@ -2074,7 +2108,10 @@ class Session:
                 moved = True
                 if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
                     moved = await b.screen_moved()
-            if intent.kind == "say" and ran:
+            if question and ran:
+                self.tasks.note(question, t.id)
+                self.asked.add(t.id)
+            elif intent.kind == "say" and ran:
                 # An answer, shown and kept as the planner's answers are.
                 self.tasks.note(intent.text, t.id)
                 self.asked.add(t.id)
@@ -2142,6 +2179,7 @@ class Session:
         finally:
             if self.telemetry:
                 self._log_instant(intent.kind, status, b.timings if b else ())
+        self.last_end = (t.id, status)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks()
@@ -2237,6 +2275,7 @@ class Session:
                 elements = self.elements if self.target_app and not self.local else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
+                agent.answers = LiveAnswers.create(agent)
                 agent.about_user = self.recall.for_live()
                 agent.heard = self.recall.live_said
                 await agent.start()
@@ -2272,7 +2311,15 @@ class Session:
         if not self.turn_busy():
             await self.label("Listening")
 
+    def confirmation_voice(self):
+        if isinstance(self.live, hands_free.HandsFree):
+            return self.live
+        return getattr(self.live, "answers", None)
+
     async def live_stop(self, notify=True, *, disconnected=False, reason: str | None = None):
+        self.profile_question = None
+        if self.asking and self.confirmation_voice():
+            self.resolve(self.asking[0], False)
         agent, self.live = self.live, None
         if isinstance(agent, hands_free.HandsFree):
             self.scroll_context.clear()
@@ -2400,11 +2447,12 @@ class Session:
         key = "ax_" + uuid.uuid4().hex
         return await self.request(key, "ax.query", AT_TIMEOUT_S, query_id=key, at=[x, y])
 
-    async def ax_query(self, timeout=2.0):
+    async def ax_query(self, timeout=2.0, *, chrome_profiles=False):
         """Actionable elements of the session's target app (only that app when
         one is set; the frontmost app only without a target), in frame px."""
         key = "ax_" + uuid.uuid4().hex
-        reply = await self.request(key, "ax.query", timeout, query_id=key)
+        options = {"chrome_profiles": True} if chrome_profiles else {}
+        reply = await self.request(key, "ax.query", timeout, query_id=key, **options)
         if not reply:
             return None
         wins = reply.get("windows")
@@ -2454,7 +2502,7 @@ class Session:
             self.acting, self.acting_owner = False, None
             self.live_caret = None
 
-    async def live_act(self, lines):
+    async def live_act(self, lines, *, profile_step=None):
         """Live tool `act`: the same path as MCP act (safety gate, modes).
 
         Takes the one acting turn before the first await. Otherwise a typed
@@ -2476,6 +2524,22 @@ class Session:
             said = await request() if request else ""
             await self.fresh()
             brain = self.brain()
+            brain.executor.profile_step = profile_step
+            answers = getattr(self.live, "answers", None)
+            if answers and answers.requested_trash():
+                # Keep the app, selection and target checks through dispatch.
+                # Only a locally recognized request can enable this path.
+                brain.track(Progress(self, "Delete the selected items"))
+                brain.gate.live_trash = True
+            elif _DELETE.search(said) and scope(self):
+                # The Live transcript can add a selection check, even with
+                # the timer or local recognition off. Never let it grant
+                # an auto-click by passing this progress to the gate.
+                brain.executor.work = Progress(self, "Delete the selected items")
+            if brain.executor.work is not None:
+                # The toolbar can stay put even when one selected row changes.
+                # Guard confirmed Live deletes independently of the speech model.
+                brain.executor.live_delete_view = self.ring.changes
             # A batch comes here line by line, each with a brain of its own:
             # where an earlier line of it put the caret goes along, so Return
             # after typing in a search box is known to be in that box.
@@ -2528,6 +2592,7 @@ class Session:
         return self.job
 
     async def stop(self, notify=True):
+        self.profile_question = None
         self.scroll_context.clear()
         self.recent_work.clear()
         self.last_scroll = None

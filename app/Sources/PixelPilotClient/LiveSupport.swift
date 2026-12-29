@@ -9,6 +9,7 @@ extension AXNode: PointNode {}
 /// in the app, a plain tree in tests.
 protocol PointNode: ContextNode {
     var frame: CGRect? { get }
+    var enabled: Bool { get }
     var identifier: String { get }
     func string(_ name: String) -> String?
 }
@@ -18,6 +19,51 @@ protocol PointNode: ContextNode {
 /// screenshot pixels. The brain matches spoken targets ("the search field",
 /// "the second result") against these before it pays for a grounding model.
 public enum AXSearch {
+    private static let chromeBundles: Set<String> = [
+        "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary",
+    ]
+
+    // Chrome names the group containing just the other profiles. A page can
+    // present the same labels, so require a complete native chain as well.
+    private static func profileGroup(_ name: String) -> Bool {
+        name.caseInsensitiveCompare("Other Chrome profiles") == .orderedSame
+    }
+
+    private static func profileRow<N: ContextNode>(_ chain: [ChainEntry<N>], at index: Int) -> Bool {
+        guard index + 1 < chain.count, ["AXMenuItem", "AXButton"].contains(chain[index].role),
+              !chain.contains(where: { $0.role == "AXWebArea" }) else { return false }
+        let group = chain[index + 1]
+        return group.role == "AXGroup" && profileGroup(group.title.isEmpty ? group.label : group.title)
+    }
+
+    /// In Chrome the toolbar button is named after the active profile ("You",
+    /// "Person 1", etc.). Only the native toolbar in the focused window counts.
+    /// The page can duplicate the controls and their labels, even a toolbar.
+    static func profileButton<N: ContextNode>(_ toolbar: N) -> N? {
+        guard toolbar.role == "AXToolbar" else { return nil }
+        let children = toolbar.children
+        guard let last = children.last, last.role == "AXPopUpButton",
+              (last.title.isEmpty ? last.label : last.title) == "Chrome",
+              let avatar = children.dropLast().last, avatar.role == "AXButton" else { return nil }
+        let chain = ElementContext.chain(from: toolbar)
+        guard chain.last?.role == "AXWindow", !chain.contains(where: { $0.role == "AXWebArea" }) else { return nil }
+        return avatar
+    }
+
+    static func profileButton(of window: AXNode?) -> AXNode? {
+        guard let window else { return nil }
+        var stack = [window]
+        for _ in 0..<100 {
+            guard let node = stack.popLast() else { break }
+            let role = node.role
+            if role == "AXWebArea" || isSecure(role: role, subrole: node.subrole) { continue }
+            if role == "AXToolbar", let button = profileButton(node),
+               button.actions.contains(kAXShowMenuAction), button.enabled { return button }
+            stack.append(contentsOf: node.children.reversed())
+        }
+        return nil
+    }
+
     static let roles: Set<String> = AXNode.textRoles.union(AXNode.pressRoles).union([
         "AXStaticText", "AXCell", "AXRow", "AXImage", "AXLink", "AXDisclosureTriangle",
     ])
@@ -55,18 +101,26 @@ public enum AXSearch {
         role == "AXTextField" && subrole == "AXSearchField" ? "AXSearchField" : role
     }
 
-    public static func elements(of a: NSRunningApplication?, mapping: Mapping?, limit: Int = 300, maxNodes: Int = 4000) -> (String?, [AXElementInfo]) {
-        let (name, found) = collect(of: a, mapping: mapping, limit: limit, maxNodes: maxNodes)
+    public static func elements(of a: NSRunningApplication?, mapping: Mapping?, limit: Int = 300, maxNodes: Int = 4000,
+                                profilesOnly: Bool = false) -> (String?, [AXElementInfo]) {
+        let (name, found) = collect(of: a, mapping: mapping, limit: limit, maxNodes: maxNodes, profilesOnly: profilesOnly)
         return (name, found.map(\.1))
     }
 
     /// The walk behind `elements` and the element table (`ElementReader`):
     /// each listed element with its AX handle.
-    static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int) -> (String?, [(AXNode, AXElementInfo)]) {
+    static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int,
+                        profilesOnly: Bool = false) -> (String?, [(AXNode, AXElementInfo)]) {
         guard let a, let m = mapping else { return (nil, []) }
+        if profilesOnly && !chromeBundles.contains(a.bundleIdentifier ?? "") { return (a.localizedName, []) }
         let root = AXNode.application(pid: a.processIdentifier)
         var out: [(AXNode, AXElementInfo)] = []
-        let windows = root.allWindows
+        var windows = root.allWindows
+        let front = profilesOnly ? root.node(kAXFocusedWindowAttribute) ?? root.node(kAXMainWindowAttribute) : nil
+        let profile = profileButton(of: front)
+        if let front, let i = windows.firstIndex(where: { CFEqual($0.element, front.element) }) {
+            windows.append(windows.remove(at: i))  // the stack pops the focused browser window first
+        }
         // Open menus, popovers, sheets and dialogs are walked first, so the
         // node and element caps never cut them for controls behind them.
         // Only this app's tree: the same root, the same secure-field rule.
@@ -88,6 +142,7 @@ public enum AXSearch {
             // or sheet inside a dialog).
             if !isRoot, transient.contains(where: { CFEqual($0.node.element, n.element) }) { continue }
             let role = n.role, subrole = n.subrole
+            if profilesOnly && (role == "AXWebArea" || isSecure(role: role, subrole: subrole)) { continue }
             if isSecure(role: role, subrole: subrole) {
                 // Listed by role and frame only (never a name or value), so
                 // the brain's gate can tell a click or typing lands in a
@@ -99,7 +154,9 @@ public enum AXSearch {
             }
             let layer = ElementContext.layer(role: role, subrole: subrole) ?? inherited
             let title = n.title, label = n.label
-            if roles.contains(role), let f = n.frame, f.width > 1, f.height > 1, let r = shotRect(f, m) {
+            let menu = profile.map { CFEqual($0.element, n.element) } ?? false
+            let other = profilesOnly && profileGroup(ancestor) && n.enabled && profileRow(ElementContext.chain(from: n), at: 0)
+            if !profilesOnly || menu || other, roles.contains(role), let f = n.frame, f.width > 1, f.height > 1, let r = shotRect(f, m) {
                 let id = n.identifier
                 let placeholder = n.string("AXPlaceholderValue") ?? ""
                 let help = String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
@@ -107,11 +164,15 @@ public enum AXSearch {
                 let named = !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty)
                 if named || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: ancestor) {
                     let unnamed = title.isEmpty && label.isEmpty && placeholder.isEmpty && help.isEmpty && id.isEmpty
-                    out.append((n, AXElementInfo(role: reportedRole(role: role, subrole: subrole), title: title.nilIfEmpty, label: label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
-                                                 id: id.nilIfEmpty, value: value.nilIfEmpty,
-                                                 x: r.x, y: r.y, w: r.w, h: r.h,
-                                                 help: help.nilIfEmpty, ancestor: unnamed ? ancestor.nilIfEmpty : nil,
-                                                 dialog: dialog.nilIfEmpty, layer: layer)))
+                    var info = AXElementInfo(role: reportedRole(role: role, subrole: subrole), title: title.nilIfEmpty,
+                                             label: label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
+                                             id: id.nilIfEmpty, value: value.nilIfEmpty,
+                                             x: r.x, y: r.y, w: r.w, h: r.h,
+                                             help: help.nilIfEmpty, ancestor: unnamed ? ancestor.nilIfEmpty : nil,
+                                             dialog: dialog.nilIfEmpty, layer: layer)
+                    if menu { info.chrome_profile = "menu" }
+                    if other { info.chrome_profile = "other" }
+                    out.append((n, info))
                 }
             }
             // Text fields and buttons rarely hold more actionable children.
@@ -158,13 +219,22 @@ public enum AXSearch {
         // An app that hangs answers late: the brain stopped waiting long before.
         AXUIElementSetMessagingTimeout(root.element, 0.5)
         guard let hit = root.elementOrDeepest(at: p, maxNodes: 300), hit.pid == pid else { return [] }
-        return describe(hit, at: p, mapping: m)
+        let chrome = chromeBundles.contains(a.bundleIdentifier ?? "")
+        var info = describe(hit, at: p, mapping: m, chrome: chrome)
+        if chrome, info.last?.role == "AXButton", info.last?.chrome_profile == nil,
+           let button = hit.role == "AXButton" ? hit : hit.parent, button.parent?.role == "AXToolbar",
+           let profile = profileButton(of: root.node(kAXFocusedWindowAttribute) ?? root.node(kAXMainWindowAttribute)),
+           CFEqual(profile.element, button.element) {
+            info[info.count - 1].chrome_profile = "menu"
+        }
+        return info
     }
 
     /// `at` once the element is found: the reply's elements.
-    static func describe<N: PointNode>(_ hit: N, at p: CGPoint, mapping m: Mapping) -> [AXElementInfo] {
+    static func describe<N: PointNode>(_ hit: N, at p: CGPoint, mapping m: Mapping, chrome: Bool = false) -> [AXElementInfo] {
         var out: [AXElementInfo] = []
-        for (i, e) in ElementContext.chain(from: hit).enumerated() {
+        let chain = ElementContext.chain(from: hit)
+        for (i, e) in chain.enumerated() {
             if e.role == "AXWindow" { break }
             guard let f = e.node.frame, f.width > 1, f.height > 1, f.contains(p), let r = shotRect(f, m) else {
                 // The element under the point must hold it; an ancestor that
@@ -189,6 +259,7 @@ public enum AXSearch {
                                      id: id.nilIfEmpty, value: value.nilIfEmpty, x: r.x, y: r.y, w: r.w, h: r.h,
                                      help: help.nilIfEmpty, ancestor: unnamed ? e.ancestor.nilIfEmpty : nil,
                                      dialog: e.dialog.nilIfEmpty, layer: e.layer))
+            if chrome, profileRow(chain, at: i), n.enabled { out[out.count - 1].chrome_profile = "other" }
             if controlRoles.contains(e.role) { break }
         }
         return out

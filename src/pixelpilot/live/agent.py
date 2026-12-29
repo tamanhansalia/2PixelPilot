@@ -27,7 +27,7 @@ from typing import Any
 
 from PIL import Image, ImageChops
 
-from .. import draw
+from .. import chrome_profiles, draw, instant
 from ..audio.utterance import is_stop
 from ..commands import MAX_ACT_LINES, POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
@@ -40,7 +40,10 @@ LIVE_PROMPT = f"""You are 2PixelPilot, a voice and screen assistant on the user'
     "Windows PC" if sys.platform == "win32" else "Mac"
 }. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
-Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
+Act with tools as soon as the request is clear. For profiles and accounts wait for the full request. Keep spoken replies to a few words and never read out coordinates.
+{chrome_profiles.HINT} In Chrome use act with press {
+    "control" if sys.platform == "win32" else "cmd"
+}+shift+m. After a refused action stop and wait for a new request.
 
 Tools:
 - act(lines): run 2PixelPilot command lines in order, one per item:
@@ -86,8 +89,7 @@ HEARD_STOP = "refused: the user said stop; nothing runs until they ask again"
 # Not run again within this long, unless the user spoke in between.
 REPEAT_S = 6.0
 ALREADY_RAN = (
-    "already done: these lines ran and worked, so they were not run again. The picture may be a moment behind. "
-    "Do not call act again for this request: tell the user it is done, in a few words. "
+    "These lines were already sent. Do not repeat them. Check the result on the new screen before reporting success. "
     "Something wanted several times goes in one act call."
 )
 
@@ -270,6 +272,36 @@ def diff_box(
 
 QUEUED_AFTER_DENY = "skipped: an earlier action was denied, so this one did not run"
 
+
+def _log_outcome(result: dict) -> str:
+    """Keep only fixed outcomes. Even a parser exception may quote user text."""
+    if result.get("ok", True):
+        if result.get("note") == ALREADY_RAN:
+            return "repeat skipped"
+        if result.get("found") is False:
+            return "no match"
+        return "ok"
+    error = str(result.get("error", ""))
+    if error.startswith("type ") and error.endswith("(denied: background mode)"):
+        return 'error: type "..." (denied: background mode)'
+    for prefix, category in (
+        ("could not find ", "target missing"),
+        ("unknown ref ", "unknown ref"),
+        ("bad line ", "invalid line"),
+        ("bad arguments:", "bad arguments"),
+        ("not a command:", "invalid command"),
+        ("Invalid click.", "invalid click"),
+        ("Profile step already sent", "profile retry blocked"),
+        ("Step finished.", "retry blocked"),
+        ("busy:", "busy"),
+    ):
+        if error.startswith(prefix):
+            return "error: " + category
+    if act_denied(error):
+        return "error: denied"
+    return "error: stale target" if "stale_target" in error else "error: failed"
+
+
 # Outcome words that mean the line did not run. They also appear inside text
 # the user asked to type, so only the outcome is inspected, never the command.
 _ACT_FAIL = ("denied", "error", "skipped", "busy", "refused")
@@ -356,9 +388,13 @@ def _consume_result(task: asyncio.Task) -> None:
 
 
 class LiveAgent:
+    answers = None  # optional, local microphone answers in Drive
     closed = False  # set by close(); a closed agent never starts or runs a tool
     _last_batch: tuple[tuple[str, ...], int] | None = None  # the last act that ran whole, and `_heard` then
     _heard = 0  # how many times the user began to talk
+    _sentence = 0  # counts actual words, not microphone activity or repeated transcript fragments
+    _profile_handled = None
+    _last_click = None
 
     def __init__(
         self,
@@ -397,6 +433,8 @@ class LiveAgent:
         self._new_words = True  # the next words start a sentence
         self._words = asyncio.Event()  # cleared while a sentence has no words yet
         self._words.set()
+        self._sentence_done = asyncio.Event()
+        self._sentence_done.set()
         self.trace: list[dict[str, Any]] = []
         self.metrics = LiveMetrics()
         self.refs: dict[str, Found] = {}
@@ -464,10 +502,23 @@ class LiveAgent:
         cancelled = [t for t in list(self.tasks) if t is not caller and not t.done()]
         for t in cancelled:
             t.cancel()
+        if self.answers:
+            self.answers.reset()
         return cancelled
+
+    def _confirming(self):
+        return bool(getattr(self.s, "asking", None)) and (
+            self.answers is not None or self.backend.name.startswith(("gemini-live:", "gemini-duplex:"))
+        )
 
     def feed_audio(self, pcm: bytes) -> None:
         """Client mic PCM16 24 kHz. Never blocks the receive loop."""
+        if self.answers:
+            self.answers.feed(pcm)
+        # A missing local recognizer makes approval click-only. Audio during
+        # a Gemini confirmation stays local in either case.
+        if self._confirming():
+            pcm = bytes(len(pcm))
         try:
             self.audio_q.put_nowait(pcm)
         except asyncio.QueueFull:
@@ -657,13 +708,15 @@ class LiveAgent:
             self.agent_text += ev.text
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
         elif ev.kind == "audio_out":
-            if self.speak and not self.heard_stop:
+            if self.speak and not self.heard_stop and not self._confirming():
                 now = s.clock.now()
                 starts = max(now, self.playing_until)
                 self.playing_until = starts + len(ev.audio) / 2 / OUT_RATE
                 self.gate.echo.played(ev.audio, starts)
                 await s.emit_media(3, ev.audio)
         elif ev.kind == "activity":
+            if self._confirming():
+                return
             self.metrics.speech_events.append((s.clock.now(), ev.active))
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
@@ -671,6 +724,7 @@ class LiveAgent:
                 self.user_text = ""
                 self._new_words = True
                 self._words.clear()
+                self._sentence_done.clear()
                 if self.duplex:
                     self.heard_stop = False
                     await self._barge_in()
@@ -695,6 +749,13 @@ class LiveAgent:
     def _note_said(self, text: str, final: bool) -> None:
         if not text.strip():
             return
+        if self._new_words:
+            self._sentence += 1
+            self._last_click = self._last_batch = None
+        if final:
+            self._sentence_done.set()
+        else:
+            self._sentence_done.clear()
         if self.said and not self._new_words:
             self.said.pop()  # the same sentence, further along
         self.said = [*self.said, (self.s.clock.now(), text.strip())][-SAID_KEPT:]
@@ -799,10 +860,8 @@ class LiveAgent:
         )
         # The brain console (brain.log) shows each Live tool call and how it
         # ended (public #1359): never its arguments, which can hold typed text.
-        # An error can quote the line (`type "..." (denied: ...)`): quoted text is left out.
-        err = re.sub(r'"[^"]*"', '"..."', str(result.get("error", "")))[:160]
-        outcome = "ok" if result.get("ok", True) else f"error: {err}"
-        print(f"live tool {ev.name}: {outcome} ({round((done - t0) * 1000)} ms)", flush=True)
+        name = ev.name if handler else "unknown"
+        print(f"live tool {name}: {_log_outcome(result)} ({round((done - t0) * 1000)} ms)", flush=True)
         await self._reply(ev, result)
 
     async def _reply(self, ev: LiveEvent, result: dict) -> None:
@@ -821,6 +880,12 @@ class LiveAgent:
         return key
 
     async def tool_find(self, target: str = "") -> dict:
+        if self.answers and self.answers.blocked:
+            return {"ok": False, "error": "Wait for a new request. Do not retry."}
+        if not await self._chrome_request_ready() or self._profile_handled == self._sentence:
+            return {"ok": True, "found": False, "note": "Wait for a new request. Do not retry."}
+        if chrome_profiles.is_menu_target(target) or self._profile_request() is not None:
+            return {"ok": True, "found": False, "note": chrome_profiles.HINT + " Use act with the shortcut."}
         f = await self.resolver.find(target, wait_s=0.6)
         if f is None:
             return {"ok": True, "found": False, "target": target}
@@ -861,6 +926,8 @@ class LiveAgent:
                 parts.append(resolved[pos : m.start()])
                 desc = m.group(1) or m.group(2)
                 if desc:
+                    if chrome_profiles.is_menu_target(desc) and verb in POINTER:
+                        return None, chrome_profiles.HINT
                     f = await self.resolver.find(desc, field=True) if typed_next else await self.resolver.find(desc)
                     if f is None:
                         return None, f"could not find {desc!r} on screen"
@@ -878,6 +945,11 @@ class LiveAgent:
         if isinstance(p, Rejected):
             return None, f"bad line {line!r}: {p.reason}"
         if p is None:
+            if verb == "click":
+                return (
+                    None,
+                    'Invalid click. Use click @"visible label" or find the target and use its ref, e.g. click @t1.',
+                )
             return None, f"not a command: {line!r}"
         if p.verb in POINTER:
             pts = (
@@ -892,6 +964,69 @@ class LiveAgent:
                 if not near:
                     return None, f'{line!r}: use @"description" or a find ref, not raw coordinates'
         return resolved, None
+
+    async def _chrome_request_ready(self):
+        """A tool can arrive in the middle of 'switch the Chrome pro...file'.
+        Don't resolve an account or start a planner task on that fragment."""
+        if not getattr(self.s, "state", None) or not chrome_profiles.in_chrome(self.s):
+            return True
+        if not self._sentence_done.is_set() and (
+            not self._words.is_set()
+            or self.s.profile_question
+            or (self.said and re.search(r"\b(?:switch|change|chrome|profiles?)\b", self.said[-1][1], re.I))
+        ):
+            try:
+                async with asyncio.timeout(SAID_WAIT_S):
+                    await self._sentence_done.wait()
+            except TimeoutError:
+                return False
+        return not (self.said and chrome_profiles.incomplete(self.said[-1][1]))
+
+    def _profile_request(self):
+        """Only the latest user sentence can supply a name. Never infer one
+        from a toolbar label, previous request or the model's tool arguments."""
+        if not getattr(self, "said", None):
+            return None
+        when, text = self.said[-1]
+        if self.s.clock.now() - when > SAID_FOR_S:
+            return None
+        state = getattr(self.s, "state", {})
+        app = getattr(self.s, "target_app", None) or state.get("frontmost_app")
+        intent = instant.match(text, app=app, platform=getattr(self.s, "platform", None))
+        if intent and intent.kind == "chrome_profile":
+            return intent
+        if not intent and (name := chrome_profiles.answer(self.s, text)):
+            return instant.Intent("chrome_profile", text=name)
+        return None
+
+    async def _profile_act(self, intent):
+        done = []
+        sentence = self._sentence
+        self._profile_handled = sentence
+
+        async def run(line, step):
+            if self.closed or self._sentence != sentence or self.heard_stop or (self.answers and self.answers.blocked):
+                done.append("stopped: request changed")
+                return False
+            out = await self.s.live_act([line], profile_step=step)
+            status = out[-1] if out else "no result"
+            done.append(status)
+            self.last_act_t = self.s.clock.now()
+            if act_denied(status):
+                self.denials += 1
+            return not act_failed(status)
+
+        question = await chrome_profiles.switch(self.s, intent.text, run, followup=not intent.keys)
+        if question:
+            await self.s.emit("say", text=question)
+            return {
+                "ok": True,
+                "done": done,
+                "note": question + " Stop and wait for the user. No profile was switched.",
+            }
+        if done and act_failed(done[-1]):
+            return {"ok": False, "done": done, "error": done[-1]}
+        return {"ok": True, "done": done, "note": "Check the new Chrome window before reporting success. Do not retry."}
 
     async def tool_act(self, lines: list[str] | str = ()) -> dict:
         if isinstance(lines, str):
@@ -909,7 +1044,16 @@ class LiveAgent:
         async with self.act_lock:
             if self.denials != denials:
                 return {"ok": False, "done": done, "error": QUEUED_AFTER_DENY}
-            if self._again(batch):
+            if self.answers and self.answers.blocked:
+                return {"ok": False, "done": done, "error": "Step finished. Wait for a new request. Do not retry."}
+            if self.closed:
+                return {"ok": False, "done": done, "error": "stopped: Live is off"}
+            if not await self._chrome_request_ready():
+                return {"ok": False, "done": done, "error": "Request incomplete. Wait for the user to finish."}
+            if self._profile_handled == self._sentence:
+                return {"ok": False, "done": done, "error": "Profile step already sent. Wait for a new request."}
+            profile = self._profile_request()
+            if profile is None and self._again(batch):
                 return {"ok": True, "done": done, "note": ALREADY_RAN}
             self._last_batch, heard = None, self._heard
             # One turn for the whole batch: a typed request, an instant
@@ -922,7 +1066,13 @@ class LiveAgent:
                         "done": done,
                         "error": "busy: another action is running (task stop to cancel it)",
                     }
+                if profile is not None:
+                    return await self._profile_act(profile)
+                if getattr(self.s, "profile_question", None):
+                    self.s.profile_question = None
                 for i, line in enumerate(batch):
+                    if self.answers and self.answers.blocked:
+                        return {"ok": False, "done": done, "error": "Remaining steps skipped. Wait for a new request."}
                     if self.closed:
                         return {"ok": False, "done": done, "error": "stopped: Live is off"}
                     then = _VERB.match(batch[i + 1]) if i + 1 < len(batch) else None
@@ -933,6 +1083,26 @@ class LiveAgent:
                         resolved, err = await self._resolve_line(line)
                     if err:
                         return {"ok": False, "done": done, "error": err}
+                    # Different descriptions and find refs can resolve to the
+                    # same control. A renamed retry on an unchanged view is
+                    # still the same click, even if the earlier batch stopped.
+                    click = parse_line(resolved) if i == 0 else None
+                    if isinstance(click, Command) and click.verb in ("click", "double"):
+                        key = (
+                            click.args["x"],
+                            click.args["y"],
+                            click.args.get("button"),
+                            self._heard,
+                            self.s.ring.changes,
+                        )
+                        if (
+                            self._last_click
+                            and self._last_click[0] == key
+                            and self.s.clock.now() - self._last_click[1] < REPEAT_S
+                        ):
+                            return {"ok": True, "done": done, "note": ALREADY_RAN}
+                    else:
+                        key = None
                     out = await self.s.live_act([resolved])
                     status = out[-1] if out else "no result"
                     done.append(status)
@@ -941,6 +1111,8 @@ class LiveAgent:
                         if act_denied(status):
                             self.denials += 1
                         return {"ok": False, "done": done, "error": status}
+                    if key is not None:
+                        self._last_click = key, self.last_act_t
             self._last_batch = (batch, heard)
         return {"ok": True, "done": done}
 
@@ -1008,6 +1180,14 @@ class LiveAgent:
     async def tool_task(self, op: str = "status", text: str = "") -> dict:
         s = self.s
         if op == "delegate":
+            if self.answers and self.answers.blocked:
+                return {"ok": False, "error": "Wait for a new request. Do not retry."}
+            if not await self._chrome_request_ready():
+                return {"ok": False, "error": "Request incomplete. Wait for the user to finish."}
+            if self._profile_handled == self._sentence or (
+                self._profile_request() is not None and chrome_profiles.in_chrome(s)
+            ):
+                return await self.tool_act(["press " + "+".join(chrome_profiles.shortcut(s.platform))])
             if not text.strip():
                 return {"ok": False, "error": "delegate needs text"}
             try:

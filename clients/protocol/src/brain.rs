@@ -190,6 +190,9 @@ pub struct ClientState {
     /// While the client reads a reply aloud with the hands-free microphone open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaking: Option<bool>,
+    /// Screen settling for the next task. Absent for normal pacing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_pace: Option<String>,
     /// One scroll by the user's own hand in Drive, "up" or "down": a hint, never a request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_scroll: Option<String>,
@@ -262,6 +265,8 @@ pub struct AxElement {
     /// of the app ("menu", "popover", "sheet" or "dialog"); listed first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chrome_profile: Option<String>,
     pub x: i64,
     pub y: i64,
     pub w: i64,

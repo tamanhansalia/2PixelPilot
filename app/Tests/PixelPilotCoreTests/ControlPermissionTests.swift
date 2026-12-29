@@ -59,7 +59,8 @@ import Testing
         let app = "2PixelPilot Dev", tmp = "/private/tmp/x/app/build/2PixelPilot Dev.app", inApps = "/Applications/2PixelPilot Dev.app"
         #expect(AppPlace(path: inApps, found: [inApps]) == .applications)
         #expect(AppPlace(path: inApps, found: []) == .applications)  // just installed: macOS may still be reading it
-        #expect(AppPlace(path: "/Users/a/2PixelPilot/app/build/2PixelPilot.app", found: ["/Users/a/2PixelPilot/app/build/2PixelPilot.app"]) == .elsewhere)
+        let project = "/Projects/2PixelPilot/app/build/2PixelPilot.app"
+        #expect(AppPlace(path: project, found: [project]) == .elsewhere)
         #expect(AppPlace(path: tmp, found: []) == .hidden)
         #expect(ControlPermission.notListed(app: app, place: .hidden, menu: false).contains("Move 2PixelPilot Dev to Applications"))
         #expect(ControlPermission.notListed(app: app, place: .applications, menu: false)

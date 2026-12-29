@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import replace
 from io import BytesIO
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.events import sync_held
@@ -147,14 +147,25 @@ def selection_changed(frame, latest):
     if frame.jpeg == latest.jpeg:
         return False
 
-    def sample(f):
+    def sample(f, size):
         with Image.open(BytesIO(f.jpeg)) as im:
-            im.draft("L", (160, 100))
-            return im.convert("L").resize((160, 100), Image.Resampling.BOX)
+            im.draft("L", size)
+            return im.convert("L").resize(size, Image.Resampling.BOX)
 
     try:
-        changed = ImageChops.difference(sample(frame), sample(latest)).histogram()
-        return sum(changed[16:]) >= 48
+        coarse = (160, 100)
+        changed = ImageChops.difference(sample(frame, coarse), sample(latest, coarse)).histogram()
+        if sum(changed[16:]) >= 48:
+            return True
+        # A checkbox can change only a handful of coarse samples. Look for
+        # a compact patch of strong contrast without counting a thin caret
+        # or JPEG noise. Never enlarge smaller frames in this second pass.
+        if not sum(changed[16:]):
+            return False
+        size = (min(frame.width, 320), min(frame.height, 200))
+        diff = ImageChops.difference(sample(frame, size), sample(latest, size))
+        strong = diff.point(lambda level: 255 if level >= 72 else 0)
+        return strong.filter(ImageFilter.MinFilter(3)).getbbox() is not None
     except (OSError, ValueError):
         return True
 
@@ -252,6 +263,7 @@ class WireGate(SafetyGate):
     asked_cmd = None  # the last command the user was asked about
     confirmation_failure = None
     heard = None  # progress.Heard: what the user told Live, behind the lines it wrote
+    live_trash = False
 
     def searches_in(self, el):
         """Return in a one-line field whose own name starts with "Search"
@@ -372,28 +384,64 @@ class WireGate(SafetyGate):
             elif work.search and action_name(cmd) == "Return":
                 what = "Press Return for search (Focus unverified. Check the search box. Return could send a message.)"
         auto = WireGate.goes_ahead(self, cmd, verdict, what, bool(target or named))
+        agent = getattr(s, "live", None)
+        voice = s.confirmation_voice() if agent is not None else None
+        live = getattr(agent, "answers", None)
+        gemini = getattr(getattr(agent, "backend", None), "name", "").startswith(("gemini-live:", "gemini-duplex:"))
+        if gemini and auto:
+            # Never use the model's tool arguments or transcript as authorization.
+            # Require the Mac's own hit test and a matching recent mic request.
+            if not (
+                live
+                and getattr(self, "live_trash", False)
+                and live.requested_trash()
+                and cmd.verb == "click"
+                and cmd.args.get("count", 1) == 1
+                and cmd.args.get("button", "left") == "left"
+                and not self.held_keys()
+                and named
+                and named.get("role") == "AXButton"
+                and any(n.lower() in {"delete", "move to trash", "trash", "move to bin"} for n in element_names(named))
+                and not NEEDS_YES.search(" ".join(element_names(named)))
+            ):
+                auto = 0
         started = time.monotonic()
-        s.asking = (key, not verdict.force)
+        voice_allowed = not verdict.force and (not gemini or live is not None)
+        s.asking = (key, voice_allowed)
+        s.asking_delete = bool(_DELETE.search(what))
         try:
+            if live:
+                await live.begin()
             approved = await s.request(
                 key,
                 "confirm.request",
-                60,
+                # The client starts its timer on receipt. Allow the reply
+                # and any speech already in progress to finish. A missing
+                # reply still times out without authorizing anything.
+                max(60, auto + 5),
                 confirm_id=key,
                 cmd_id=s.cmd_id,
                 summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
                 countdown_s=60,
-                voice_allowed=not verdict.force,
+                voice_allowed=voice_allowed,
                 # With no answer in this many seconds the client says yes for
                 # the user (ConfirmReply `auto`). Only offered here.
                 **({"auto_s": auto} if auto else {}),
             )
         finally:
             s.asking = None
+            s.asking_delete = False
+            if voice:
+                voice.last_answered = time.monotonic()
+            if live:
+                live.reset()
         by_default = approved == AUTO_YES
         if by_default:
             # A client may only say this to a question that offered it.
             approved = True if auto else None
+        if live and (approved is not True or _DELETE.search(what)):
+            # Don't let a new tool call retry a refused or completed deletion.
+            live.blocked = True
         answer = "approved" if approved is True else "declined" if approved is False else "not answered"
         if by_default and approved is True:
             answer = f"went ahead after {auto:g} s without an answer"
@@ -492,6 +540,8 @@ def scripted(spec: str | None) -> bool:
 
 class WireSink(Executor):
     work = None
+    live_delete_view: int | None = None
+    profile_step = None
 
     def __init__(self, session, scripted=False):
         super().__init__(DryRunBackend(), session.clock)
@@ -523,6 +573,8 @@ class WireSink(Executor):
             return res
         s.validate_mode(s.mode)
         if stale(cmd, frame, s.ring.newest(), s.clock.now()):
+            if self.work and self.work.bulk:
+                log("bulk action held: the pixels at the target changed")
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit("ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200)
@@ -557,6 +609,9 @@ class WireSink(Executor):
             item["confirmed"] = True
         decided = s.clock.now()
         await s.label("Working")
+        if self.profile_step and cmd.verb in MUTATING and not self.releasing():
+            if not await self.profile_step.verify(s, cmd) or not self.profile_step.current(s):
+                return ExecResult(cmd, error="stale_target")
         if self.stopping():
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
@@ -566,11 +621,23 @@ class WireSink(Executor):
             return ExecResult(cmd, error=s.held_message())
         if self.work and self.work.bulk and cmd.verb in MUTATING and not self.releasing():
             if not self.work.current(s):
+                log("bulk action held: app, display or capture context changed")
                 return ExecResult(cmd, error="off_target_app")
             # The app may have changed while the user read the confirmation.
             # Recheck the target after every await, immediately before posting.
             latest = s.ring.newest()
-            if selection_changed(frame, latest) or stale(cmd, frame, latest, s.clock.now(), immediate=True):
+            if (
+                self.live_delete_view is not None
+                and cmd.args.get("confirmed")
+                and s.ring.changes != self.live_delete_view
+            ):
+                log("Live confirmation withdrawn: view changed before dispatch")
+                return ExecResult(cmd, error="stale_target")
+            if selection_changed(frame, latest):
+                log("bulk action held: the selection view changed")
+                return ExecResult(cmd, error="stale_target")
+            if stale(cmd, frame, latest, s.clock.now(), immediate=True):
+                log("bulk action held: the pixels at the target changed")
                 return ExecResult(cmd, error="stale_target")
         s.sent_cmd_id = s.cmd_id
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])

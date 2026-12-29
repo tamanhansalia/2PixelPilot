@@ -205,7 +205,7 @@ Select **ChatGPT plan**, sign in to Codex and enable **Drive**. Under **Settings
 Say **“read the title of this window”** and pause. No wake word is needed. You can still start with **“Pilot”**. Say **“stop”**, use **Stop** or press **Esc twice** to stop the task and close the microphone. Clicking the Dock icon again, or closing the pill (**×** or Esc), stops listening too, and it flies back to the Dock. Leaving Drive or disconnecting also ends listening. Right-click the pill for the mode, Hands-free and History.
 
 - What you say while Drive is working waits its turn and starts by itself when the task ends, against the screen as it is then; nothing to say or press. Up to three requests wait, in the order said. **“Stop”** clears them too, and a task that was stopped (Stop, Esc twice, taking over the mouse or keyboard, a declined question) starts none of them.
-- During a confirmation, answer **“yes”** or **“no”** before the countdown ends. Wait until the question closes before giving another request. Sensitive actions such as payments require a click to approve.
+- When the card shows **Say “yes” or “no”**, say **“yes”**, **“allow”** or **“approve that”** to act now. Say **“no”** or **“cancel”** to skip the step and keep listening. You can also click the buttons. Wait for the card to close before giving another request.
 - The Mac transcribes audio locally. Codex receives submitted requests and the screen context shared for each task. Nearby speech can start a task or answer a question, so turn Hands-free off during calls, video playback or when you leave. Cloud Live is separate.
 
 ### Return to a result after scrolling
@@ -291,9 +291,13 @@ If screen capture cannot start, the overlay says why. Check Screen Recording for
 
 In Drive and Dry-run, moving the mouse or typing can interrupt a request while the model is still planning. Use the confirmation prompt normally when 2PixelPilot asks for approval.
 
-In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown pill with Cancel and Now:
+**Settings > Privacy & Safety > Auto-approve after countdown** controls what silence does. It starts off unless you already set `confirm_auto_s`. A card marked **Continues in** runs the step when the timer ends, including moving selected conversations to Trash. Choose the delay under the toggle. Hover over the card to pause the timer. A card marked **Skips in** needs an explicit answer. Payments and permanent deletions never continue on silence.
 
-The companion shows what 2PixelPilot is doing at a glance. With Settings > General > Follow my cursor when idle off, it waits at the bottom of the main screen instead of beside your pointer:
+In Drive, Hands-free and Gemini Live use an on-device speech model for confirmation replies. Install one under **Settings > Voice**. Gemini Live still receives your ordinary requests. During a confirmation the app handles your answer locally. If no local speech model is available, use the buttons. For a Gemini Live Trash click to continue on silence, the Mac must also recognize a recent request such as “select all and delete it” and identify the matching button. Switching apps, pausing capture or changing the screen can require a fresh approval. If the view changes while you confirm, the click is stopped.
+
+In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown pill.
+
+The companion pointer appears while 2PixelPilot listens, thinks, acts or waits for your answer. It hides when work stops. Guide points stay visible briefly so you can follow them. Turn off Settings > General > Follow my cursor to keep the companion above the Dock while it listens or thinks.
 
 In Background mode, 2PixelPilot checks that Cmd+A selected the entire text field before replacing its contents.
 
@@ -433,6 +437,7 @@ circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the
 |---|---|
 | scroll up / down [N], scroll down a bit | `scroll` at the pointer (push to talk) or the screen centre |
 | next tab, previous tab | `press control+tab`, `press control+shift+tab` |
+| switch Chrome profiles, switch my Chrome profile to Work | In Chrome, opens the profile menu once. Without a name, it asks which profile you want. On Mac, an exact match under **Other Chrome profiles** can be selected. If the app can't verify the menu row, choose it in Chrome. |
 | zoom in, zoom out | `press cmd+=`, `press cmd+-` |
 | press cmd+t, press return | `press ...` |
 | click, double click, right click | at the pointer when you release the talk shortcut (⌃Space by default) |

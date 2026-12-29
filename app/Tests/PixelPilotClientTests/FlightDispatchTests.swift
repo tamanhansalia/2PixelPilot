@@ -162,6 +162,34 @@ import Testing
         }
     }
 
+    @MainActor @Test func allowReleasesThePanelBeforeTheNextFrameAndRunsOnce() async throws {
+        let (s, overlay, _) = try previewing()
+        let card = CGRect(x: 850, y: 550, width: 340, height: 170)
+        OwnWindows.setTakingClicks([card])
+        defer { OwnWindows.setTakingClicks([]) }
+        let m = overlay.model
+        m.injectedReason = { nil }
+        m.clock = { 100 }
+        m.requestConfirm(id: "q", summary: "Move to Trash", countdown: 5, voice: true, auto: true)
+        overlay.yieldAfterApproval()
+        #expect(OwnWindows.snapshot().takingClicks.contains(card))
+        var replies = 0
+        m.onConfirm = { _, ok in if ok { replies += 1 } }
+        m.onConfirmAuto = { _ in replies += 1 }
+        m.clock = { 101 }
+        m.answerConfirm(true, source: .click)
+        var cmd = WireCommand(cmdID: "c1", line: "click 900 500", frameSeq: 1, mode: "dry-run")
+        cmd.confirmed = true
+        var clicks = 0
+        s.events.commandDone = { _, out in clicks += out.planned.filter { $0.kind == .mouseDown }.count }
+        s.queue = [cmd]
+        s.pump()
+        #expect(!OwnWindows.snapshot().takingClicks.contains(card))
+        await waitUntil { clicks == 1 }
+        land(m)
+        #expect(replies == 1 && clicks == 1 && s.executor.postedCount == 0)
+    }
+
     @MainActor @Test func theLineItselfStillFliesAndRipples() async throws {
         let (s, overlay, want) = try previewing()
         let ripples = Ripples(overlay.model)

@@ -342,7 +342,7 @@ public struct ConfirmPill: View {
     static func words(auto: Bool, voice: Bool, hovering: Bool, secs: Int) -> (title: String, time: String, hint: String, allow: String) {
         if auto {
             return ("Going ahead with this step", hovering ? "Paused" : "Continues in \(secs) s",
-                    voice ? "Say “no” to stop it" : "Esc stops it", "Allow now")
+                    voice ? "Say “yes” or “no”" : "Esc stops it", "Allow now")
         }
         return ("Allow this step?", hovering ? "Paused" : "Skips in \(secs) s", voice ? "Say “yes” or “no”" : "Esc cancels", "Allow")
     }

@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
+from .. import chrome_profiles
 from ..capture.ring import FrameRing
 from ..commands import POINTER, Command, parse_line
 from ..elements import ElementStore, ElementTable
@@ -242,6 +243,8 @@ def match_ax(
     """Best AX candidate for a description, with ordinals ("second result").
     `field`: text is typed there next, so of equal matches the text field is
     meant ("Search" is the box, not the button beside it)."""
+    if chrome_profiles.is_menu_target(target):
+        candidates = [c for c in candidates if chrome_profiles.is_button(c)]
     toks = words(target)
     ordinal = next((ORDINALS[t] for t in toks if t in ORDINALS), None)
     roles: set[str] | None = None

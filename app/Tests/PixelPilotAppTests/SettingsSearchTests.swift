@@ -20,6 +20,8 @@ import Testing
     #expect(memory.first?.place == "Privacy & Safety > Memory")
 
     #expect(SettingsSearch.hits("no such setting anywhere") == [])
+    #expect(SettingsSearch.hits("auto-approve")?.first?.pane == .privacy)
+    #expect(SettingsSearch.hits("countdown")?.first?.title == "Auto-approve after countdown")
 }
 
 @Test func everySettingsPageCanBeSearched() {

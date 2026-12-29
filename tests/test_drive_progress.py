@@ -257,9 +257,9 @@ def test_different_rows_under_an_identical_toolbar_invalidate_approval():
     from pixelpilot.server.dispatch import selection_changed, stale
     from pixelpilot.types import Frame
 
-    def page(fill):
+    def page(fill, rect=(30, 100, 620, 220)):
         im = Image.new("RGB", (640, 480), "white")
-        ImageDraw.Draw(im).rectangle((30, 100, 620, 220), fill=fill)
+        ImageDraw.Draw(im).rectangle(rect, fill=fill)
         buf = BytesIO()
         im.save(buf, "JPEG")
         return Frame(buf.getvalue(), 640, 480, 0.0)
@@ -268,6 +268,7 @@ def test_different_rows_under_an_identical_toolbar_invalidate_approval():
     assert not stale(parse_line("click 45 22"), a, b, 4)
     assert selection_changed(a, b)
     assert not selection_changed(a, page("gray"))
+    assert selection_changed(page("white"), page("#2767D8", (60, 300, 77, 317)))
 
 
 def test_a_waiting_request_starts_when_the_task_ends_and_never_cancels_it(monkeypatch):

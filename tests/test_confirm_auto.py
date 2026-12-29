@@ -171,6 +171,21 @@ def asked(verdict, reply, seconds=5.0, work=True):
     return asyncio.run(run())
 
 
+@pytest.mark.parametrize("seconds,timeout", [(0, 60), (5, 60), (60, 65)])
+def test_reply_deadline_leaves_time_after_the_longest_offer(seconds, timeout):
+    s = Session(Config(provider="fake", decider="fake", confirm_auto_s=seconds), ws=object())
+    s.owner, s.mode, s.cmd_id = True, "drive", "c_000000000001"
+    s.label = AsyncMock()
+    s.request = AsyncMock(return_value=None)
+    g = SimpleNamespace(s=s, held=set(), work=SimpleNamespace(needs_yes=False, bulk=False, search=False))
+    cmd = parse_line("click 10 10", width=64, height=40)
+    assert not asyncio.run(WireGate.ask(g, cmd, Verdict("confirm", 'target is button "Archive"')))
+    assert g.confirmation_failure == "Confirmation timed out."
+    assert s.request.await_args.args[2] == timeout
+    assert s.request.await_args.kwargs["countdown_s"] == 60
+    assert s.request.await_args.kwargs.get("auto_s", 0) == seconds
+
+
 def test_the_offer_goes_out_and_the_default_counts_only_where_it_was_offered(capsys):
     named = Verdict("confirm", 'target is button "Delete"')
     approved, sent, _ = asked(named, {"approved": True, "auto": True})

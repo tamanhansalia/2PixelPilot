@@ -1,9 +1,10 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import PixelPilotClient
 
-/// With "Follow my cursor when idle" off the companion does not trail the
+/// With "Follow my cursor" off the companion does not trail the
 /// pointer: it waits in one place, flies out to act, and comes back.
 @MainActor @Suite struct CompanionHomeTests {
     /// `seconds` of 60 Hz frames while the pointer keeps moving.
@@ -17,6 +18,66 @@ import Testing
     }
 
     func near(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1 && abs(a.y - b.y) < 1 }
+
+    @Test func pointerVisibilityFollowsActivityAndRespectsThePreference() {
+        let m = BuddyModel()
+        #expect(!m.showsPointer)
+        for state in BuddyState.allCases {
+            m.set(state: state)
+            #expect(m.showsPointer == [.listening, .thinking, .working, .waiting].contains(state))
+            m.visible = false
+            #expect(!m.showsPointer)
+            m.visible = true
+        }
+        m.set(state: .listening)
+        m.transcript("unfinished")
+        m.set(state: .paused)
+        #expect(!m.showsPointer && m.bubble == nil)
+        _ = run(m, from: BuddyModel.now, seconds: 5)
+        #expect(!m.showsTag && !m.showsPointer)
+        m.set(state: .thinking)
+        #expect(m.showsPointer)
+    }
+
+    @Test func idleOverlayIsTransparentEvenJustAfterAClick() throws {
+        let m = BuddyModel()
+        let size = CGSize(width: 400, height: 240)
+        let tip = CGPoint(x: 180, y: 110)
+        func hasVisiblePixels() throws -> Bool {
+            let view = OverlayRootView(model: m, origin: .zero, size: size)
+            // Render over a fresh, known background, even when the overlay
+            // has no drawing commands. Read a tightly packed row of RGBA.
+            let image = try #require(DrawShots.render(view.background(Color.white), size: size, scale: 1))
+            let rgba = try #require(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let bounds = CGRect(origin: .zero, size: size)
+            rgba.clear(bounds)
+            rgba.draw(image, in: bounds)
+            let pixels = Data(bytes: try #require(rgba.data), count: rgba.bytesPerRow * rgba.height)
+            return pixels.contains { $0 != 255 }
+        }
+        #expect(try !hasVisiblePixels())
+        m.sample(tip: tip, pointer: .zero, state: .working, text: "", ask: false, bubble: nil)
+        #expect(try hasVisiblePixels())
+        m.clickRipple(at: tip)
+        m.endActivity()
+        #expect(try !hasVisiblePixels())
+    }
+
+    @Test func guidePointsOutlastCompletionButNeverAnExplicitStop() {
+        let m = BuddyModel()
+        m.point(to: .zero)
+        m.set(state: .done)
+        #expect(m.showsPointer)
+        m.set(state: .idle)
+        #expect(m.showsPointer)
+        _ = run(m, from: BuddyModel.now, seconds: BuddyModel.guideInkSeconds + 2)
+        #expect(!m.showsPointer)
+        m.point(to: .zero)
+        m.endActivity()
+        #expect(!m.showsPointer && m.holdUntil == nil)
+    }
 
     @Test func aMovingPointerNeverMovesIt() {
         let m = BuddyModel()

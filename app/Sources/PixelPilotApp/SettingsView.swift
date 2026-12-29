@@ -218,11 +218,11 @@ struct SettingsView: View {
             Section {
                 Toggle(isOn: $state.showBuddy) {
                     Text("Show the companion")
-                    Text("The pointer that shows where 2PixelPilot is working.")
+                    Text("The pointer appears while 2PixelPilot is active and hides when it stops.")
                 }
                 Toggle(isOn: $state.followCursor) {
-                    Text("Follow my cursor when idle")
-                    Text("Off: it waits at the bottom of the screen and moves only to show what it is doing.")
+                    Text("Follow my cursor")
+                    Text("While listening or thinking, the companion stays beside your cursor. Turn this off to keep it above the Dock.")
                 }
                 .disabled(!state.showBuddy)
                 Picker("Pointer speed", selection: $state.cursorSpeed) {
@@ -240,7 +240,7 @@ struct SettingsView: View {
                 }
                 Toggle(isOn: $state.drawingsVisible) {
                     Text("Let the model see its drawings")
-                    Text("On: the drawings are in the screenshots, so the model can check where it drew. Private mode never includes them.")
+                    Text("Guide and Dry-run can check the drawings in screenshots. Drive, Background and Private mode always hide them from capture.")
                 }
                 .disabled(!state.drawingOn)
                 Picker(selection: $state.answersStay) {
@@ -640,7 +640,7 @@ struct SettingsView: View {
                 .fixedSize()
             } label: {
                 Text("Speed")
-                Text("Careful waits for the screen to settle after every step.")
+                Text("Careful waits for the screen to settle between steps. Fast checks busy apps more often. Changes apply to the next task.")
             }
             Toggle(isOn: $state.confirmRisky) {
                 Text("Ask before sending, deleting, paying or entering a password")
@@ -652,9 +652,29 @@ struct SettingsView: View {
                     Stepper("Countdown", value: $state.countdown, in: 1...60).labelsHidden()
                 }
             } label: {
-                Text("Countdown")
-                Text("Time to choose Allow. Hands-free waits at least 20 seconds. No answer cancels the step.")
+                Text("Manual approval timeout")
+                Text("A step marked “Skips in” is canceled if you don’t answer. Voice replies get at least 20 seconds.")
             }
+            Toggle(isOn: $state.autoApprove) {
+                Text("Auto-approve after countdown")
+                Text("If you stay silent, steps marked “Continues in” run when the timer ends. This can move selected mail to Trash. Payments and permanent deletion still need approval.")
+            }
+            .disabled(!state.autoStartBrain)
+            if state.autoStartBrain && state.autoApprove {
+                Picker("Auto-approve after", selection: Binding(get: { state.approvalDelay }, set: { state.continueAfter = Int($0) })) {
+                    let delay = state.approvalDelay
+                    if !AppState.continueDelays.map(Double.init).contains(delay) {
+                        Text("\(delay.formatted()) seconds").tag(delay)
+                    }
+                    ForEach(AppState.continueDelays, id: \.self) { seconds in
+                        Text("\(seconds) seconds").tag(Double(seconds))
+                    }
+                }
+            }
+            Text(state.autoStartBrain
+                 ? "In Hands-free or Gemini Live, look for “Say yes or no”. Say “yes”, “allow” or “approve that” to act now. Say “no” or “cancel” to skip. Hover over the card to pause the timer."
+                 : "The connected brain controls automatic approval. Change this setting on the computer running it.")
+                .font(.callout).foregroundStyle(.secondary)
             Toggle(isOn: $state.driveConsent) {
                 Text("Allow Drive mode")
                 Text("Drive uses your real mouse and keyboard.")
@@ -691,7 +711,7 @@ struct SettingsView: View {
                 }
                 Toggle(isOn: $state.letModelSeePixelPilot) {
                     Text("Let the model see 2PixelPilot")
-                    Text("Off: the companion, pills and popover are hidden from screen capture.")
+                    Text("Drive and Background always hide the companion and floating panels from capture so they don’t cover the target.")
                 }
             } header: {
                 Text("What Leaves Your Mac")

@@ -30,10 +30,10 @@ extension PopoverView {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 barMark
-                    .offset(x: stage.markShift)
+                    .scaleEffect(stage.scale)
+                    .offset(x: (stage.markShift + Self.barMarkCenter.x) * stage.scale - Self.barMarkCenter.x)
                 barRowContent
                     .opacity(stage.content)
-                    .scaleEffect(0.96 + 0.04 * stage.content, anchor: .center)
                     .allowsHitTesting(stage.content > 0.9)
             }
             .frame(width: Self.barWidth, height: Self.barRow, alignment: .leading)
@@ -46,11 +46,11 @@ extension PopoverView {
         }
         .frame(width: Self.barWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        // Compact capsule while rising or dismissing, expanding symmetrically to full width.
-        .frame(width: stage.width, alignment: .leading)
+        // Resize the glass around the row. Scaling the native text field
+        // and spinner each frame gives AppKit conflicting size constraints.
+        .frame(width: stage.width * stage.scale, height: stage.cards ? nil : Self.barRow * stage.scale, alignment: .leading)
         .clipShape(Self.barShape)
         .floatingSurface(Self.barShape, material: .regularMaterial)
-        .scaleEffect(stage.scale, anchor: .center)
         .frame(width: Self.barWidth, alignment: .center)
         .padding(Self.barMargin)
         .tint(P.action)

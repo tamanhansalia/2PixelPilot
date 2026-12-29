@@ -48,14 +48,6 @@ final class OverlayPanel: NSPanel {
     }
 }
 
-struct PillFrameKey: PreferenceKey {
-    static var defaultValue: CGRect = .null
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let n = nextValue()
-        if !n.isNull { value = n }
-    }
-}
-
 /// Everything drawn on one screen: ink, trail, ripple, home, buddy, bubble, tag.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
@@ -70,14 +62,13 @@ struct OverlayRootView: View {
     var body: some View {
         let pose = model.pose
         let tip = local(pose.tip)
-        let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
         let tagSize = model.confirm == nil ? LabelPill.size(state: model.state, text: model.labelText) : ConfirmPill.size
         let place = TagPlace.of(tip: tip, size: tagSize, screen: size)
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
+            if model.showsPointer && !pose.trail.isEmpty && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
                     for d in pose.trail {
                         let p = local(d.point)
@@ -87,7 +78,7 @@ struct OverlayRootView: View {
                 }
                 .allowsHitTesting(false)
             }
-            if let r = model.ripple {
+            if model.showsPointer, let r = model.ripple {
                 let k = max(0, (pose.time - r.time) / 0.6)
                 Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
                     .frame(width: 26, height: 26)
@@ -96,7 +87,7 @@ struct OverlayRootView: View {
                     .position(local(r.point))
                     .allowsHitTesting(false)
             }
-            if let home = pose.home, model.visible {
+            if let home = pose.home, model.showsPointer {
                 // Its own place, dashed, while it is away; gone when it is back.
                 let away = hypot(home.x - pose.tip.x, home.y - pose.tip.y)
                 HomeMark()
@@ -104,29 +95,36 @@ struct OverlayRootView: View {
                     .position(x: local(home).x - 3 + 14, y: local(home).y - 3 + 14)
                     .allowsHitTesting(false)
             }
-            if model.visible && onThisScreen {
+            if model.showsPointer && onThisScreen {
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
                           burst: model.burstStart.map { pose.time - $0 })
                     .scaleEffect(pose.scale, anchor: UnitPoint(x: Theme.Buddy.center.x / 28, y: Theme.Buddy.center.y / 28))
                     .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: Theme.Buddy.center.x / 28, y: Theme.Buddy.center.y / 28))
                     .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                     .allowsHitTesting(false)
-                if let b = model.bubble {
-                    let at = Self.bubblePlace(tip: tip, tag: model.showsTag ? place.rect(tagSize) : nil, asking: model.confirm != nil,
-                                              leading: place.leading, screen: size)
-                    let w: CGFloat = 306, h: CGFloat = 190
-                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: at.leading)
-                        .frame(width: w, height: h, alignment: at.corner)
-                        .position(x: at.point.x + (at.leading ? w / 2 : -w / 2), y: at.point.y + (at.top ? h / 2 : -h / 2))
-                        .allowsHitTesting(false)
-                }
+            }
+            if model.visible && onThisScreen, let b = model.bubble, b.style == .say || model.showsPointer {
+                let at = Self.bubblePlace(tip: tip, tag: model.showsTag ? place.rect(tagSize) : nil, asking: model.confirm != nil,
+                                          leading: place.leading, screen: size)
+                let w: CGFloat = 306, h: CGFloat = 190
+                SpeechBubble(bubble: b, time: pose.time, tailOnLeft: at.leading)
+                    .frame(width: w, height: h, alignment: at.corner)
+                    .position(x: at.point.x + (at.leading ? w / 2 : -w / 2), y: at.point.y + (at.top ? h / 2 : -h / 2))
+                    .allowsHitTesting(false)
             }
             if model.showsPill && onThisScreen {
                 // The tag or the question, held by its corner next to the pointer.
                 PillContent(model: model, time: pose.time, corner: place.corner)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                    })
+                    .onGeometryChange(for: CGRect.self) { g in
+                        g.frame(in: .named("overlay")).offsetBy(dx: origin.x, dy: origin.y)
+                    } action: { rect in
+                        model.pillRect = rect
+                    }
+                    .onDisappear {
+                        if let rect = model.pillRect, CGRect(origin: origin, size: size).contains(CGPoint(x: rect.midX, y: rect.midY)) {
+                            model.pillRect = nil
+                        }
+                    }
                     .frame(width: 600, height: Self.pillBox, alignment: place.corner)
                     .position(x: place.point.x + pose.shake + (place.leading ? 300 : -300),
                               y: place.point.y + (place.top ? Self.pillBox / 2 : -Self.pillBox / 2))
@@ -134,9 +132,6 @@ struct OverlayRootView: View {
         }
         .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)
-        .onPreferenceChange(PillFrameKey.self) { r in
-            model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
-        }
         .accessibilityHidden(model.confirm == nil)
     }
 
@@ -298,6 +293,17 @@ public final class OverlayController {
         panels.forEach { $0.orderOut(nil) }
         OwnWindows.setTakingClicks([])
         drawing.hide()
+    }
+
+    /// The pointer can still be over Allow. A confirmed click can arrive
+    /// before the next animation frame resets the full-screen panel.
+    func yieldAfterApproval() {
+        guard model.confirm == nil else { return }
+        OwnWindows.yieldPill()
+        OwnWindows.setTakingClicks([])
+        for panel in panels where !panel.ignoresMouseEvents {
+            panel.ignoresMouseEvents = true
+        }
     }
 
     /// Let the model see 2PixelPilot: include the overlay in screen capture.

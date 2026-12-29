@@ -183,6 +183,28 @@ final class AppState: ObservableObject {
     /// on). Off: 2PixelPilot asks only before quitting an app or closing a window
     /// or tab. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
+    /// nil leaves the local brain's config file in charge. Zero explicitly
+    /// turns off automatic continuation, even if the file enables it.
+    static let continueDelays = [3, 5, 7, 10, 15, 20, 30]
+    var approvalDelay: Double {
+        if let continueAfter { return Double(continueAfter) }
+        return Disclosure.autoApprovalDelay(env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+    }
+    var autoApprove: Bool {
+        get { approvalDelay > 0 }
+        set {
+            let last = defaults.integer(forKey: "lastApprovalDelay")
+            continueAfter = newValue ? (Self.continueDelays.contains(last) ? last : 5) : 0
+        }
+    }
+    @Published var continueAfter: Int? {
+        didSet {
+            guard oldValue != continueAfter else { return }
+            defaults.set(continueAfter, forKey: "continueAfter")
+            if let continueAfter, continueAfter > 0 { defaults.set(continueAfter, forKey: "lastApprovalDelay") }
+            applyBrainSettings()
+        }
+    }
     @Published var countdown: Int {
         didSet {
             let clamped = min(60, max(1, countdown))
@@ -196,8 +218,27 @@ final class AppState: ObservableObject {
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
-    @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
-    @Published var letModelSeePixelPilot: Bool { didSet { defaults.set(letModelSeePixelPilot, forKey: "seePixelPilot") } }
+    @Published var speed: Double {
+        didSet {
+            defaults.set(speed, forKey: "speed")
+            session?.actionPace = actionPace
+        }
+    }
+    var actionPace: ClientState.ActionPace? {
+        switch speed {
+        case 0: return .careful
+        case 1: return .fast
+        default: return nil
+        }
+    }
+    @Published var letModelSeePixelPilot: Bool {
+        didSet {
+            defaults.set(letModelSeePixelPilot, forKey: "seePixelPilot")
+            guard oldValue != letModelSeePixelPilot else { return }
+            if !letModelSeePixelPilot { overlay.setVisibleToCapture(false) }
+            captureChanged(true)
+        }
+    }
     /// Settings > Privacy & Safety: black out password manager windows in every frame (on by default).
     @Published var hidePasswordManagers: Bool {
         didSet {
@@ -589,6 +630,9 @@ final class AppState: ObservableObject {
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 20
         countdown = min(60, max(1, storedCountdown))
+        if let delay = d.object(forKey: "continueAfter") as? Int {
+            continueAfter = Self.continueDelays.contains(delay) ? delay : 0
+        }
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
@@ -660,6 +704,7 @@ final class AppState: ObservableObject {
     var brainArguments: [String] {
         BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
             + ModelList.speedArguments(provider: provider, fast: chatgptFast)
+            + (continueAfter.map { ["--confirm-auto-s", String($0)] } ?? [])
     }
 
     /// What the connected brain says about its speech-to-text
@@ -1166,6 +1211,7 @@ final class AppState: ObservableObject {
                 self.showDisclosure()
                 return
             }
+            s.actionPace = self.actionPace
             self.rememberedTaskIDs.removeAll()
             self.brainMemory = created.memory
             if !self.firstLook { self.sendMemory() }  // before any queued request, so its plan gets it
@@ -1684,7 +1730,7 @@ final class AppState: ObservableObject {
         endAudioCapture()
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
-        overlay.model.set(state: .idle)
+        overlay.model.endActivity()
         leaveLiveMode()
     }
 

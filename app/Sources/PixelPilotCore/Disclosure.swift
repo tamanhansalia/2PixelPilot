@@ -158,6 +158,12 @@ public enum Disclosure {
         return configValue(section: "", key: "decider", configText: configText)
     }
 
+    public static func autoApprovalDelay(env: [String: String], configText: String?) -> Double {
+        let raw = env["PIXELPILOT_CONFIRM_AUTO_S"] ?? configValue(section: "", key: "confirm_auto_s", configText: configText)
+        guard let raw, let seconds = Double(raw), seconds > 0, seconds <= 60 else { return 0 }
+        return max(1, seconds)
+    }
+
     /// One `key = "value"` of the brain's TOML config, in `section` ("" is the
     /// top level); a dotted `section.key` at the top level counts too.
     static func configValue(section wanted: String, key wantedKey: String, configText: String?) -> String? {
