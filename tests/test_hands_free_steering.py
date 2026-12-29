@@ -11,7 +11,7 @@ import pytest
 from pixelpilot.audio import hands_free
 from pixelpilot.providers.fake import FakeProvider
 from pixelpilot.server.session import Session
-from test_hands_free import drive, feed, notices, speaking, utterance  # noqa: F401  (drive is a fixture)
+from test_hands_free import drive, feed, notices, said, speaking, utterance  # noqa: F401  (drive is a fixture)
 from test_hands_free_countdown import gemini_mic, offline  # noqa: F401  (offline is a fixture)
 from test_instant import ack, client, page_moved, send, until
 
@@ -338,6 +338,19 @@ def test_an_answer_said_twice_starts_nothing(drive, words):  # noqa: F811
         await utterance(drive)
         drive.start.assert_not_called()
         assert notices(drive) == []
+        await drive.close()
+
+    asyncio.run(run())
+
+
+def test_dont_and_a_pause_never_becomes_the_opposite(drive):  # noqa: F811
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        hears(drive, "Don't", "Send it.")
+        await utterance(drive)
+        drive.start.assert_not_called()
+        await utterance(drive)
+        assert [t for t, final in said(drive) if final] == ["Don't Send it."]
         await drive.close()
 
     asyncio.run(run())

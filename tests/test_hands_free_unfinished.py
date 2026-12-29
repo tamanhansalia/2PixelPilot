@@ -8,7 +8,7 @@ import pytest
 
 from pixelpilot.audio import hands_free
 from pixelpilot.audio.hands_free import joined, unfinished
-from test_hands_free import drive, utterance  # noqa: F401  (drive is a fixture)
+from test_hands_free import drive, notices, utterance  # noqa: F401  (drive is a fixture)
 
 
 @pytest.fixture
@@ -39,7 +39,11 @@ async def settled(live):
         "I want to search the song and the name is", "Check any comments is", "Okay. Oh here open", "Okay, now open",
         "I want you to open the", "Search for", "I want you to go to", "Play the song called", "Open Chrome and",
         "Send this to my", "Open the video with", "Can you find the email from", "The title of the song is",
-        "Open the folder named", "I want you to",
+        "Open the folder named", "I want you to", "Wait until", "Tell John about", "Open the mail,",
+        # Without its other half it would do the opposite. A full stop does not make these whole: the
+        # model wrote one after "saying" for two of four voices.
+        "Delete everything except", "Close all the tabs except.", "Don't", "Do not", "Send it without.",
+        "Close the window unless.", "Write an email to John saying.",
     ],
 )  # fmt: skip
 def test_a_request_cut_short_is_unfinished(text):
@@ -54,6 +58,7 @@ def test_a_request_cut_short_is_unfinished(text):
         # No full stop, but a last word a request does end on.
         "Here it is", "Tell me what this is", "Leave it open", "Is the window open", "Why this is not working",
         "Open YouTube in a new tab", "Search for 4K videos", "Zoom in", "Turn it on", "Log in", "Scroll down",
+        "What is this about", "What is she saying", "Except for that one, close all.", "Turn on do not disturb",
         "Now select all and delete it", "I want you to go to there", "4K videos", "go back", "undo", "press a", "press cmd a", "", "…",
     ],
 )  # fmt: skip
@@ -67,6 +72,8 @@ def test_a_whole_request_never_waits(text):
         ("the name is", "Riptide.", "the name is Riptide."),
         # Words that start nothing by themselves can finish a sentence.
         ("send it to", "me.", "send it to me."),
+        ("Delete everything except", "The invoices.", "Delete everything except The invoices."),
+        ("Write an email to John saying.", "I will be late.", "Write an email to John saying I will be late."),
         ("click on the", "Right.", "click on the Right."),
         # A hesitation, or noise, is not the other half.
         ("search for", "Hmm.", "search for"),
@@ -303,6 +310,21 @@ def test_only_for_english(drive):  # noqa: F811
         await listen(drive, "Mach das Licht an")
         await utterance(drive)
         assert started(drive) == ["Mach das Licht an"]
+        await drive.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "half", ["Delete everything except", "Close all the tabs except.", "Send the mail without", "Don't"]
+)
+def test_a_half_that_means_the_opposite_never_runs_alone(drive, quick, half):  # noqa: F811
+    async def run():
+        live = await listen(drive, half)
+        await utterance(drive)
+        await settled(live)
+        assert started(drive) == [] and not live.partial
+        assert notices(drive) == ([] if half == "Don't" else [hands_free.NO_END])
         await drive.close()
 
     asyncio.run(run())

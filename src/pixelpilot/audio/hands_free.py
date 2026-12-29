@@ -81,8 +81,15 @@ INSTEAD_S = 15.0
 # sentence that was cut short and writes one when it was finished ("Tell me
 # what this is."), so both must hold (`unfinished`).
 _DANGLING = set(
-    "a an the my your our their and or but of for to from with into than because if called named titled".split()
+    "a an the my your our their and or but of for to from with into than because if called named titled until till".split()
 )
+# Cut off here, a request says the opposite of what was meant ("Delete everything except", "Don't"). The speech model
+# writes a full stop after these too ("Write an email to John saying."), so it does not count.
+_REVERSES = {"except", "without", "unless", "dont"}
+_NEVER_LAST = _REVERSES | {"saying"}
+NO_END = "I did not hear the end of that. Please say it again."
+# ... but "what is this about" and "what is she saying" are whole.
+_ABOUT, _ASKS = {"about", "saying"}, {"what", "who", "which", "whom", "all"}
 _IS = {"is", "are", "was"}  # ... but "here it is" and "what this is" end on these
 _IS_AFTER = set("i it this that he she we you there they these those what who where which".split())
 # "Okay, now open" and nothing after it. "Leave it open" is a whole request.
@@ -153,26 +160,38 @@ def command(text: str) -> str:
     return text
 
 
+def reverses(text: str) -> bool:
+    """Does it end on a word whose missing half would turn the request around?"""
+    said = _words(clean_transcript(text))
+    return bool(said) and (said[-1] in _REVERSES or said[-2:] == ["do", "not"])
+
+
 def unfinished(text: str) -> bool:
     """Was this request cut off by a pause, so its other half is still to come?
 
-    Only when the speech model wrote no full stop and the last word is one a
-    request cannot end on. Everything else is a whole request and starts at
-    once, as before: a wrong yes here costs REST_MS, a wrong no nothing new."""
+    Only when the last word is one a request cannot end on, and the speech
+    model wrote no full stop (or the word never ends one). Everything else is
+    a whole request and starts at once, as before: a wrong yes here costs
+    REST_MS, a wrong no nothing new."""
     text = clean_transcript(text)
     if chrome_profiles.incomplete(text):
+        return True
+    said = _words(text)
+    last = said[-1] if said else ""
+    if last in _ABOUT and _ASKS & set(said):
+        return False
+    if (last in _NEVER_LAST or reverses(text)) and text[-1] not in "!?":
         return True
     if not text or text[-1] in ".!?…":
         return False
     intent = instant.match(text)
     if intent is not None and intent.kind not in ("open", "type"):
         return False  # "press a"
-    said = _words(text)
     if not said:
         return False
-    if said[-1] in _IS:
+    if last in _IS:
         return len(said) > 1 and said[-2] not in _IS_AFTER
-    return said[-1] in _DANGLING or bool(_NO_OBJECT.search(text))
+    return last in _DANGLING | _ABOUT or text[-1] == "," or bool(_NO_OBJECT.search(text))
 
 
 def joined(before: str, heard: str) -> str:
@@ -188,6 +207,8 @@ def joined(before: str, heard: str) -> str:
         return more
     if chrome_profiles.incomplete(before) and re.match(r"^files?\b", more, re.I):
         return before.rstrip(" .,…-") + more
+    if unfinished(before):
+        before = before.rstrip(" .")  # "Write an email to John saying." went on
     return f"{before} {more}"
 
 
@@ -449,7 +470,8 @@ class HandsFree(VoiceCountdown):
         self.rest = asyncio.get_running_loop().call_later(REST_MS / 1000, self.no_rest)
 
     def no_rest(self):
-        """Nothing more was said: the request goes as it is, as it always did."""
+        """Nothing more was said: the request goes as it is, as it always did
+        (but never "Delete everything except")."""
         self.rest = None
         if not self.partial or not self.active():
             return
@@ -464,6 +486,8 @@ class HandsFree(VoiceCountdown):
         try:
             if steering.bare_no(text) or steering.holds(text):
                 note("nothing followed; there is no request in it")
+            elif reverses(text):
+                await self.notice(NO_END)
             elif self.session.asking:
                 await self.wait(text)  # never lost to a question that came up meanwhile
             else:
@@ -711,6 +735,8 @@ class HandsFree(VoiceCountdown):
                         )
                 elif s.turn_busy() and self.english and steering.holds(text):
                     await self.hold(text)
+                    if unfinished(text):  # "Don't" ... "send it" must not become "send it"
+                        self.partial, self.rests = text, 1
                 elif s.turn_busy() and self.english and not self.partial and steering.bare_no(heard):
                     # "No." and a pause, then "the blue one": one correction.
                     self.partial, self.partial_busy, self.rests = clean_transcript(heard), True, 1
