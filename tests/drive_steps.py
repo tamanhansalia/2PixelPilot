@@ -46,7 +46,7 @@ class Played:
         return [line for line, _ in self.posted]
 
 
-async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line, extra, cfg):
+async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line, extra, table, cfg):
     script = [*(t if t.endswith("\n") else t + "\n" for t in turns), 'done "Finished"\n']
     planner = FakeProvider(script=[*script, 'say "I stopped."\n', 'say "I stopped."\n'], chunk=500)
     planner.name = "chatgpt:test"
@@ -57,8 +57,20 @@ async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line
     config = {"provider": "chatgpt:test", "decider": "local", "confirm_auto_s": auto, **(cfg or {})}
     async with client("drive", **config) as (ws, s):
         s.capabilities |= {"ax.query", "ax.at"}
+        if table is not None:
+            s.target_app = "Safari"
+
+        async def show(color):
+            """The next picture, with the list of its elements in Private mode."""
+            await asyncio.sleep(0.05)
+            seq, size = s.ring.seq + 1, [s.ring.newest().width, s.ring.newest().height]
+            await page_moved(ws, s, color)
+            if table is not None:
+                els = [dict(n=i, **e) for i, e in enumerate(table, 1)]
+                await send(ws, "ax.elements", table=f"t{seq}", frame_seq=seq, frame=size, elements=els)
+
         await send(ws, "client.state", **(state or SAFARI))
-        await page_moved(ws, s, "white")
+        await show("white")
 
         async def answer(d):
             await asyncio.sleep(delay)
@@ -106,7 +118,7 @@ async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line
                         for kind_, values in (on_line(c["line"], r) or ()) if on_line else ():
                             await send(ws, kind_, **values)
                         await send(ws, "computer.command.results", results=[r])
-                        await page_moved(ws, s, COLORS[len(out.posted) % len(COLORS)])
+                        await show(COLORS[len(out.posted) % len(COLORS)])
                 elif kind == "task.updated" and d.get("title") == said and d["state"] in ("done", "stopped"):
                     await s.job
                     out.state, out.detail = d["state"], str(d.get("detail") or d.get("summary") or "")
@@ -116,14 +128,27 @@ async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line
 
 
 def play(
-    monkeypatch, said, turns, at=(), *, reply="yes", auto=0, delay=0.0, state=None, on_line=None, extra=None, **cfg
+    monkeypatch,
+    said,
+    turns,
+    at=(),
+    *,
+    reply="yes",
+    auto=0,
+    delay=0.0,
+    state=None,
+    on_line=None,
+    extra=None,
+    table=None,
+    **cfg,
 ):
     """`turns`: the planner's replies. `at`: what the app finds under a point,
     innermost first (a list, or a function of x and y). `delay`: how long it
-    takes to say so, None for never."""
+    takes to say so, None for never. `table`: the elements the app lists, for
+    Private mode (then it is never asked about a point)."""
     turns = [turns] if isinstance(turns, str) else turns
     chain = at if callable(at) else list(at)
-    return asyncio.run(_play(monkeypatch, said, turns, chain, reply, auto, delay, state, on_line, extra, cfg))
+    return asyncio.run(_play(monkeypatch, said, turns, chain, reply, auto, delay, state, on_line, extra, table, cfg))
 
 
 CLICK = f"click {AT[0]} {AT[1]}"

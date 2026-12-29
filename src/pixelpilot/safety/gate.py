@@ -2837,6 +2837,9 @@ class SafetyGate:
     # brain's own click put focus in, when no element table names it (Drive
     # on the full screen): set by the brain around finalize (Brain._named).
     named_target: dict | None = None
+    # The element of this turn's table a pixel click lands on, for the words
+    # of the question (dispatch.ask). It changes no verdict.
+    hit: dict | None = None
 
     def searches_in(self, el: dict) -> bool:
         """Is Return in this field known to search, although its role is a

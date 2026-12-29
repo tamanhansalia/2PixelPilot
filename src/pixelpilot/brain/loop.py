@@ -1712,8 +1712,10 @@ class Brain:
         It never looks again at a line that must ask (`force`) or was denied.
         A click that would run is looked up too (`_looked`)."""
         self._named_now = None
-        self.gate.named_target = None
+        self.gate.named_target = self.gate.hit = None
         plan = plan or {}
+        if self.elements is not None and cmd.verb in ("click", "double"):
+            self.gate.hit = next(iter(plan.get("targets") or ()), None)
         if v.action == "allow" and self.elements is None and not self.cfg.dry_run:
             return await self._looked(cmd, v, plan)
         if v.action != "confirm" or v.force or self.elements is not None or self.cfg.dry_run:
@@ -2341,7 +2343,7 @@ class Brain:
                 asks = self._secure_focus_asks(cmd, assessed)
                 verdict = await self._finalize(cmd, self._resend_verdict(cmd, asks, sends))
             finally:
-                self.gate.named_target = None
+                self.gate.named_target = self.gate.hit = None
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
             # Name the kind the logs keep for this value (a password, a credential, a payment).

@@ -24,8 +24,12 @@ from ..commands import (
     MAX_ACT_LINES,
     MUTATING,
     Command,
+    command_element,
     describe_command,
+    element_dialog,
+    element_name,
     parse_line,
+    quote,
 )
 from ..elements import _clean_text
 from ..platforms import resolve_platform
@@ -33,7 +37,7 @@ from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
 from ..safety.gate import element_describe, element_names
 from ..tasks.routines import Recording
-from .progress import _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name
+from .progress import _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name, needs_a_yes, task_needs_a_yes
 
 
 def log(line: str) -> None:
@@ -343,7 +347,7 @@ class WireGate(SafetyGate):
             return 0.0
         if field and cmd.verb in ("click", "double"):
             return seconds
-        if NEEDS_YES.search(what) or (not named_it and work.needs_yes):
+        if needs_a_yes(what) or (not named_it and work.needs_yes):
             return 0.0
         return seconds
 
@@ -361,10 +365,13 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        # No table names it, but the client just did (Brain._named), or the
+        # table does and the question is about the request's words: a click
+        # by position on Send read only "click 60 40".
         named = getattr(self, "named_target", None)
-        if named and not target:
-            # No table names it, but the client just did (Brain._named).
-            what = f"{what} ({element_describe(named)})"
+        shown = named or getattr(self, "hit", None)
+        if shown and not target:
+            what = f"{what} ({element_describe(shown)})"
         # Credentials, a signature, a payment or a second send: say which, it
         # asks even with confirmations off.
         if verdict.force and verdict.reason != target:
@@ -377,13 +384,21 @@ class WireGate(SafetyGate):
                 what = (
                     "Review this click before changing multiple items (Check the highlighted target and selected rows.)"
                 )
-                if named:
+                if shown:
                     what = (
-                        f"Review before changing multiple items: {element_describe(named)} (Check the selected rows.)"
+                        f"Review before changing multiple items: {element_describe(shown)} (Check the selected rows.)"
                     )
             elif work.search and action_name(cmd) == "Return":
                 what = "Press Return for search (Focus unverified. Check the search box. Return could send a message.)"
-        auto = WireGate.goes_ahead(self, cmd, verdict, what, bool(target or named))
+        # "Delete" in a dialog that says "This cannot be undone" is for good,
+        # and the card says so. An icon with no name of its own is judged by
+        # the request, like a click nobody could name.
+        dialog = element_dialog(shown or command_element(cmd) or {})
+        for_good = bool(dialog) and task_needs_a_yes(dialog)
+        if for_good and dialog[:20] not in what:
+            what += f" in dialog {quote(dialog[:80])}"
+        named_it = bool(target or (shown and element_name(shown)))
+        auto = 0.0 if for_good else WireGate.goes_ahead(self, cmd, verdict, what, named_it)
         agent = getattr(s, "live", None)
         voice = s.confirmation_voice() if agent is not None else None
         live = getattr(agent, "answers", None)
