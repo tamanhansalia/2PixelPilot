@@ -26,7 +26,6 @@ from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from .. import draw
 from ..commands import (
-    element_role,
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
     MAX_STROKE_POINTS,
@@ -41,6 +40,7 @@ from ..commands import (
     element_name,
     element_names,
     element_describe,
+    element_role,
     element_text,
     parse_line,
     quote,
