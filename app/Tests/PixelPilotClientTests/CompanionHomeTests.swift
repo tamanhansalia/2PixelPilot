@@ -69,14 +69,25 @@ import Testing
         #expect(near(m.pose.tip, CGPoint(x: 300 + rest.width, y: 200 + rest.height)))
     }
 
-    /// Cancel and Now stay on screen: the 600 pt pill and a bubble fit around
-    /// the waiting spot, on a small display and on one left of the main one.
-    @Test func thePillAndBubbleFitAtHome() {
-        for area in [CGRect(x: 0, y: 25, width: 1280, height: 700), CGRect(x: -1920, y: 0, width: 1920, height: 1000)] {
-            let tip = BuddyModel.homeTip(in: area)
-            let c = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
-            #expect(area.contains(CGRect(x: c.x - 300, y: c.y + Theme.Buddy.pillGap - 2, width: 600, height: 34)))
-            #expect(area.contains(CGRect(x: c.x + 16, y: c.y - 70, width: 264, height: 140)))
+    /// The name tag, a question with its buttons and a bubble all fit on the
+    /// screen where it waits, above a Dock of any usual size or none.
+    @Test func theQuestionAndTheBubbleFitAtHome() {
+        for screen in [CGSize(width: 1280, height: 831), CGSize(width: 1920, height: 1080)] {
+            for dock in [CGFloat(0), 60, 100] {
+                let whole = CGRect(origin: .zero, size: screen)
+                let area = CGRect(x: 0, y: 25, width: screen.width, height: screen.height - 25 - dock)
+                let tip = BuddyModel.homeTip(in: area)
+                #expect(area.contains(tip))
+                let bubble = CGSize(width: 306, height: 150)
+                for (size, asking) in [(LabelPill.size(state: .working, text: "Working"), false), (ConfirmPill.size, true)] {
+                    let place = TagPlace.of(tip: tip, size: size, screen: screen)
+                    #expect(whole.contains(place.rect(size)))
+                    let said = OverlayRootView.bubblePlace(tip: tip, tag: place.rect(size), asking: asking,
+                                                           leading: place.leading, screen: screen).rect(bubble)
+                    #expect(whole.contains(said))
+                    #expect(!said.intersects(place.rect(size)))
+                }
+            }
         }
     }
 }
