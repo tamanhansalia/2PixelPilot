@@ -221,6 +221,34 @@ def test_finding_and_picking_what_the_request_names(line, el, looks):
     asyncio.run(go())
 
 
+@pytest.mark.parametrize(
+    "line, el, looks",
+    [
+        ("click 5 5", dict(role="AXTextArea", title="Reply to Maya Chen"), True),
+        ('type "Thanks"', dict(role="AXTextArea", title="Reply to Maya Chen"), True),
+        ('type "Thanks\\nBye"', dict(role="AXTextArea", title="Reply to Maya Chen"), False),
+        ("press return", dict(role="AXTextArea", title="Reply to Maya Chen"), False),
+        ("double 5 5", dict(role="AXTextArea", title="Reply to Maya Chen"), False),
+        ("click 5 5", dict(role="AXButton", title="Reply to Maya Chen"), False),
+        ("click 5 5", dict(role="AXButton", title="Send"), False),
+        ('type "1234"', dict(role="AXTextField", title="One-time code"), False),
+        ('type "1234"', dict(role="AXSecureTextField", title="Password"), False),
+    ],
+)
+def test_filling_in_a_reply_asks_nothing_and_sending_it_does(line, el, looks):
+    async def go():
+        s = session()
+        gate = WireGate(s, None)
+        gate.work = Progress(s, "Reply thanks, see you there and send it")
+        cmd = parse_line(line, width=128, height=96)
+        assert gate.only_looks(cmd, el) is looks
+        # In a request that deletes several things, a field may hold what is deleted.
+        gate.work = Progress(s, "Delete all of these and reply thanks")
+        assert not gate.only_looks(cmd, el)
+
+    asyncio.run(go())
+
+
 def test_shift_on_a_row_only_selects():
     async def go():
         s = session()

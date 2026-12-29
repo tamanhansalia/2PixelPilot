@@ -326,6 +326,8 @@ class WireGate(SafetyGate):
         1,234 conversations") asks as before."""
         work = self.work
         row = bool(el) and el.get("role") in ROW_ROLES
+        if work and not work.bulk and self.fills_in(cmd, el):
+            return True
         if not work or work.needs_yes or self.held_keys() - (AUTO_HELD if row else set()):
             return False
         if cmd.verb == "open":
@@ -354,6 +356,20 @@ class WireGate(SafetyGate):
         if cmd.verb == "type":
             return search and not any(c in cmd.args["text"] for c in "\n\r\t")
         return search and action_name(cmd) == "Return"
+
+    def fills_in(self, cmd, el) -> bool:
+        """A click into a text field, or words typed there, as in "reply
+        thanks and send it". A field called "Reply to Maya" sends nothing;
+        Send and Return still ask. Not a field for a password, a code or a
+        card, and not text with a line break in it, which could send."""
+        if not el or el.get("role") not in TEXT_INPUT_ROLES or el.get("dialog") or self.held_keys():
+            return False
+        if any(SECRET_FIELD.search(n) for n in element_names(el)):
+            return False
+        a = cmd.args
+        if cmd.verb == "click":
+            return a.get("count", 1) == 1 and a.get("button", "left") == "left"
+        return cmd.verb == "type" and not any(c in a["text"] for c in "\n\r\t")
 
     def goes_ahead(self, cmd, verdict, what: str, named_it: bool) -> float:
         """After how many seconds without an answer this question answers
