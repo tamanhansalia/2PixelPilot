@@ -65,6 +65,12 @@ public enum AppNameMatch {
         }
         guard let best = scored.first else { return .none }
         let near = Array(scored.prefix(maxNear).map(\.app))
+        // "Open file" is not Bluetooth File Exchange: a word that is only a
+        // small part of a long name is a guess, unless the app is at hand.
+        let guess = !best.app.familiar && best.score < 0.95 && best.app.names.allSatisfy {
+            query.joined().count * 4 < words($0).joined().count
+        }
+        guard !guess else { return Result(near: near, sure: false) }
         let needed = best.app.familiar ? sureFamiliar : sureOther
         guard best.score >= needed - 0.001 else { return Result(near: near, sure: false) }
         // An app at hand is not held back by one that is not, unless that one

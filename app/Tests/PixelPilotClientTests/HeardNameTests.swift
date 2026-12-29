@@ -37,6 +37,21 @@ import Testing
         #expect(!hit.sure, "\(said) would open \(hit.near.first?.names[0] ?? "")")
     }
 
+    /// "Open file" opened Bluetooth File Exchange.
+    @Test func aSmallPartOfALongNameIsAGuessUnlessItIsAtHand() {
+        #expect(!AppNameMatch.find("file", in: [app("Bluetooth File Exchange")]).sure)
+        #expect(AppNameMatch.find("file", in: [app("Bluetooth File Exchange", atHand: true)]).sure)
+        #expect(AppNameMatch.find("Word", in: [app("Microsoft Word")]).sure)
+        #expect(AppNameMatch.find("settings", in: mac).sure)
+    }
+
+    /// What the brain is told, once per session: plain names, no paths.
+    @Test func theAppsAtHandAreNames() {
+        let names = ApplicationNames.namesAtHand()
+        #expect(names.count <= 80 && Set(names).count == names.count)
+        #expect(names.allSatisfy { !$0.contains("/") && !$0.hasSuffix(".app") && !$0.isEmpty })
+    }
+
     @Test func whatTheUserHasAtHandWins() {
         let two = [app("Meld Studio"), app("OBS Studio", atHand: true)]
         #expect(!AppNameMatch.find("studio", in: two).sure)

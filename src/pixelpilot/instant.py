@@ -126,6 +126,30 @@ def sure_open(said: str, name: str, apps: Iterable[str]) -> bool:
     )
 
 
+# Where the first step of a longer request ends: "Go to Chrome, open my email
+# and ...", "Open Notes and then write ...".
+_NEXT_STEP = re.compile(r"\s*[,;.]\s+(?:and\s+|then\s+)*|\s+(?:and\s+then|and|then)\s+", re.I)
+
+
+def first_open(text: str, *, platform: str | None = None, app: str | None = None, apps: Iterable[str] = ()):
+    """The `open` a longer request starts with, or None. It runs at once and
+    the model gets the rest: planned like any other step, "go to Chrome" took
+    it 3 s, and nothing moved on the screen until then. Only a name that is
+    surely an app, a site or an address, and only the first step: what comes
+    after it depends on the screen."""
+    if not isinstance(text, str) or len(text) > 600 or any(q in text for q in '"“”«»\n'):
+        return None
+    request = _POLITE.sub("", text.strip())
+    if lead := _LEAD_IN.match(request):
+        request = request[lead.end() :]
+    end = _NEXT_STEP.search(request)
+    if end is None or not end.start() or not request[end.end() :].strip(" .!?"):
+        return None
+    said = request[: end.start()]
+    step = match(said, platform=platform, app=app, apps=apps)
+    return step if step and step.kind == "open" and sure_open(said, step.text, apps) else None
+
+
 # "Open Gmail here", "open Notes for me": the last words are not the name.
 # One separator only, as for the other trailing words above.
 _OPEN_TAIL = re.compile(r"\s(?:(?:right\s+)?(?:here|now)|for\s+me)$", re.I)

@@ -112,6 +112,13 @@ enum ApplicationNames {
         return docked.filter(\.isFileURL) + running.compactMap(\.bundleURL)
     }
 
+    /// The names of those apps, as they show under their icons.
+    static func namesAtHand() -> [String] {
+        var seen = Set<String>()
+        let names = atHand().map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+        return Array(names.filter { !$0.isEmpty && $0.count <= 80 && seen.insert($0).inserted }.prefix(80))
+    }
+
     /// The app at `path` when one of its own names is exactly `name`:
     /// how an app outside the usual folders is opened by name.
     static func inCatalog(_ name: String, apps: [AppNameMatch.App]) -> OpenTarget? {

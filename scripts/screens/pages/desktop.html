@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;background:linear-gradient(160deg,#2b5876,#4e4376)}
+  #menubar{height:24px;background:#e9e6e4;display:flex;align-items:center;font-size:13px;color:#111;padding:0 14px;gap:18px}
+  #dock{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);background:rgba(255,255,255,.35);border-radius:18px;padding:8px 14px;display:flex;gap:14px}
+  #dock div{width:48px;height:48px;border-radius:11px;background:#fff;text-align:center;line-height:48px;font-size:11px;color:#222}
+</style>
+</head>
+<body>
+<div id="menubar"><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span></div>
+<div id="dock"><div>Finder</div><div>Chrome</div><div>Notes</div><div>Music</div></div>
+<script>window.simState = () => ({inbox: [], trash: [], archive: [], log: []});</script>
+</body>
+</html>

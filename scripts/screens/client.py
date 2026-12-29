@@ -19,9 +19,10 @@ import struct
 import time
 import uuid
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 
 from pixelpilot.commands import parse_line
+from pixelpilot.draw import ALL_DRAW_VERBS
 
 from .chrome import MODS, H, W, Chrome
 
@@ -192,6 +193,7 @@ class SimClient:
         approve_after_s: float = 0.0,
         absent: bool = False,
         ax: bool = True,
+        front: str = "Google Chrome",
     ):
         self.chrome = chrome
         self.ax = ax  # answer ax.query with the page's controls, as the Mac app does with Accessibility granted
@@ -209,6 +211,8 @@ class SimClient:
         self.last_sent = 0.0
         self.last_cmd = ""
         self.held = 0  # modifier bits held by `hold`
+        self.front = front
+        self.marks: list[tuple] = []  # the drawings on screen: (until, rect, label)
         self.events: list[dict] = []  # everything that happened, with times since the request
         self.asked_t: float | None = None
         self.done = asyncio.Event()
@@ -235,7 +239,7 @@ class SimClient:
         """Send the page as it looks now, when it changed (or `force`: a heartbeat)."""
         async with self._frame_lock:
             captured = self.now()
-            jpeg = await self.chrome.screenshot()
+            jpeg = self.drawn(await self.chrome.screenshot())
             rect = changed_rect(self.last_jpeg, jpeg)
             if not rect and not force:
                 return
@@ -255,19 +259,42 @@ class SimClient:
                 captured=captured,
             )
 
+    def drawn(self, jpeg: bytes) -> bytes:
+        self.marks = [m for m in self.marks if m[0] > time.monotonic()]
+        if not self.marks:
+            return jpeg
+        im = Image.open(io.BytesIO(jpeg)).convert("RGB")
+        pen = ImageDraw.Draw(im)
+        for _, (x1, y1, x2, y2), label in self.marks:
+            pen.rectangle((min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)), outline=(255, 59, 48), width=3)
+            pen.text((min(x1, x2), max(y1, y2) + 4), label, fill=(255, 59, 48))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=70)
+        return out.getvalue()
+
+    async def open(self, what: str) -> None:
+        """From the desktop page: a browser with a new tab, or the mailbox
+        itself. On any other page the one under test is open already."""
+        if self.front != "Finder" and "newtab" not in await self.chrome.js("location.href"):
+            return
+        page = "mail.html?brand=Gmail&host=mail.google.com" if "mail" in what.lower() else "newtab.html"
+        await self.chrome.goto((await self.chrome.js("location.href")).rsplit("/", 1)[0] + "/" + page)
+        self.front = "Google Chrome"
+
     async def state(self) -> None:
-        focus = json.loads(await self.chrome.js(FOCUS_JS))
+        focus = json.loads(await self.chrome.js(FOCUS_JS) or "{}")
         if self.last_cmd:
             focus["after_cmd"] = self.last_cmd
         x, y = self.chrome.pointer
         await self.event(
             "client.state",
             held=[],
-            frontmost_app="Google Chrome",
-            frontmost_bundle="com.google.Chrome",
+            frontmost_app=self.front,
+            frontmost_bundle="com.apple.finder" if self.front == "Finder" else "com.google.Chrome",
             pointer={"x": round(x), "y": round(y)},
             drive_consent=True,
             ax_focus=focus,
+            apps_at_hand=["Finder", "Google Chrome", "Notes", "Music"],
         )
 
     async def capture_loop(self) -> None:
@@ -275,14 +302,17 @@ class SimClient:
         a heartbeat every 2 s. The time a screenshot takes is part of the
         quarter second: added to it, frames came slowly enough that a page
         that never holds still looked still between two of them."""
-        due = time.monotonic()
+        due, missed = time.monotonic(), 0
         while True:
             due = max(due + 0.25, time.monotonic() + 0.02)
             await asyncio.sleep(due - time.monotonic())
             try:
                 await self.frame(force=time.monotonic() - self.last_sent >= 2.0)
+                missed = 0
             except Exception:
-                return
+                missed += 1  # a page that is just loading has no picture for a moment
+                if missed > 8:
+                    return
 
     # -------------------------------------------------------------- commands
     async def run_line(self, line: str) -> tuple[bool, str]:
@@ -314,7 +344,13 @@ class SimClient:
         elif verb == "wait":
             await asyncio.sleep(min(a.get("ms", 0), 10000) / 1000)
         elif verb == "open":
-            pass  # the page under test is already open and in front
+            await self.open(a.get("target") or a.get("name") or line)
+        elif verb == "clear":
+            self.marks = []
+        elif verb in ALL_DRAW_VERBS and "x" in a:
+            # In the frames, as in the Mac app's Drive: a mark stays 6 s and fades.
+            rect = (a["x"], a["y"], a["x"] + a.get("w", 80), a["y"] + a.get("h", 24))
+            self.marks.append((time.monotonic() + 6.8, rect, str(a.get("label") or a.get("text") or "")))
         # Everything else (drawings, say, note, done, copy) changes nothing in the page.
         return True, ""
 
@@ -363,7 +399,7 @@ class SimClient:
             modes=["dry-run", "background", "drive", "guide"],
             mode=mode,
             input_backend="sim",
-            capabilities=["ax.query", "ax.at", "ax.elements", "draw", "memory"],
+            capabilities=["ax.query", "ax.at", "ax.elements", "draw", "draw.visible", "memory"],
             drive_consent=True,
             capture="screen",
             platform="macos",
@@ -409,7 +445,7 @@ class SimClient:
                         else:
                             els = json.loads(await self.chrome.js(AX_JS))
                     self.note("ax", elements=len(els), ms=round((time.monotonic() - t0) * 1000), at=at)
-                    reply = dict(query_id=data["query_id"], app="Google Chrome", elements=els, frame=[W, H])
+                    reply = dict(query_id=data["query_id"], app=self.front, elements=els, frame=[W, H])
                     await self.event("ax.result", **reply, **({"at": at} if at else {}))
                 elif kind == "say":
                     self.note("say", text=data.get("text", ""))

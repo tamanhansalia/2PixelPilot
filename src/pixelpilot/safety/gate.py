@@ -2845,6 +2845,12 @@ class SafetyGate:
         search request (dispatch.WireGate)."""
         return False
 
+    def only_looks(self, cmd: Command, el: dict | None = None) -> bool:
+        """Does this line only go somewhere or look for something, whatever
+        the task's own words say? Never here: the app session knows the
+        request (dispatch.WireGate)."""
+        return False
+
     def ordered_verdict(self, cmd: Command, v: Verdict) -> Verdict:
         # Assessments run concurrently; this runs in command order. A line
         # assessed before earlier holds ran is checked again against the keys

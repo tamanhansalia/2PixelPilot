@@ -1701,7 +1701,7 @@ class Brain:
                 return v
             els = [self._named_focus]
         else:
-            return v
+            return self._only_looks(cmd, v, None) if cmd.verb == "open" else v
         el = els[0]
         context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
         # A checkbox, a radio button or a text field only picks what a later
@@ -1711,8 +1711,18 @@ class Brain:
         picks = cmd.verb in ("click", "type") and el.get("role") in PICK_ROLES and not held
         again = await self.gate.assess(cmd, frame, context, allow_fast=False, picks=picks, **{**plan, "targets": els})
         self.gate.named_target = el
+        again = self._only_looks(cmd, again, el)
         self._log("named_target", line=cmd.verb, role=el.get("role"), first=v.reason[:80], now=again.action)
         return again
+
+    def _only_looks(self, cmd: Command, v: Verdict, el: dict | None) -> Verdict:
+        """A line that asks for one reason only, the offline check's score of
+        the task's words, runs when the gate knows it touches nothing
+        (`only_looks`). A checker that sees the screen keeps its say."""
+        scored = v.reason.startswith("risk ") and v.backend.startswith("local")
+        if v.action == "confirm" and not v.force and scored and self.gate.only_looks(cmd, el):
+            return replace(v, action="allow", reason="")
+        return v
 
     def _secure_focus_asks(self, cmd: Command, v: Verdict) -> Verdict:
         """Space or Return into a password field the client found (it

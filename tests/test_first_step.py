@@ -1,0 +1,193 @@
+"""A request of several steps starts at once and is carried out to the end:
+its first `open` runs before the model has answered, the search inside a
+delete request runs like any search, and only the deletion itself asks.
+
+"Go to Chrome, open email, search for invoice, and after that select all and
+delete those emails" (scripts/screen_suite.py, chrome-mail-search-delete):
+0 of 5 runs passed before, 3 s to the first action and five questions."""
+
+import asyncio
+import time
+
+import pytest
+
+from pixelpilot import instant
+from pixelpilot.commands import parse_line
+from pixelpilot.server.dispatch import WireGate
+from pixelpilot.server.progress import Progress
+from test_bulk_steps import CHROME, drive, picture, planner, show
+from test_instant import client, send
+from test_open_heard import answer
+from test_scroll_context import STATE, event, session
+
+APPS = ("Google Chrome", "Finder", "Notes")
+
+
+@pytest.mark.parametrize(
+    "said, opens",
+    [
+        ("Go to Chrome, open email, and search for invoice", "Google Chrome"),
+        ("Okay, go to Chrome. Then open YouTube", "Google Chrome"),
+        ("I want you to go to Chrome and open YouTube", "Google Chrome"),
+        ("open Notes and then write buy milk", "Notes"),
+        ("open YouTube and search for cats", "YouTube"),
+        ("Open Pixelmator application and make a new image", "Pixelmator"),
+        ("open example.com and scroll down", "https://example.com"),
+        # One step, or a first step that depends on what is on screen.
+        ("Open Chrome", None),
+        ("open Notes and", None),
+        ("open email and search for invoice", None),
+        ("open the first email and delete it", None),
+        ("open settings and turn on dark mode", None),
+        ("go to the second tab and close it", None),
+        ("don't open Chrome and close Notes", None),
+        ("Search for cats and open Chrome", None),
+        ("Type “open Chrome and go” in Notes", None),
+    ],
+)
+def test_the_open_a_longer_request_starts_with(said, opens):
+    got = instant.first_open(said, platform="macos", app="Finder", apps=APPS)
+    assert (got.text if got else None) == opens
+
+
+def run(monkeypatch, said, script, on_line, state=STATE):
+    p = planner(monkeypatch, *script)
+
+    async def go():
+        async with client("drive", provider="chatgpt:test", decider="local") as (ws, s):
+            s.capabilities = set(s.capabilities) | {"draw", "draw.visible"}
+            await send(ws, "client.state", **state)
+            await show(ws, s, picture("white"))
+            return await drive(ws, s, said, on_line)
+
+    return (*asyncio.run(go()), p)
+
+
+FINDER = dict(STATE, frontmost_app="Finder", frontmost_bundle="com.apple.finder", apps_at_hand=["Google Chrome"])
+
+
+def test_it_opens_before_the_model_is_asked_and_goes_on_to_the_end(monkeypatch):
+    def on_line(line):
+        if line == 'open "Google Chrome"':
+            return CHROME, picture("beige")
+        return {"click 10 20": picture("lightblue"), "click 67 25": picture("gray")}.get(line)
+
+    lines, asks, end, p = run(
+        monkeypatch,
+        "Go to Chrome, select all emails and delete them",
+        ["click 10 20\n", "click 67 25\n", 'done "Deleted"\n'],
+        on_line,
+        FINDER,
+    )
+    assert end["state"] == "done", end
+    assert lines[0] == 'open "Google Chrome"' and lines.count('open "Google Chrome"') == 1
+    first = p.calls[0]["messages"][-1].content
+    assert 'already ran just now: open "Google Chrome"' in first and "Do not open it again" in first
+    # Which apps are in the Dock is nobody's business but the brain's.
+    assert "apps_at_hand" not in first
+
+
+def test_a_first_step_that_opens_nothing_leaves_all_of_it_to_the_model(monkeypatch):
+    p = planner(monkeypatch, 'done "Nothing to do"\n')
+
+    async def go():
+        async with client("drive", provider="chatgpt:test", decider="local") as (ws, s):
+            await send(ws, "client.state", **FINDER)
+            await show(ws, s, picture("white"))
+            await send(ws, "input.text.append", text="Open Pixelmator application and make a new image")
+            assert await answer(ws) == 'open "Pixelmator"'
+            assert (await answer(ws, ok=True)).startswith("done")
+            await asyncio.wait_for(s.job, 5)
+
+    asyncio.run(go())
+    assert "already ran" not in p.calls[0]["messages"][-1].content
+
+
+def test_an_app_in_the_dock_is_known_before_it_was_ever_in_front(monkeypatch):
+    lines, _, end, p = run(monkeypatch, "Go to Chrome.", [], lambda line: (CHROME, picture("beige")), FINDER)
+    assert lines == ['open "Google Chrome"'] and end["state"] == "done" and not p.calls
+
+
+def test_the_search_in_a_delete_request_runs_in_one_go(monkeypatch):
+    """Held line by line, it ended as "The search did not run. Please search for invoice"."""
+    lines, _, end, _ = run(
+        monkeypatch,
+        "Search for invoice, then select all and delete those",
+        [
+            'click 30 10\ntype "invoice"\npress return\nclick 10 20\n',
+            "click 10 20\n",
+            "click 67 25\n",
+            'done "Deleted"\n',
+        ],
+        lambda line: {
+            "press return": picture("beige"),
+            "click 10 20": picture("lightblue"),
+            "click 67 25": picture("gray"),
+        }.get(line),
+    )
+    assert end["state"] == "done", end
+    # The selection still waits for the results: once, on the view that shows them.
+    assert [x.split()[0] for x in lines[:4]] == ["click", "type", "press", "click"]
+    assert lines.count("click 10 20") == 1 and lines.count("click 67 25") == 1
+
+
+def test_wiping_its_own_box_takes_no_time(monkeypatch):
+    at = {}
+
+    def on_line(line):
+        at[line.split()[0] + line.split()[1] if " " in line else line] = time.monotonic()
+        return {
+            "click 10 20": picture("lightblue"),
+            'box 60 18 14 14 "Move to trash"': picture("lightblue", box=True),
+            "clear": picture("lightblue"),
+            "click 67 25": picture("gray"),
+        }.get(line)
+
+    _, _, end, _ = run(
+        monkeypatch,
+        "Select all and delete this",
+        ["click 10 20\n", 'box 60 18 14 14 "Move to trash"\nclick 67 25\n', 'done "Moved to Trash"\n'],
+        on_line,
+    )
+    assert end["state"] == "done", end
+    assert at["click67"] - at["clear"] < 2.5  # its answer went unread: 5 s before every delete
+
+
+FIELD = dict(role="AXTextField", title="Search mail")
+
+
+@pytest.mark.parametrize(
+    "line, el, looks",
+    [
+        ('open "Google Chrome"', None, True),
+        ('open "https://mail.google.com"', None, True),
+        ('open "mailto:jo@example.com"', None, False),
+        ("click 5 5", dict(role="AXLink", title="Gmail"), True),
+        ("click 5 5", dict(role="AXLink", title="Select all 1,234 conversations in Inbox"), False),
+        ("click 5 5", dict(role="AXLink", title="Delete forever"), False),
+        ("click 5 5", dict(role="AXLink"), False),
+        ("click 5 5", dict(role="AXButton", title="Gmail"), False),
+        ("double 5 5", dict(role="AXLink", title="Gmail"), False),
+        ("click 5 5", None, False),
+        ('type "invoice"', FIELD, True),
+        ('type "invoice"', dict(role="AXTextField", title="Subject"), False),
+        ("press return", FIELD, True),
+        ("press return", dict(role="AXTextField", title="Message #search"), False),
+        ("press cmd+return", FIELD, False),
+        ("press delete", FIELD, False),
+    ],
+)
+def test_which_steps_of_a_delete_request_only_look(line, el, looks):
+    async def go():
+        s = session()
+        gate = WireGate(s, None)
+        gate.work = Progress(s, "Go to Chrome, search for invoice and delete all of them")
+        assert gate.only_looks(parse_line(line, width=128, height=96), el) is looks
+        # Never in a request that also sends or pays.
+        gate.work = Progress(s, "Search for invoice, send them to Jo and delete all of them")
+        assert not gate.only_looks(parse_line(line, width=128, height=96), el)
+        await event(s, "client.state", held=["cmd"])
+        gate.work = Progress(s, "Search for invoice and delete all of them")
+        assert not gate.only_looks(parse_line(line, width=128, height=96), el)
+
+    asyncio.run(go())

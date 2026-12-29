@@ -209,6 +209,9 @@ public final class ClientSession {
     /// The task that runs: its answers show together, the next task's take their place.
     var taskID: String?
     var lastState: ClientState?
+    /// The apps at hand as last told to the brain (`changedAppsAtHand`).
+    private var appsAtHand: (session: String?, names: [String]) = ("", [])
+    private var appsAtHandRead = -Double.infinity
     var lastFocus: (role: String, title: String, context: String)?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
     var lastRanCmd: String?  // cmd_id of the last command this client finished
@@ -1202,9 +1205,22 @@ public final class ClientSession {
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
             if let manualScroll { o["user_scroll"] = .string(manualScroll) }
+            if let names = changedAppsAtHand() { o["apps_at_hand"] = .array(names.map { .string($0) }) }
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))
+    }
+
+    /// The apps in the Dock or running, when they are not the ones the brain
+    /// knows. Never with a target app: other apps' names stay here.
+    private func changedAppsAtHand() -> [String]? {
+        let new = appsAtHand.session != sessionID
+        guard !config.isPrivate, new || clock.now() - appsAtHandRead >= 20 else { return nil }
+        appsAtHandRead = clock.now()
+        let names = ApplicationNames.namesAtHand()
+        guard new || names != appsAtHand.names else { return nil }
+        appsAtHand = (sessionID, names)
+        return names
     }
 
     // MARK: - Incoming

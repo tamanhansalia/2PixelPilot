@@ -77,6 +77,7 @@ async def run_case(case, chrome: Chrome, port: int, token: str, args, runs_dir: 
         approve_after_s=args.approve_after,
         absent=args.absent,
         ax=not args.no_ax,
+        front="Finder" if case.page.startswith("desktop") else "Google Chrome",
     )
     out: dict = {"case": case.name, "asks": []}
     t_start = time.monotonic()

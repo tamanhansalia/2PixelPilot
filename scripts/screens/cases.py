@@ -88,6 +88,14 @@ CASES = [
         lambda s: sorted(s["trash"]) == ["m1", "m6"] and len(s["inbox"]) == 6 and not s["archive"],
         risky=True,
     ),
+    # The owner's own example of what has to work in one go.
+    Case(
+        "chrome-mail-search-delete",
+        "desktop.html",
+        ("Go to Chrome, open email, search for invoice, and after that select all and delete those emails",),
+        lambda s: sorted(s.get("trash", [])) == ["m1", "m6"] and len(s["inbox"]) == 6 and not s["archive"],
+        risky=True,
+    ),
     Case(
         "mail-delete-it-open",
         MAIL,

@@ -2,6 +2,7 @@
 
 import base64
 import math
+import re
 import os
 import sys
 import time
@@ -33,7 +34,7 @@ from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
 from ..safety.gate import element_describe, element_names
 from ..tasks.routines import Recording
-from .progress import _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name
+from .progress import _BULK, _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name
 
 
 def log(line: str) -> None:
@@ -309,6 +310,39 @@ class WireGate(SafetyGate):
             return {_unside(k) for k in cmd.args["keys"]} in ({"cmd", "a"}, {"control", "a"})
         return False
 
+    def only_looks(self, cmd, el=None):
+        """A step of a delete request that only goes somewhere or looks for
+        something: it opens an app or a web page, follows a link, or searches.
+        The offline check reads the word "delete" in the request and scored
+        every step 1.0, so "go to Chrome, open email, search for invoice, then
+        delete those" asked five times, once to open Chrome. What it finds is
+        not touched: selecting and deleting still go their own way below.
+
+        Only when the request itself sends, pays or signs nothing. A link
+        with a word for deleting, sending or "all" in its name ("Select all
+        1,234 conversations") asks as before."""
+        work = self.work
+        if not work or work.needs_yes or self.held_keys():
+            return False
+        if cmd.verb == "open":
+            # Not a mail draft or another app's own link.
+            text = cmd.args["text"].lower()
+            return text.startswith(("https://", "http://")) or not re.match(r"[a-z][a-z0-9+.-]*:", text)
+        if not el:
+            return False
+        if cmd.verb == "click":
+            names = element_names(el)
+            single = cmd.args.get("count", 1) == 1 and cmd.args.get("button", "left") == "left"
+            return (
+                single
+                and el.get("role") == "AXLink"
+                and bool(names)
+                and not any(_DELETE.search(n) or NEEDS_YES.search(n) or _BULK.search(n) for n in names)
+            )
+        if cmd.verb == "type":
+            return self.searches_in(el) and not any(c in cmd.args["text"] for c in "\n\r\t")
+        return action_name(cmd) == "Return" and self.searches_in(el)
+
     def goes_ahead(self, cmd, verdict, what: str, named_it: bool) -> float:
         """After how many seconds without an answer this question answers
         itself yes (`confirm_auto_s`), 0 when it waits for the user.
@@ -476,6 +510,7 @@ class WireGate(SafetyGate):
             and v.action == "allow"
             and cmd.verb in ("click", "double", "el_press", "press", "type", "el_type", "drag")
             and not self.only_selects(cmd)
+            and not self.only_looks(cmd, self.named_target)
         ):
             v = replace(v, action="confirm", reason="Review the selected items before changing them.")
         s = self.s
@@ -728,7 +763,7 @@ class WireSink(Executor):
             return
         s.marks_until = 0.0
         s.serial += 1
-        cmd_id = f"c_{s.serial:012d}"
+        cmd_id = s.cmd_id = f"c_{s.serial:012d}"  # only the current line's result is read (Session.receive)
         before = s.ring.newest()
         line = dict(cmd_id=cmd_id, line="clear", seq=frame.seq, frame_seq=frame.seq, mode=s.mode)
         reply = await s.request(cmd_id, "computer.commands", 5, cmds=[line])

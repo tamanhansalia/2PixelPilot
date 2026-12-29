@@ -43,7 +43,7 @@ from ..capture.ring import FrameRing
 from .scroll_context import ScrollContext
 from .progress import _DELETE, Progress, RecentWork, scope
 from ..clock import SessionClock
-from ..commands import MAX_TYPE_CHARS, quote
+from ..commands import MAX_TYPE_CHARS, parse_line, quote
 from ..open_links import known_site
 from ..decide import Question, get_decider
 from ..providers import _http, get_provider
@@ -73,6 +73,7 @@ WARM_VENDORS = {"chatgpt", "codex"}
 # modes whose tasks keep one Codex turn open, and how long nothing is primed
 # after a primed turn that no request used (doubling, up to the maximum).
 SEEN_APPS = 24  # how many front apps a session remembers for "go to <app>"
+APPS_AT_HAND = 80  # names of apps in the Dock or running, from the client
 PRIME_MODES = ("drive", "background")
 PRIME_PAUSE_S = 60.0
 PRIME_PAUSE_MAX_S = 600.0
@@ -511,6 +512,9 @@ class Session:
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.marks_until = 0.0  # until when a drawing of this session can be on screen (WireSink.wipe_marks)
         self.seen_apps: dict[str, float] = {}  # apps the client reported in front, oldest first
+        # Apps in the Dock or running, as the client names them. Only to know
+        # that "go to Chrome" means the app: never in a prompt or a log.
+        self.apps_at_hand: tuple[str, ...] = ()
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
         if getattr(cfg, "log_sessions", False):
@@ -1161,6 +1165,9 @@ class Session:
                 # window that is back is not away any more.
                 self.state.pop("frames_held", None)
                 self.state.pop("frames_held_since", None)
+                if (names := d.pop("apps_at_hand", None)) is not None and isinstance(names, list):
+                    named = [n for n in names if isinstance(n, str) and n.strip() and len(n) <= 80 and n.isprintable()]
+                    self.apps_at_hand = tuple(named[:APPS_AT_HAND])
                 self.state.update(d)
                 self.state_t = time.monotonic()
                 front = d.get("frontmost_app")
@@ -1561,7 +1568,7 @@ class Session:
                 now=self.clock.now(),
                 platform=self.platform,
                 app=app,
-                apps=tuple(self.seen_apps),
+                apps=(*self.seen_apps, *self.apps_at_hand),
             )
             if user and intent is None and chrome_profiles.incomplete(text) and chrome_profiles.is_chrome(app):
                 intent = instant.Intent("say", text="Did you mean to switch Chrome profiles?")
@@ -1607,6 +1614,14 @@ class Session:
             b.carry_sends(carry)
         if routine is None:
             self.recall.remind(b, text, user)
+        first = None
+        if user and key is None and provider is None and routine is None and self.opens_first():
+            front = self.state.get("frontmost_app")
+            first = instant.first_open(
+                text, platform=self.platform, app=front, apps=(*self.seen_apps, *self.apps_at_hand)
+            )
+            if first and isinstance(front, str) and instant.app_named(first.text, [front]):
+                first = None  # in front already
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -1617,8 +1632,48 @@ class Session:
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
-        self.job = asyncio.create_task(self.plan(b, t, routine))
+        self.job = asyncio.create_task(self.plan(b, t, routine, first))
         return self.describe(t)
+
+    def opens_first(self):
+        """The first step of a request may run before the model has answered:
+        the owner's app, on the whole screen, with a real model behind it."""
+        return (
+            self.owner
+            and self.mode in ("drive", "background")
+            and not self.target_app
+            and not self.private_capture
+            and not self.scroll_context.steps
+        )
+
+    async def first_step(self, b, t, intent):
+        """Run the `open` a longer request starts with (instant.first_open),
+        through the same gate as an instant command, and tell the planner. A
+        name that opens nothing costs nothing: the planner plans it all."""
+        e = self.brain(model=NoModel())
+        if await e._wait_frames() is not None or (self.ring.newest() or await self.ring.wait_first()) is None:
+            return
+        lines = ["open " + quote(intent.text)]
+        await e.raw(lines, untasked=False)
+        if open_missed(e):
+            e, lines, _ = await self.open_heard(t, intent, e, lines, None)
+        if e.killswitch.stopped:
+            b.killswitch.trigger(e.killswitch.reason or "stopped")
+            return
+        if len(e.timings) < len(lines) or any(
+            m.extra.get("error") or m.extra.get("verdict") == "deny" for m in e.timings
+        ):
+            return
+        name = parse_line(lines[0]).args["text"]
+        if getattr(b, "work", None) is not None:
+            b.work.opened(None if "://" in name else name, self.clock.now())
+        await e._settle()
+        hint = (
+            f"The first step of this request already ran just now: {lines[0]}. Do not open it again. "
+            "Look at the screenshot and carry out the rest."
+        )
+        b.hints.append(hint)
+        b.private_hints.append(hint)
 
     async def tell_memory(self, said, text, key=None):
         """ "Remember ...", "forget ..." or "what do you remember": done here,
@@ -1903,7 +1958,7 @@ class Session:
             await self.label("Listening")
             await self.publish_tasks()
 
-    async def plan(self, b, t, routine=None):
+    async def plan(self, b, t, routine=None, first=None):
         candidate = None
         try:
             await self.publish_tasks()
@@ -1928,6 +1983,8 @@ class Session:
                             and isinstance(b, SessionBrain)
                         ):
                             b.track(Progress(self, t.title))
+                        if first is not None:
+                            await self.first_step(b, t, first)
                         result = await b.run(t.title)
                     else:
                         result = await routines.replay(b, routine)

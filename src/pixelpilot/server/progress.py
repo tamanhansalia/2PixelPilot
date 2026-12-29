@@ -163,6 +163,7 @@ class Progress:
         # may bring this to the front. See `current`.
         self.opening = None
         self.held = 0  # steps in a row held because the view changed (SessionBrain.look_again)
+        self.last = None  # the last input that ran
         rows = s.recent_work.sync(s)
         self.generation = s.recent_work.generation
         self.looks = self.search or self._looks_up(s, task, rows)
@@ -205,9 +206,11 @@ class Progress:
             )
         if self.bulk:
             parts.append(
-                "One action per view. Verify the selected set on the next screenshot before a bulk change. "
+                "Carry the request out step by step to the end. Click a search field, type and press return in "
+                "one reply. Every other step is one action per view: do it, then go on from the next screenshot. "
+                "Verify the selected set there before a bulk change. "
                 "Prefer a recoverable action. Never empty trash. Verify the result before done. "
-                "If the set is unclear or the screen did not change, ask the user with say."
+                "If the set is unclear, ask the user with say."
             )
         self.hint = "\n".join(parts)
 
@@ -250,12 +253,25 @@ class Progress:
         if cmd.verb not in MUTATING:
             return
         self.opening = None
+        self.last = cmd
         self.actions.append(action_name(cmd))
         self.navigation = cmd.verb == "open" or (self.search and action_name(cmd) == "Return")
         self.misses = self.held = 0
         if self.bulk and cmd.verb in _CHANGE and not _only_holds(cmd):
             self.recheck = True
             self.last_image = hash(frame.jpeg)
+
+    def fills_search(self, cmd):
+        """Words typed right after a click, and Return right after those, in
+        a request that searches. Nothing is selected or changed by it (the
+        gate still reads which field it is), so it needs no new view first.
+        Held line by line, "search for invoice, then delete them" ended as
+        "The search did not run. Please search for invoice"."""
+        if not self.search or self.last is None:
+            return False
+        if cmd.verb == "type":
+            return self.last.verb in ("click", "el_press", "el_focus")
+        return action_name(cmd) == "Return" and self.last.verb in ("type", "el_type")
 
     def before(self, cmd, frame):
         if self.navigation and cmd.verb == "wait" and cmd.args["ms"] > 1200 and not self.explicit_wait:
@@ -264,8 +280,18 @@ class Progress:
         if self.bulk and (cmd.verb in _CHANGE or cmd.verb == "done") and not _only_holds(cmd):
             if self.unsent_view == hash(frame.jpeg):
                 return "The interrupted search is still on screen. Ask the user to finish the search first."
-            if self.recheck or self.last_image == hash(frame.jpeg):
-                return "No verified new view yet. Check the selection and filter. If unchanged, ask the user."
+            if self.fills_search(cmd):
+                return None
+            if self.recheck:
+                return (
+                    f"{action_name(cmd)} did not run yet: one action per view here. The step before it ran. Look at the "
+                    "new screenshot and go on from there."
+                )
+            if self.last_image == hash(frame.jpeg):
+                return (
+                    "No verified new view yet: the last step changed nothing on screen. Check the selection and "
+                    "filter, and ask the user if you cannot go on."
+                )
             if cmd.verb == "done" and self.held:
                 return "The last step did not run. Do it on the current view, or ask the user. Do not claim success."
             if cmd.verb == "done" and not self.actions:
