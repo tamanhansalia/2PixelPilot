@@ -670,7 +670,7 @@ class WireSink(Executor):
                 log("bulk action held: the pixels at the target changed")
                 return ExecResult(cmd, error="stale_target")
         s.sent_cmd_id = s.cmd_id
-        was_front = s.state.get("frontmost_app")
+        was_front = s.state.get("frontmost_app") if cmd.verb == "open" else None
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if reply is None:
             # Sent, and the app never answered: it may have run. The planner is
