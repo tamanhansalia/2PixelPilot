@@ -58,7 +58,17 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..elements import SECURE_ROLES, TEXT_KEYS, ElementStore, _clean_text
 from ..types import Frame
-from .dispatch import AUTO_YES, DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, refusal_reason, scripted
+from .dispatch import (
+    AT_QUICK_S,
+    AUTO_YES,
+    DryRunOnly,
+    MissingKey,
+    SessionBrain,
+    WireGate,
+    WireSink,
+    refusal_reason,
+    scripted,
+)
 from . import routines
 from .memory import SessionMemory
 
@@ -1620,6 +1630,8 @@ class Session:
         if not text.strip():
             raise ValueError("empty task")
         if key is None and corrected is None and (listed := queue.split(text)) is not None:
+            if not listed.items:
+                raise ValueError(queue.ALL_CHECKED)
             return await self.start_list(listed, mode, provider, decider, user)
         self.validate_mode(mode or self.mode)
         if mode and mode != self.mode:
@@ -1750,6 +1762,7 @@ class Session:
         ):
             return
         b.ran_first = lines[0]
+        b.executor.opened_app = e.executor.opened_app  # what it types next must reach that app
         self.sent_before = self.sent_cmd_id  # still nothing of its own that more words could change
         name = parse_line(lines[0]).args["text"]
         if getattr(b, "work", None) is not None:
@@ -1839,6 +1852,8 @@ class Session:
             more = queue.TaskList([], keep_going=True)  # the user's say about the list, not a task
         else:
             more = queue.split(text) or queue.TaskList([text.strip()])
+            if not more.items:
+                raise ValueError(queue.ALL_CHECKED)
         if self.list is None:
             if self.list_job is not None and not self.list_job.done():
                 await asyncio.wait([self.list_job])  # the list is reporting its end: start as usual
@@ -2578,7 +2593,7 @@ class Session:
                 detail = {"error": why} if why else {}
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
-    async def elements_at(self, x, y, rows=False):
+    async def elements_at(self, x, y, rows=False, quick=False):
         """What a click at a frame point lands on right now, for a session
         without element tables (Drive on the full screen): [control], or
         [control, the text or image on it] (a button's label). [] when it
@@ -2590,6 +2605,15 @@ class Session:
 
         `rows` (Live): a list row or a table cell is named too, by the text
         the point is on, when that text has words in it.
+
+        `quick` (Brain._looked, a click that runs unless its button says
+        Send or Delete): waits AT_QUICK_S at most, and the first control
+        around the point is named also with a group in between, since here a
+        name can only add a question. A list row or cell is given as well.
+
+        The system's own window on top there (a permission prompt, the shut
+        down dialog; `ax.result` `owner`, a newer Mac app) is described too,
+        with its bundle id as `owner`: the gate refuses or asks by it.
 
         For the safety gate only (Brain._named): it lets a click on a checkbox
         pass and a click on button "Delete" ask, instead of asking at every
@@ -2605,7 +2629,7 @@ class Session:
         if type(x) is not int or type(y) is not int:
             return []
         try:
-            reply = await self.ax_at(x, y)
+            reply = await (self.ax_at(x, y, AT_QUICK_S) if quick else self.ax_at(x, y))
         except Exception:
             return []
         newest = self.ring.newest()
@@ -2635,11 +2659,18 @@ class Session:
 
         if not chain:
             return []
+        owner = _clean_text(reply.get("owner"))
+        if owner:
+            els = [clean(c, b) for c, b in chain if c.get("role") in AT_ROLES][:1] or [clean(*chain[0])]
+            return [{**el, "owner": owner} for el in els]
         e, box = chain[0]
         if e.get("role") in AT_ROLES:
             return [clean(e, box)]
         # The first control around it is what the click acts on...
         at = next((i for i, (c, _) in enumerate(chain) if c.get("role") in AT_ROLES), None)
+        if at is None and quick:
+            # The list row a click selects: a delete key after it deletes that.
+            return [clean(c, b) for c, b in chain if c.get("role") in ("AXRow", "AXCell")][:1]
         if at is None:
             return [row] if rows and (row := self.row_at(chain)) else []
         c, cbox = chain[at]
@@ -2651,7 +2682,7 @@ class Session:
         # ...any other control: only when the point is on its own text or
         # image, with nothing but text or images in between (a group there
         # can act on its own). Those words are checked too (targets).
-        if any(m.get("role") not in AT_LABEL_ROLES for m, _ in chain[:at]):
+        if not quick and any(m.get("role") not in AT_LABEL_ROLES for m, _ in chain[:at]):
             return []
         control, inner = clean(c, cbox), clean(e, box)
         words = inner.get("title") or inner.get("value") or inner.get("label")
@@ -2679,11 +2710,11 @@ class Session:
             el["dialog"] = dialog
         return el
 
-    async def ax_at(self, x, y):
+    async def ax_at(self, x, y, timeout=AT_TIMEOUT_S):
         """The client's answer for one frame point (`ax.query` with `at`), or
         None when it did not answer in time."""
         key = "ax_" + uuid.uuid4().hex
-        return await self.request(key, "ax.query", AT_TIMEOUT_S, query_id=key, at=[x, y])
+        return await self.request(key, "ax.query", timeout, query_id=key, at=[x, y])
 
     async def ax_query(self, timeout=2.0, *, chrome_profiles=False):
         """Actionable elements of the session's target app (only that app when

@@ -40,6 +40,7 @@ from ..commands import (
     element_name,
     element_names,
     element_describe,
+    element_role,
     element_text,
     parse_line,
     quote,
@@ -69,11 +70,15 @@ from ..safety.gate import (
     Verdict,
     _unside,
     always_ask_target,
+    deletes,
     has_line_break,
+    in_list,
     leaves_field_at,
+    pastes,
     presses_focus,
     typed_key,
 )
+from ..safety import named_click
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
@@ -207,6 +212,8 @@ def planner_prompt(space: str, cfg: "BrainConfig", *, pointer: bool, elements: b
 
 
 ROW_ROLES = {"AXRow", "AXCell"}
+# Where a delete key clears a cell, which is not a delete of the row.
+SPREADSHEETS = re.compile(r"\b(?:numbers|excel|sheets|calc)\b", re.I)
 PICK_ROLES = {"AXCheckBox", "AXRadioButton"} | (TEXT_ROLES - {"AXSecureTextField", "password"})
 # What says two looks at a point found the same text field (Brain._field_at).
 # Not its value: the text a task types changes it.
@@ -217,6 +224,13 @@ NAMED_NEAR_PX = 80
 # A client refused a line with `secure_field`: the focus is a password field,
 # or the client could not read it (it fails closed).
 SECURE_FOCUS_REASON = "always asks: credentials: the focused field is a password field, or could not be read"
+
+
+# Why a task stopped when the model kept pressing what is refused.
+PROMPT_WAITS = "macOS is asking for a permission. Answer it yourself, then ask again."
+SYSTEM_REFUSED = (
+    "That would lock, restart or shut down the Mac, or force quit an app. Ask for it by name if you want it."
+)
 
 
 def typed_kind(reason: str | None) -> str:
@@ -243,6 +257,9 @@ def _flagged(cmd: Command, verdict: Verdict) -> Command:
     return replace(cmd, args={**cmd.args, **extra}) if extra else cmd
 
 
+SELECT_KEYS = {"up", "down", "home", "end", "pageup", "pagedown", "shift"}
+
+
 def moves_focus(cmd: Command) -> bool:
     """A line after which keyboard focus may be somewhere else: the client's
     last focus report no longer counts until a newer one arrives."""
@@ -256,6 +273,13 @@ def moves_focus(cmd: Command) -> bool:
     # Every press but plain modifiers: arrows move through a list or a
     # dialog's buttons, Escape closes a sheet, Cmd+N opens a window.
     return v == "press" and not set(a["keys"]) <= MODIFIER_KEYS
+
+
+def keeps_selection(cmd: Command) -> bool:
+    """Keys that stay in a list and only change which rows are selected:
+    Select All, arrows, Page Up and Down, Home and End, also with Shift."""
+    keys = set(cmd.args["keys"]) if cmd.verb == "press" else set()
+    return keys == {"cmd", "a"} or bool(keys) and keys <= SELECT_KEYS
 
 
 def keeps_app(
@@ -955,7 +979,12 @@ class Brain:
         # looked (a later line is named only once the screen is still again).
         self._named_now: tuple[int, list[dict]] | None = None
         self._named_focus: dict | None = None
+        # The text field or list row under that click, or None, once looked up
+        # (`_under_click`).
+        self._click_look: tuple[tuple[int, int], dict | None] | None = None
+        self._planned_row: dict | None = None  # the list row a planned click selected, by this turn's table
         self._clicked_at: tuple[int, int] | None = None  # the last click, while focus is still where it put it
+        self._row_at: tuple[int, int] | None = None  # the same, also while keys only change what is selected
         self._acted_since_look = False
         self._settled_change = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
@@ -1491,6 +1520,8 @@ class Brain:
         focus_key = (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (v == "hold" and a.get("key") in FOCUS_KEYS)
         if v in ("press", "hold", "type", "el_type"):
             self._focus_at[id(cmd)] = self._focused()
+        row = next((f for f in [*self._focused(), self._planned_row] if f and in_list(f)), None)
+        deletes_row = self._deletes_row(row) if v == "press" and deletes(set(a["keys"])) else ""
         if v in ("click", "double") and "x" in a:
             out.append(self._hit(a["x"], a["y"]))
         elif v == "drag":
@@ -1503,10 +1534,11 @@ class Brain:
             out.append(self._hit(*self._pointer_at))
         elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
             out += self._focused()
-        elif v == "type":
+        elif v == "type" or (v == "press" and pastes(set(a["keys"]) | held)):
             # One word typed into a password, sign-in, signature or card
             # field always asks (SafetyGate.always_ask), so that field is
-            # the target even without a space to press anything.
+            # the target even without a space to press anything. Pasting
+            # fills the same field.
             out += [f for f in self._focused() if always_ask_target(f, screen, weak=True)]
         targets = [e for e in out if e]
         blind = ""
@@ -1554,6 +1586,9 @@ class Brain:
                 self._focus = el if el and el.get("role") in TEXT_ROLES and not searched else None
             else:
                 self._focus = None
+        if moves_focus(cmd) and not keeps_selection(cmd):
+            el = a.get("element") if v in ("el_press", "el_focus") else targets[0] if targets and "x" in a else None
+            self._planned_row = el if el and in_list(el) else None
         if v in ("click", "double"):
             hit = targets[0] if targets else None
         elif v in ("move", "scroll") and "x" in a:
@@ -1562,7 +1597,12 @@ class Brain:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
             self._plan_app = None
-        return {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
+        # The user's own request, never screen or planner text: only it can
+        # let a lock, a shut down or an answer to a permission prompt ask
+        # instead of being refused (gate.system_check).
+        self.gate.request = getattr(self, "task", "") or ""
+        plan = {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
+        return {**plan, "deletes": deletes_row} if deletes_row else plan
 
     @property
     def caret(self) -> tuple | None:
@@ -1585,6 +1625,94 @@ class Brain:
         by its text. [] here; the app session asks its client
         (dispatch.SessionBrain)."""
         return []
+
+    async def look(self, x: int, y: int) -> list[dict]:
+        """`locate` for a click that is about to run anyway: at once, and
+        never for long. [] here (dispatch.SessionBrain asks its client)."""
+        return []
+
+    async def _looked(self, cmd: Command, v: Verdict, plan: dict) -> Verdict:
+        """A last look at a line that runs without a question (`_pressed`,
+        `_filled`), in Drive on the full screen."""
+        if plan.get("targets") or self.cfg.guide or getattr(self.gate, "own_command", False):
+            return v
+        a = cmd.args
+        t0 = time.monotonic()
+        if cmd.verb in ("click", "double") and "x" in a and a.get("button", "left") == "left":
+            el, found = await self._pressed(a["x"], a["y"], plan)
+        elif cmd.verb == "type" or (cmd.verb == "press" and pastes(set(a["keys"]) | set(plan.get("held", ())))):
+            el, found = await self._filled()
+        elif cmd.verb == "press" and deletes(set(a["keys"])):
+            el = await self._under_click(self._row_at)
+            why = self._deletes_row(el)
+            found = Verdict("confirm", why) if why else None
+        else:
+            return v
+        ms = round((time.monotonic() - t0) * 1000, 1)
+        self._log("looked", line=cmd.verb, role=el.get("role") if el else None, asks=found is not None, ms=ms)
+        self.gate.named_target = el  # also when it runs: a later question about it names it
+        if found is None:
+            return v
+        return replace(found, risk=v.risk, decision_ms=v.decision_ms, backend=v.backend)
+
+    async def _pressed(self, x: int, y: int, plan: dict) -> tuple[dict | None, Verdict | None]:
+        """A last look at a click that runs without a question, in Drive on
+        the full screen: the request's words said nothing risky ("tell Priya
+        I'm late"), and the button under the point may still say Send, Pay now
+        or Delete. It only ever adds the question (safety.named_click): with no
+        answer, or nothing it knows there, the click runs as it did. Not for a
+        right click, which opens a menu, or a click with a key held, which
+        selects."""
+        if self.gate.held_keys(plan.get("held", ())):
+            return None, None
+        els = await self.look(x, y)
+        if els:
+            # A shut down in the Apple menu, a switch in a privacy pane.
+            click = Command("click", {"x": x, "y": y}, f"click {x} {y}")
+            owner = els[0].get("owner")
+            seen = dict(targets=els, app=owner or plan.get("app"), screen=els)
+            if found := self.gate.system_check(click, **seen) or self.gate.permission_check(click, **seen):
+                return els[0], found
+            if owner:
+                return els[0], None
+        keeps = els and (els[0].get("role") in TEXT_ROLES or in_list(els[0]))
+        self._click_look = ((x, y), els[0]) if keeps else None  # the keys after this click go there
+        wrote = bool(self._typed_since_click.strip())
+        app = "com.apple.finder" if self.frontmost_app() == "Finder" else plan.get("app")
+        return (els[0] if els else None), named_click.check(els, f"Task: {self.task}", wrote, app)
+
+    async def _filled(self) -> tuple[dict | None, Verdict | None]:
+        """The field this task's own last click put the caret in, before text
+        is typed or pasted there: a password, sign-in or card field always
+        asks."""
+        el = await self._under_click(self._clicked_at)
+        why = always_ask_target(el, (), f"Task: {self.task}") if el and el.get("role") in TEXT_ROLES else ""
+        return el, Verdict("confirm", f"always asks: {why}", force=True) if why else None
+
+    async def _under_click(self, at: tuple[int, int] | None) -> dict | None:
+        """The text field or list row this task's own last click landed on
+        (`at`: None once a later line may have moved the focus). Looked up
+        once per click, with the click itself when it can."""
+        if at is None or self._named_focus is not None:
+            return self._named_focus
+        if self._click_look is None or self._click_look[0] != at:
+            els = await self.look(*at)
+            keeps = els and (els[0].get("role") in TEXT_ROLES or in_list(els[0]))
+            self._click_look = (at, els[0] if keeps else None)
+        return self._click_look[1]
+
+    def _deletes_row(self, row: dict | None) -> str:
+        """Why a delete key asks after a click on `row`, or "": it deletes the
+        selected mail, file or note. In a spreadsheet it only clears a cell,
+        and after typing it edits what was typed (a name being changed)."""
+        if (
+            row is None
+            or not in_list(row)
+            or self._typed_since_click
+            or SPREADSHEETS.search(self.frontmost_app() or "")
+        ):
+            return ""
+        return f"target is the selected {element_role(row)}"
 
     async def _locate(self, x: int, y: int, rows: bool = False) -> list[dict]:
         """`locate`, once the screen around the point is still after an
@@ -1680,10 +1808,15 @@ class Brain:
         no later line may have moved focus. Anything it cannot name keeps the first
         verdict: no answer in time, no control there, a screen that changed
         while the client looked or is still changing after an earlier line.
-        It never looks again at a line that must ask (`force`) or was denied."""
+        It never looks again at a line that must ask (`force`) or was denied.
+        A click that would run is looked up too (`_looked`)."""
         self._named_now = None
-        self.gate.named_target = None
+        self.gate.named_target = self.gate.hit = None
         plan = plan or {}
+        if self.elements is not None and cmd.verb in ("click", "double"):
+            self.gate.hit = next(iter(plan.get("targets") or ()), None)
+        if v.action == "allow" and self.elements is None and not self.cfg.dry_run:
+            return await self._looked(cmd, v, plan)
         if v.action != "confirm" or v.force or self.elements is not None or self.cfg.dry_run:
             return v
         if plan.get("targets") or plan.get("blind"):
@@ -1694,14 +1827,20 @@ class Brain:
         )
         if cmd.verb in ("click", "double") and "x" in a:
             els = await self._locate(a["x"], a["y"], rows=True)
-            if els and els[0].get("role") in ROW_ROLES and not self.after_words:
+            if not els:
+                return v
+            if owner := els[0].get("owner"):
+                # The system's own window: a permission prompt, a shut down.
+                seen = dict(targets=els, app=owner, screen=els)
+                found = self.gate.system_check(cmd, **seen) or self.gate.permission_check(cmd, **seen)
+                self.gate.named_target = els[0]
+                return replace(found, risk=v.risk, decision_ms=v.decision_ms, backend=v.backend) if found else v
+            if els[0].get("role") in ROW_ROLES and not self.after_words:
                 # A row names nothing that can be pressed: it only counts as
                 # what a plain click there does, which is to pick or open it.
                 looked = self._only_looks(cmd, v, els[0])
                 self.gate.named_target = els[0] if looked is not v else None
                 return looked
-            if not els:
-                return v
             self._named_now = (id(cmd), els)
         elif cmd.verb == "type" or focus_key:
             if self._named_focus is None and self._clicked_at is not None:
@@ -1731,9 +1870,13 @@ class Brain:
         the task's words, runs when the gate knows it touches nothing
         (`only_looks`). A checker that sees the screen keeps its say."""
         scored = v.reason.startswith("risk ") and v.backend.startswith("local")
-        if v.action == "confirm" and not v.force and scored and self.gate.only_looks(cmd, el):
-            return replace(v, action="allow", reason="")
-        return v
+        if v.action != "confirm" or v.force or not scored or not self.gate.only_looks(cmd, el):
+            return v
+        if el and cmd.verb in ("click", "double"):
+            # What it is called has the last word, as for any click (`_pressed`).
+            if named_click.check([el], f"Task: {self.task}", bool(self._typed_since_click.strip())):
+                return v
+        return replace(v, action="allow", reason="")
 
     def _secure_focus_asks(self, cmd: Command, v: Verdict) -> Verdict:
         """Space or Return into a password field the client found (it
@@ -2325,7 +2468,7 @@ class Brain:
                 asks = self._secure_focus_asks(cmd, assessed)
                 verdict = await self._finalize(cmd, self._resend_verdict(cmd, asks, sends))
             finally:
-                self.gate.named_target = None
+                self.gate.named_target = self.gate.hit = None
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
             # Name the kind the logs keep for this value (a password, a credential, a payment).
@@ -2347,6 +2490,14 @@ class Brain:
                     "through, or say what went wrong."
                 )
                 self._log("resend_refused", line=cmd.verb, turn=self._turn_no)
+            if verdict.reason.startswith("refused: "):
+                # A permission prompt or a shut down nobody asked for
+                # (gate.system_check): nothing ran, and the model is told, so
+                # it can go on or tell the user, instead of ending the task.
+                self.feedback.append(f"{cmd.as_written} did not run. It was {verdict.reason}.")
+                timing.extra["correctable"] = True
+                prompt = "system permission prompt" in verdict.reason
+                timing.extra["stop_reason"] = PROMPT_WAITS if prompt else SYSTEM_REFUSED
             timing.dispatched_t = self.clock.now()
             self._note_element(cmd, f"denied: {verdict.reason}")
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
@@ -2469,6 +2620,8 @@ class Brain:
                 self._named_focus = el if el is not None and el.get("role") in TEXT_ROLES else None
             elif not (text and res.error is None and leaves_field_at(text) < 0 and not has_line_break(text)):
                 self._clicked_at = self._named_focus = None
+            if self._clicked_at is not None or not keeps_selection(cmd):
+                self._row_at = self._clicked_at
         if moves_focus(cmd):
             self._note_focus_moved()
             if res.error is None and not (cmd.verb in ("type", "el_type") and leaves_field_at(cmd.args["text"]) < 0):

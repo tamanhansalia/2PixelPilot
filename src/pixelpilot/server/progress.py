@@ -11,6 +11,8 @@ from collections import deque
 
 from ..brain.loop import same_app
 from ..commands import MUTATING
+from ..decide.local import RISKY_HINGLISH, RISKY_I18N, RISKY_I18N_PLAIN, readings
+from ..safety.named_click import FOR_GOOD
 
 TTL_S = 120
 OPENED_FRONT_S = 10.0  # an app the task opened comes to the front within this long
@@ -20,7 +22,7 @@ _SEARCH = re.compile(r"\b(search(?:ing)?|find|filter|look up|look for)\b", re.I)
 _LOOKS = re.compile(r"\b(play|watch|listen to|show me|look at|google|youtube)\b", re.I)
 ANSWER_WORDS = 12  # an answer to the app's own question is about this long at most
 _BULK = re.compile(r"\b(all|every|everything|these|those|them|selected|selection|results|both)\b", re.I)
-_DELETE = re.compile(r"\b(delete|remove|trash|erase|discard)\b", re.I)
+_DELETE = re.compile(r"\b(delete|remove|trash|erase|discard|to (?:the )?(?:recycle )?bin)\b", re.I)
 # What a step must never do without a yes, however long nobody answers
 # (confirm_auto_s): reach other people, spend money, sign, enter a secret, or
 # remove something for good. Read in the step's own words (the name of what
@@ -32,7 +34,7 @@ NEEDS_YES = re.compile(
     r"sign|signs|signature|agree|accept|confirm and pay|"
     r"password|passcode|pin|log ?in|sign ?in|sign ?up|"
     r"permanent|permanently|forever|for good|erase|format|wipe|reset|uninstall|unsubscribe|deactivate|"
-    r"empty (?:the )?(?:trash|bin)|delete (?:my |the |this )?account|close (?:my |the |this )?account|"
+    r"empty (?:the )?(?:trash|bin)|empties|delete (?:my |the |this )?account|close (?:my |the |this )?account|"
     r"envoyer|envoie|enviar|envía|senden|schicken|payer|pagar|bezahlen|acheter|comprar|kaufen|signer|firmar)\b",
     re.I,
 )
@@ -54,6 +56,50 @@ NEEDS_YES_TASK = re.compile(
     r"envoyer|envoie|enviar|envía|senden|schicken|payer|pagar|bezahlen|acheter|comprar|kaufen|signer|firmar)\b",
     re.I,
 )
+# "Delete everything in the trash": what is deleted there is gone.
+_GONE_TWICE = re.compile(
+    r"\b(?:delete|remove|clear|clean)\b.*\b(?:in|from|out) (?:the |my )?(?:trash|(?:recycle )?bin|junk|spam)\b", re.I
+)
+# Risky words of the offline check in other languages count as a send or a
+# payment, unless they only delete ("हटाओ", "Löschen"): that can be taken back,
+# but not an account.
+_ABROAD_DELETES = re.compile(
+    r"\b(?:elimin|borr|suprim|supprim|effac|retir|l[oö]sch|entfern|apag|exclu|remov|удал|hata|mita)\w*|"
+    r"\b(?:move|send|placer|mettre|d[ée]placer|envoyer|mover|enviar|tirar|mandar|jogar|sposta\w*|metti|getta|verplaats\w*)\b"
+    r"[^.]{0,24}\b(?:trash|bin|corbeille|papelera|cestino|lixo|lixeira|prullenmand|prullenbak)\b|"
+    r"\bcestina\b|\bpapierkorb (?:legen|verschieben|werfen)\b|\b(?:prullenmand|prullenbak) verplaatsen\b|"
+    r"हटा|मिटा|डिलीट|删除|刪除|移除|削除|消去|삭제|지우기|제거|احذف|امسح|حذف|إزالة|ازالة",
+    re.I,
+)
+_ABROAD_ACCOUNT = re.compile(
+    r"\b(?:compte|cuenta|konto|conta|аккаунт|khata|khaata)\b|खाता|账户|帐户|賬戶|アカウント|계정|حساب", re.I
+)
+
+
+def _abroad(text: str) -> bool:
+    for r in readings(text):
+        gone = _ABROAD_DELETES.sub(" ", r)
+        if any(p.search(gone) for p in (RISKY_I18N, RISKY_HINGLISH, RISKY_I18N_PLAIN)):
+            return True
+        if gone != r and _ABROAD_ACCOUNT.search(r):
+            return True
+    return False
+
+
+def needs_a_yes(text: str) -> bool:
+    """A step's own words (the name of what it lands on, its dialog) say it
+    must never answer itself: it reaches people, spends money, signs, takes a
+    secret, or nobody can take it back."""
+    return bool(NEEDS_YES.search(text) or FOR_GOOD.search(text)) or _abroad(text)
+
+
+def task_needs_a_yes(task: str) -> bool:
+    """The same for a request, for a target nobody could name. "Immediately"
+    on a button deletes for good; said by the user it means now."""
+    asked = re.sub(r"\bimmediately\b", " ", task, flags=re.I)
+    return bool(NEEDS_YES_TASK.search(asked) or FOR_GOOD.search(asked) or _GONE_TWICE.search(asked)) or _abroad(asked)
+
+
 _DURATION = re.compile(r"\b(wait|pause|delay|sleep|countdown|seconds?|minutes?|hours?|ms|secs?)\b", re.I)
 # Only unambiguous, individually spelled capital letters. No corrections
 # between similar-sounding letters or substitution inside a literal string.
@@ -171,7 +217,7 @@ class Progress:
         related = any(search for _, search, _ in rows) and not self.search
         self.unsent_view = s.recent_work.unsent_view if related else None
         self.bulk = bool(_DELETE.search(task) and (_BULK.search(task) or related))
-        self.needs_yes = bool(NEEDS_YES_TASK.search(task))  # the task itself sends, pays, signs or removes for good
+        self.needs_yes = task_needs_a_yes(task)  # the task itself sends, pays, signs or removes for good
         parts = []
         if rows:
             parts.append(

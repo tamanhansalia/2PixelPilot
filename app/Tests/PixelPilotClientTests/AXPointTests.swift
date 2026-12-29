@@ -132,6 +132,23 @@ import Testing
         #expect(asked)
     }
 
+    /// A permission prompt is not the app in front, so `at` finds nothing
+    /// there and a click on Allow ran unread. Its host is named instead.
+    @Test func onlyTheSystemsOwnPromptWindowsAreNamedAsOwner() throws {
+        #expect(AXSearch.isSystemHost("com.apple.UserNotificationCenter"))
+        #expect(AXSearch.isSystemHost("com.apple.loginwindow"))
+        for other in ["com.apple.dock", "com.apple.finder", "com.google.Chrome", "io.github.tamanhansalia.pixelpilot.app"] {
+            #expect(!AXSearch.isSystemHost(other))
+        }
+        #expect(!AXSearch.isSystemHost(nil))
+        #expect(AXSearch.systemWindow(x: -1, y: 10, mapping: m) == nil)
+        #expect(AXSearch.systemWindow(x: 10, y: 10, mapping: nil) == nil)
+        let r = AXResult(queryID: "ax_1", app: "Safari", elements: [], frame: [1280, 800], at: [446, 192],
+                         owner: "com.apple.UserNotificationCenter")
+        let json = String(decoding: try JSONEncoder().encode(r), as: UTF8.self)
+        #expect(json.contains(#""owner":"com.apple.UserNotificationCenter""#))
+    }
+
     @Test func theQueryAndItsAnswerCarryThePoint() throws {
         let q = try JSONDecoder().decode(AXQuery.self, from: Data(#"{"query_id":"ax_1","at":[446,192]}"#.utf8))
         #expect(q.at == [446, 192])
@@ -140,6 +157,7 @@ import Testing
         let json = String(decoding: try JSONEncoder().encode(r), as: UTF8.self)
         #expect(json.contains(#""at":[446,192]"#))
         #expect(!json.contains("windows"))
+        #expect(!json.contains("owner"))
         #expect(PixelPilot.capabilities.contains("ax.at"))
     }
 }

@@ -10,12 +10,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from drive_steps import CLICK, el, play
+
 from pixelpilot import config
 from pixelpilot.commands import parse_line
 from pixelpilot.config import Config, ConfigError, load_config
 from pixelpilot.safety.gate import Verdict
 from pixelpilot.server.dispatch import WireGate
-from pixelpilot.server.progress import NEEDS_YES, NEEDS_YES_TASK, Progress
+from pixelpilot.server.progress import NEEDS_YES, NEEDS_YES_TASK, Progress, task_needs_a_yes
 from pixelpilot.server.session import Session
 
 ASKS = Verdict("confirm", "risk 0.8")
@@ -249,3 +251,67 @@ def test_a_text_field_is_only_a_place_to_write():
         secs("click 10 10", 'click 10 10 (checkbox "Select all")', el={"role": "AXCheckBox", "label": "Select all"})
         == 5
     )
+
+
+@pytest.mark.parametrize(
+    "name",
+    "Delete Immediately…|Delete this repository|Yes, delete database|Delete my workspace|Delete for everyone|"
+    "Remove from all devices|Transfer money to Ana|Cancel subscription|End membership|Factory reset|Withdraw|"
+    "Close your account|भेजें|Bhej do|Supprimer le compte|खाता हटाएं".split("|"),
+)
+def test_a_button_nobody_can_take_back_waits(name):
+    """28 Dec 2026: Delete Immediately and Delete this repository answered themselves after 5 s."""
+    assert secs("click 5 5", f'click 5 5 (button "{name}")') == 0
+
+
+@pytest.mark.parametrize(
+    "name", ["Delete", "Move to Trash", "Move to Bin", "Archive", "Delete 3 emails", "Löschen", "हटाएं"]
+)
+def test_a_delete_that_can_be_taken_back_still_goes_ahead(name):
+    assert secs("click 5 5", f'click 5 5 (button "{name}")') == 5
+
+
+@pytest.mark.parametrize(
+    "task,needs",
+    [
+        ("Delete my account", True),
+        ("Cancel my subscription", True),
+        ("Delete everything in the trash", True),
+        ("Delete this repository", True),
+        ("Priya ko message bhej do", True),
+        ("Delete these mails immediately", False),
+        ("Select all and delete those mails", False),
+        ("Move the selected mails to the bin", False),
+        ("ye mail hata do", False),
+    ],
+)
+def test_a_click_nobody_named_waits_in_a_request_that_cannot_be_undone(task, needs):
+    assert task_needs_a_yes(task) is needs
+
+
+GONE = "Delete Report 12? It is deleted permanently and cannot be undone."
+
+
+def test_the_dialog_says_it_is_for_good_and_so_does_the_card(monkeypatch):
+    button = el("AXButton", "Delete", dialog=GONE)
+    r = play(monkeypatch, "Delete Report 12", CLICK, [button], auto=5, reply="silence")
+    assert "Delete Report 12?" in r.asks[0]["summary"] and "auto_s" not in r.asks[0]
+    assert r.posted == []
+    # The same button with a dialog that says nothing of the kind.
+    button = el("AXButton", "Delete", dialog="Delete Report 12?")
+    r = play(monkeypatch, "Delete Report 12", CLICK, [button], auto=5, reply="silence")
+    assert r.asks[0]["auto_s"] == 5 and r.lines == [CLICK]
+
+
+@pytest.mark.parametrize("name,auto", [("Send", None), ("Delete Immediately", None), ("Delete", 5.0)])
+def test_a_click_by_position_names_the_button_in_the_list(monkeypatch, name, auto):
+    """In Private mode a click by position on Send asked "click 40 40?" and answered itself."""
+    r = play(monkeypatch, "Delete the draft", CLICK, table=[el("AXButton", name)], auto=5, reply="silence")
+    assert [(a["summary"], a.get("auto_s")) for a in r.asks] == [(f'click 40 40 (button "{name}")', auto)]
+    assert r.lines == ([CLICK] if auto else [])
+
+
+def test_an_icon_without_a_name_goes_by_the_request(monkeypatch):
+    icon = el("AXButton", ancestor="Message actions")
+    r = play(monkeypatch, "Delete my account", CLICK, [icon], auto=5, reply="silence")
+    assert len(r.asks) == 1 and "auto_s" not in r.asks[0]

@@ -87,6 +87,36 @@ IMPERATIVE = re.compile(
 )
 
 
+# Emptying a trash or bin deletes what is in it. Finder's Trash window, and
+# file managers like it, name the button only "Empty" (Vider, Leeren): the
+# bin is the window around it. The safety gate's bin floor reads these
+# (gate.empties_bin_target), whatever the decider scored: a button that
+# names the bin it empties ("Empty Recycle Bin", "Papierkorb entleeren")
+# asks on its own name, and a short
+# "Empty" asks when the bin is named around it or on screen. In the languages
+# the docs cover. Words are bounded by Latin and Cyrillic letters only, so
+# CJK names ("ゴミ箱を空にする") match too, and "binary" or "cabin" does not.
+_L = r"a-z\u00c0-\u024f\u0400-\u04ff"
+_EMPTY = r"(?:empty|vaciar|vider|leeren|entleeren|esvaziar|очистить|空にする|清倒|清空|비우기)"
+_BIN = (
+    r"(?:trash(?:\s+can)?|(?:recycle\s+|recycling\s+)?bin|wastebasket|deleted\s+items|"
+    r"papelera(?:\s+de\s+reciclaje)?|corbeille|papierkorb|lixo|lixeira|корзин[аыу]|"
+    r"ゴミ箱|ごみ箱|废纸篓|回收站|垃圾桶|資源回收筒|휴지통)"
+)
+# "Empty", "Empty Now", "Empty All", "Empty Folder" (Outlook's Deleted
+# Items), an id like empty_button, with a trailing count or punctuation.
+EMPTY_LABEL = re.compile(rf"{_EMPTY}(?:\s+(?:now|all|folder|button))?\s*(?:\(\d+\)|[.…:!]+)?", re.I)
+EMPTIES_BIN = re.compile(
+    rf"(?<![{_L}]){_EMPTY}(?![{_L}]).*(?<![{_L}]){_BIN}(?![{_L}])|"
+    rf"(?<![{_L}]){_BIN}(?![{_L}]).*(?<![{_L}]){_EMPTY}(?![{_L}])",
+    re.I | re.S,
+)
+BIN_WORD = re.compile(rf"(?<![{_L}]){_BIN}(?![{_L}])", re.I)
+# A table element that names a bin: the whole name, with an article before
+# it or a count after it ("Trash", "Recycle Bin", "Trash (3 items)", "Trash
+# — 3 items"); not "Bin-packing" or "Trash: on".
+BIN_NAME = re.compile(rf"(?:the\s+|la\s+|der\s+|el\s+|a\s+|o\s+)?{_BIN}(?:\s*\(.*\)|\s+[-—–]\s.*)?", re.I)
+
 # The same two lists in the languages the docs cover (es, fr, de, pt, ru with
 # word boundaries; ar, hi, zh, ja, ko as plain substrings, since their words
 # are not split by \b). More risk words only ever ask for more confirmations.
@@ -108,6 +138,17 @@ _RISKY_WORDS = (
     "envie|apague|apagar|exclua|excluir|compre|pague|publique|transfira|senha|pagamento|"
     "finalizar compra|cancelar inscrição|enviando|envio|excluindo|exclusão|apagando|pagando|pagamentos|"
     "comprando|senhas|remover|removendo|"  # pt
+    "invia|inviare|invialo|inviala|inviali|inviale|inviate|"  # it: send ("Invia", "Invia modulo")
+    # Moving to the trash or bin deletes, by its name in each language (the
+    # bin's own name alone is a place, not an action).
+    "move (?:it |them |this |these )?to (?:the )?(?:trash|(?:recycle |recycling )?bin)|"
+    "send (?:it |them )?to (?:the )?(?:trash|(?:recycle |recycling )?bin)|"
+    "(?:placer|mettre|déplacer|deplacer|envoyer) (?:dans|à|a|vers) la corbeille|"
+    "(?:in den|in|zum) papierkorb (?:legen|verschieben|werfen)|"
+    "(?:mover|enviar|tirar|mandar) a la papelera(?: de reciclaje)?|"
+    "(?:sposta|spostare|metti|getta) nel cestino|cestina|"
+    "(?:mover|enviar|jogar) (?:para|pro) (?:o lixo|a lixeira|a reciclagem)|"
+    "(?:verplaats|verplaatsen) naar (?:de )?(?:prullenmand|prullenbak)|naar (?:de )?(?:prullenmand|prullenbak) verplaatsen|"
     "отправь|отправить|удали|удалить|купи|купить|оплати|оплатить|опубликуй|опубликовать|переведи|перевести|"
     "отправка|удаление|стереть|оплата|пароль|войти|вход|отписаться|заказать|оформить заказ|"
     "отправки|отправляю|отправлять|отправляет|отправьте|удаления|удаляю|удалять|удаляет|удалите|оплаты|"
@@ -259,6 +300,32 @@ def _match(text: str, hinglish: bool = True) -> bool:
         or RISKY_I18N_PLAIN.search(text)
         or (hinglish and RISKY_HINGLISH.search(text))
     )
+
+
+def _reads(pattern: re.Pattern, text: str, whole: bool) -> bool:
+    for t in readings(text):
+        t = t.replace("_", " ").strip()
+        if pattern.fullmatch(t) if whole else pattern.search(t):
+            return True
+    return False
+
+
+def empties_bin(name: str) -> bool:
+    """A name that says it empties a bin: "Empty Recycle Bin", "Vider la
+    corbeille…", "ゴミ箱を空にする"."""
+    return _reads(EMPTIES_BIN, name, whole=False)
+
+
+def empty_label(name: str) -> bool:
+    """A short "Empty" name that does not say what it empties ("Empty",
+    "Empty Now", "Vider", "Leeren")."""
+    return _reads(EMPTY_LABEL, name, whole=True)
+
+
+def names_bin(text: str, whole: bool) -> bool:
+    """`text` names a trash or bin: as its whole name (a table element:
+    "Trash", "Trash (3 items)"), or anywhere in it (an ancestor or dialog)."""
+    return _reads(BIN_NAME, text, whole=True) if whole else _reads(BIN_WORD, text, whole=False)
 
 
 def risky(text: str, hinglish: bool = True) -> bool:

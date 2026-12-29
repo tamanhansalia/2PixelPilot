@@ -26,17 +26,22 @@ from ..commands import (
     MAX_ACT_LINES,
     MUTATING,
     Command,
+    command_element,
     describe_command,
+    element_dialog,
+    element_name,
     parse_line,
+    quote,
 )
 from ..decide.local import risky
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
-from ..safety.gate import element_describe, element_names
+from ..safety.gate import element_describe, element_names, has_line_break
 from ..tasks.routines import Recording
 from .progress import _BULK, _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name
+from .progress import needs_a_yes, task_needs_a_yes
 
 
 def log(line: str) -> None:
@@ -204,6 +209,7 @@ def refusal_reason(error, denied=False):
     return {
         "open_not_found": "App or location not found. Check the name or address.",
         "off_target_app": "The selected app is not in front.",
+        "other_app_in_front": "Another app came to the front.",
         "stale_target": "The target changed before the command could run.",
         "no_accessibility": "Accessibility permission is missing.",
         "permission_denied": "Permission denied by the system.",
@@ -250,6 +256,11 @@ class WireGate(SafetyGate):
 
         self.held = session.held
         self.line = session.typed_line
+
+    def target_app(self):
+        """The session's target app: element tables come from it only."""
+        target = getattr(self.s, "target_app", None)
+        return target if isinstance(target, str) else None
 
     def reported_held(self) -> set[str]:
         """Keys the client says are down (client.state `held`), named as the
@@ -417,7 +428,7 @@ class WireGate(SafetyGate):
             return 0.0
         if field and cmd.verb in ("click", "double"):
             return seconds
-        if NEEDS_YES.search(what) or (not named_it and work.needs_yes):
+        if needs_a_yes(what) or (not named_it and work.needs_yes):
             return 0.0
         return seconds
 
@@ -435,10 +446,13 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        # No table names it, but the client just did (Brain._named), or the
+        # table does and the question is about the request's words: a click
+        # by position on Send read only "click 60 40".
         named = getattr(self, "named_target", None)
-        if named and not target:
-            # No table names it, but the client just did (Brain._named).
-            what = f"{what} ({element_describe(named)})"
+        shown = named or getattr(self, "hit", None)
+        if shown and not target:
+            what = f"{what} ({element_describe(shown)})"
         # Credentials, a signature, a payment or a second send: say which, it
         # asks even with confirmations off.
         if verdict.force and verdict.reason != target:
@@ -451,13 +465,21 @@ class WireGate(SafetyGate):
                 what = (
                     "Review this click before changing multiple items (Check the highlighted target and selected rows.)"
                 )
-                if named:
+                if shown:
                     what = (
-                        f"Review before changing multiple items: {element_describe(named)} (Check the selected rows.)"
+                        f"Review before changing multiple items: {element_describe(shown)} (Check the selected rows.)"
                     )
             elif work.search and action_name(cmd) == "Return":
                 what = "Press Return for search (Focus unverified. Check the search box. Return could send a message.)"
-        auto = WireGate.goes_ahead(self, cmd, verdict, what, bool(target or named))
+        # "Delete" in a dialog that says "This cannot be undone" is for good,
+        # and the card says so. An icon with no name of its own is judged by
+        # the request, like a click nobody could name.
+        dialog = element_dialog(shown or command_element(cmd) or {})
+        for_good = bool(dialog) and task_needs_a_yes(dialog)
+        if for_good and dialog[:20] not in what:
+            what += f" in dialog {quote(dialog[:80])}"
+        named_it = bool(target or (shown and element_name(shown)))
+        auto = 0.0 if for_good else WireGate.goes_ahead(self, cmd, verdict, what, named_it)
         agent = getattr(s, "live", None)
         voice = s.confirmation_voice() if agent is not None else None
         live = getattr(agent, "answers", None)
@@ -529,7 +551,7 @@ class WireGate(SafetyGate):
         return approved is True
 
     async def finalize(self, cmd, v):
-        v = self.ordered_verdict(cmd, v)
+        v = self.in_order_verdict(cmd, v)
         # An innocent-looking named checkbox can still widen a bulk selection.
         # This can only raise the normal gate, never reduce a denial or forced approval.
         if (
@@ -647,6 +669,10 @@ class WireSink(Executor):
         # last await before a line is posted.
         self.stopping = lambda: False
         self.releasing = lambda: False
+        # Drive: the app the last `open` brought forward, whether the client
+        # named it, and the app in front before it, until a line that may lead
+        # to another app (`_keys_go_to`). What is typed next is meant for it.
+        self.opened_app: tuple[str, bool, str | None] | None = None
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -706,6 +732,8 @@ class WireSink(Executor):
         if self.profile_step and cmd.verb in MUTATING and not self.releasing():
             if not await self.profile_step.verify(s, cmd) or not self.profile_step.current(s):
                 return ExecResult(cmd, error="stale_target")
+        if (front := await self.keys_elsewhere(cmd)) is not None:
+            return ExecResult(cmd, error=f"other_app_in_front: {front}")
         if self.stopping():
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
@@ -734,6 +762,7 @@ class WireSink(Executor):
                 log("bulk action held: the pixels at the target changed")
                 return ExecResult(cmd, error="stale_target")
         s.sent_cmd_id = s.cmd_id
+        was_front = s.state.get("frontmost_app") if cmd.verb == "open" else None
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if reply is None:
             # Sent, and the app never answered: it may have run. The planner is
@@ -793,12 +822,60 @@ class WireSink(Executor):
         if cmd.verb == "open" and self.work:
             link = result.opened_kind in ("url", "draft") or (result.opened_kind is None and "://" in cmd.args["text"])
             self.work.opened(None if link else result.opened_app or cmd.args["text"], s.clock.now())
+        self._keys_go_to(cmd, result, was_front)
         return result
 
     def marked(self) -> bool:
         """Can a drawing of this session still be on screen and in the frames?"""
         s = self.s
         return s.clock.now() < getattr(s, "marks_until", 0.0) and "draw.visible" in getattr(s, "capabilities", ())
+
+    def _keys_go_to(self, cmd, result, was_front) -> None:
+        """Note the app an `open` brought forward, and forget it at the first
+        line that may lead to another one: anything but typing and plain keys,
+        and Return, which may open what is selected."""
+        if cmd.verb == "open":
+            app = result.opened_app or cmd.args["text"]
+            self.opened_app = (app, bool(result.opened_app), was_front) if result.opened_kind == "app" else None
+        elif cmd.verb == "press" and not set(cmd.args["keys"]) & {"cmd", "control", "option", "return", "enter"}:
+            return
+        elif cmd.verb == "type" and not has_line_break(cmd.args["text"]):
+            return
+        elif cmd.verb in MUTATING:
+            self.opened_app = None
+
+    async def keys_elsewhere(self, cmd) -> str | None:
+        """Drive types into whatever app is in front. After `open "Notes"` that
+        may still be the app before it (Notes is launching), or one that came
+        forward since: then why these keys must not go there, else None.
+
+        Asks the client which app is in front now, waits up to
+        FOCUS_REPORT_LAG_S for the opened one, and refuses once: the planner
+        then looks at the screen, and what it types next goes where it sees
+        the focus (an app that never comes to the front, such as a launcher's
+        panel). No answer, or an app nobody can tell apart from the opened
+        one: the keys go out as before."""
+        s = self.s
+        pressed = set(cmd.args["keys"]) if cmd.verb == "press" else set()
+        if "cmd" in pressed and pressed & {"tab", "space"}:
+            return None  # the switcher and Spotlight are the Mac's own, whatever is in front
+        keys = pressed or cmd.verb == "type" or (cmd.verb == "hold" and cmd.args.get("key") != "mouse")
+        if not keys or self.opened_app is None or s.mode != "drive" or s.target_app or "ax.at" not in s.capabilities:
+            return None
+        opened, named, before = self.opened_app
+        until = time.monotonic() + FOCUS_REPORT_LAG_S
+        while True:
+            reply = await s.ax_at(-1, -1, AT_QUICK_S)  # no element there: only the app is asked
+            front = reply.get("app") if isinstance(reply, dict) else None
+            if not isinstance(front, str) or not front or _names_app(opened, front) or not (named or front == before):
+                return None
+            if time.monotonic() >= until or self.stopping():
+                break
+            await asyncio.sleep(0.05)
+        self.opened_app = None
+        front, opened = _clean_text(front)[:80], _clean_text(opened)[:80]
+        log("keys held: another app is in front of the one just opened")
+        return f"{front} is in front, not {opened}, so these keys would have gone to {front}"
 
     async def wipe_marks(self, frame) -> None:
         """Take 2PixelPilot's own marks off the screen before a check that
@@ -832,6 +909,12 @@ MARKS_S = 7.0
 MARKS_GONE_S = 1.0
 
 
+# How long a line that runs anyway without an answer waits for one
+# (`Session.ax_at`): no ordinary click or key may wait longer than this for an
+# app that does not answer.
+AT_QUICK_S = 0.1
+
+
 def near_names(observed) -> tuple[tuple[str, ...], bool]:
     """The client's `observed` for an `open` that found nothing: `near`, up
     to three app names, one per line, and `near_sure`. Names from the
@@ -852,6 +935,8 @@ def near_names(observed) -> tuple[tuple[str, ...], bool]:
 OPEN_KINDS = frozenset({"app", "folder", "url", "draft"})
 
 RECOVERY_HINTS = {
+    "other_app_in_front": "look at the screen. Write open for the app you need, or do the line again if the "
+    "right window has the focus.",
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
     "open_not_found": "no app or folder has that name on this computer. Use the exact app name, or do the job "
@@ -883,6 +968,12 @@ MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
+def _names_app(opened: str, front: str) -> bool:
+    """`front` is the app `opened` names, loosely: "Chrome" is "Google Chrome"."""
+    a, b = (_clean_text(n).casefold().removesuffix(".app").strip() for n in (opened, front))
+    return bool(a and b) and (a in b or b in a)
+
+
 def _cmd_serial(cmd_id) -> int:
     """c_000000000012 -> 12; 0 for anything else (no command run yet)."""
     if isinstance(cmd_id, str) and cmd_id.startswith("c_") and cmd_id[2:].isdigit() and len(cmd_id) <= 24:
@@ -891,8 +982,9 @@ def _cmd_serial(cmd_id) -> int:
 
 
 # In Drive too: a name nobody has opened nothing and touched nothing, and the
-# planner that wrote it can read the names that sound like it.
-DRIVE_RECOVERS = {"open_not_found"}
+# planner that wrote it can read the names that sound like it. Keys held back
+# because another app is in front were never sent.
+DRIVE_RECOVERS = {"open_not_found", "other_app_in_front"}
 
 
 def recoverable(error, mode):
@@ -983,6 +1075,9 @@ class SessionBrain(Brain):
     async def locate(self, x, y, rows=False):
         s = self.executor.s
         return await (s.elements_at(x, y, rows=True) if rows or self.after_words else s.elements_at(x, y))
+
+    async def look(self, x, y):
+        return await self.executor.s.elements_at(x, y, quick=True)
 
     recording: Recording | None = None
     _recoveries = 0
@@ -1459,7 +1554,7 @@ class SessionBrain(Brain):
         self._planned_held = set(self.gate.held)
         # No task text stands behind these lines (gate.assess, `untasked`);
         # cleared when the batch ends.
-        self.gate.untasked = untasked
+        self.gate.untasked, self.gate.own_command = untasked, not untasked
         with self.acting():
             try:
                 for i, cmd in enumerate(commands, 1):
@@ -1487,7 +1582,7 @@ class SessionBrain(Brain):
                 # MCP act, Live act and Insert end here, and the caller then goes
                 # back to Listening: never leave the mouse button down.
                 await self._let_go_bounded("direct commands ended")
-                self.gate.untasked = False
+                self.gate.untasked = self.gate.own_command = False
         return self.confirmed
 
     async def _release_after_stalled_move(self):

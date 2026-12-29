@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+import drive_steps
 from pixelpilot import instant
 from pixelpilot.commands import parse_line
 from pixelpilot.server.dispatch import WireGate
@@ -281,6 +282,23 @@ def test_filling_in_a_reply_asks_nothing_and_sending_it_does(line, el, looks):
         assert not gate.only_looks(cmd, el)
 
     asyncio.run(go())
+
+
+@pytest.mark.parametrize(
+    "said, at, asks",
+    [
+        ("On this page I want to see the passwords page in settings", ("AXLink", "Payments"), 0),
+        ("Go to Chrome, open email and delete all from Stripe", ("AXLink", "Gmail"), 0),
+        ("Go to Chrome, open email and delete all from Stripe", ("AXLink", "Delete account"), 1),
+        ("Delete the invoice", ("AXLink", "Buy now"), 1),
+        ("Delete the invoice", ("AXButton", "Delete"), 1),
+    ],
+)
+def test_the_name_under_the_point_has_the_last_word(monkeypatch, said, at, asks):
+    """A step that only looks runs in a request with a risky word, unless what
+    it lands on is called something that cannot be taken back."""
+    r = drive_steps.play(monkeypatch, said, drive_steps.CLICK, [drive_steps.el(*at)])
+    assert (len(r.asks), r.refused) == (asks, [])
 
 
 def test_shift_on_a_row_only_selects():

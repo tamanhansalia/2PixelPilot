@@ -1149,6 +1149,11 @@ async def _run_async(args, cfg: Config) -> int:
         if not task_text:
             out("nothing to do: pass --text or --voice/--voice-file")
             return 2
+        if not listed.items:
+            out(queue.ALL_CHECKED)
+            return 2
+        if listed.checked:
+            out(f"already checked, not run: {'; '.join(listed.checked)}")
         n = len(listed.items)
         if n > 1:
             out(

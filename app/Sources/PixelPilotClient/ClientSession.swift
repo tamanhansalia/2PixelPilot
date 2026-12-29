@@ -982,11 +982,14 @@ public final class ClientSession {
             // window never holds the answer the safety gate waits for.
             axPoint.async { [weak self] in
                 let app = AXSearch.app(target: target, bound: bound)
-                let els = at.count == 2 ? AXSearch.at(x: at[0], y: at[1], of: app, mapping: mapping) : []
+                var els = at.count == 2 ? AXSearch.at(x: at[0], y: at[1], of: app, mapping: mapping) : []
+                // Never in a session bound to one app: it reads that app only.
+                let system = els.isEmpty && at.count == 2 && target == nil ? AXSearch.systemWindow(x: at[0], y: at[1], mapping: mapping) : nil
+                if let system { els = system.elements }
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.send(EventType.axResult, AXResult(queryID: q.query_id, app: app?.localizedName, elements: els,
-                                                              frame: mapping.map { [$0.shotW, $0.shotH] }, at: at))
+                                                              frame: mapping.map { [$0.shotW, $0.shotH] }, at: at, owner: system?.owner))
                     self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
                 }
             }

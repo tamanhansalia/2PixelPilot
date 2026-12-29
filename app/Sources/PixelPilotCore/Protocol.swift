@@ -336,14 +336,18 @@ public struct AXResult: Codable, Equatable, Sendable {
     /// that point lands on and what it sits in, innermost first, up to its
     /// first control (`AXSearch.at`). Empty when nothing can be named.
     public var at: [Int]?
+    /// Set when macOS's own window is on top at `at` (a permission prompt,
+    /// the shut down dialog): its bundle id. `elements` are then that window's.
+    public var owner: String?
     public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil,
-                at: [Int]? = nil) {
+                at: [Int]? = nil, owner: String? = nil) {
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
         self.at = at
+        self.owner = owner
     }
 }
 
