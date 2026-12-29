@@ -34,6 +34,12 @@ _FILLER = set(
     # The tail of a request already made ("Review this page." ... "And then let me know."): it asks nothing.
     "let me then just".split()
 )
+# A remark about what just happened: praise, surprise, swearing. "Nice." started a task that took the screen
+# (28 Dec 2026). Not while the app waits to hear something: "Perfect" can be the name of the song.
+_REACTIONS = set(
+    "nice great good cool perfect awesome amazing excellent lovely wonderful brilliant super fine sorry oops whoa "
+    "woah damn shit fuck fucking hell bro dude man sir".split()
+)
 # Answers to the question on screen while the app waits for a yes or a no.
 # A spoken answer to a question on screen: a short phrase made only of these
 # words. A yes needs one word that means yes; any word that means no makes it a no.
@@ -144,18 +150,21 @@ def only_answers(text: str) -> bool:
     return any(w in _REFUSE for w in said) and all(w in _AGREE | _REFUSE | _AROUND | _INSISTS for w in said)
 
 
-def command(text: str) -> str:
+def command(text: str, asked: bool = False) -> str:
     """The request in what was heard, or "" when there is nothing to act on.
 
     A stop word always counts. After the optional name, whatever follows is
     the request. Without the name, a phrase made only of filler words
-    ("yeah", "thank you") is none; anything else is, one word included."""
+    ("yeah", "thank you") or of a remark ("nice!") is none; anything else is,
+    one word included. `asked`: the last task ended on a question to the user,
+    so "perfect" may be the answer."""
     text = clean_transcript(text)
     if is_stop(text):
         return text
     if match := _ADDRESS.match(text):
         return clean_transcript(text[match.end() :])
-    if all(word in _FILLER for word in _words(text)) and instant.match(text) is None:
+    ignored = _FILLER if asked else _FILLER | _REACTIONS
+    if all(word in ignored for word in _words(text)) and instant.match(text) is None:
         return ""
     return text
 
@@ -698,7 +707,7 @@ class HandsFree(VoiceCountdown):
                 heard = await self.decode(phrase)
                 if not self.active():
                     return
-                text = command(heard)
+                text = command(heard, asked=s.last_end is not None and s.last_end[1] == "asked")
                 # A late answer belongs only to the exact prompt visible when
                 # speech began. It must never approve the next operation.
                 question = phrase.question

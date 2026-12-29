@@ -366,6 +366,7 @@ def test_dont_and_a_pause_never_becomes_the_opposite(drive):  # noqa: F811
         ("I said no.", True),
         ("Don't delete it.", True),
         ("Stop doing that.", True),
+        ("Nice.", True),
     ],
 )
 def test_live_acts_again_on_a_request_that_holds_a_refusing_word(offline, monkeypatch, words, blocked):  # noqa: F811
@@ -397,6 +398,21 @@ def test_stop_over_a_spoken_reply_is_never_a_request(drive, words):  # noqa: F81
         await utterance(drive)
         assert drive.live is None
         drive.start.assert_not_called()
+        await drive.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("words", ["Nice.", "Okay, nice.", "Whoa!", "Oh fuck.", "Okay. Sir", "Oh fine.", "Perfect!"])
+def test_a_remark_starts_no_task(drive, words):  # noqa: F811
+    async def run():
+        await drive.live_start(hands_free.PROVIDER)
+        hears(drive, words, words)
+        await utterance(drive)
+        drive.start.assert_not_called()
+        drive.last_end = (1, "asked")  # "Which song?": now it is the answer
+        await utterance(drive)
+        drive.start.assert_awaited_once_with(words, user=True)
         await drive.close()
 
     asyncio.run(run())
