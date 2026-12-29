@@ -153,6 +153,41 @@ def test_wiping_its_own_box_takes_no_time(monkeypatch):
     assert at["click67"] - at["clear"] < 2.5  # its answer went unread: 5 s before every delete
 
 
+def test_one_question_for_a_button_the_planner_boxed_first(monkeypatch):
+    """The box came into the picture while the question waited: the approved
+    click was refused as stale and asked a second time."""
+    p = planner(monkeypatch, 'box 60 18 14 14 "Delete"\nclick 67 25\n', 'done "Deleted"\n')
+
+    async def go():
+        async with client("drive", provider="chatgpt:test", decider="local") as (ws, s):
+            s.capabilities = set(s.capabilities) | {"draw", "draw.visible"}
+            await send(ws, "client.state", **STATE)
+            await show(ws, s, picture("white"))
+            on_line = {
+                'box 60 18 14 14 "Delete"': picture("white", box=True),
+                "clear": picture("white"),
+                "click 67 25": picture("gray"),
+            }.get
+            await asyncio.sleep(1.6)  # real models take their time: the frame they saw is old by then
+            return await drive(ws, s, "Delete the email from Stripe", on_line)
+
+    lines, asks, end = asyncio.run(go())
+    assert end["state"] == "done", end
+    assert asks == 1 and len(p.calls) == 2
+    assert lines[:3] == ['box 60 18 14 14 "Delete"', "clear", "click 67 25"]
+
+
+def test_a_click_that_asks_nothing_does_not_wait_for_its_box_to_go(monkeypatch):
+    lines, asks, end, _ = run(
+        monkeypatch,
+        "Click on the second tab in this window",
+        ['box 60 18 14 14 "Second"\nclick 67 25\n', 'done "Opened"\n'],
+        lambda line: {"click 67 25": picture("gray")}.get(line),
+    )
+    assert end["state"] == "done" and not asks
+    assert lines[:2] == ['box 60 18 14 14 "Second"', "click 67 25"]
+
+
 FIELD = dict(role="AXTextField", title="Search mail")
 
 

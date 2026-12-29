@@ -749,6 +749,11 @@ class WireSink(Executor):
             self.work.opened(None if link else result.opened_app or cmd.args["text"], s.clock.now())
         return result
 
+    def marked(self) -> bool:
+        """Can a drawing of this session still be on screen and in the frames?"""
+        s = self.s
+        return s.clock.now() < getattr(s, "marks_until", 0.0) and "draw.visible" in getattr(s, "capabilities", ())
+
     async def wipe_marks(self, frame) -> None:
         """Take 2PixelPilot's own marks off the screen before a check that
         compares it with the frame the model saw.
@@ -759,7 +764,7 @@ class WireSink(Executor):
         target changed". Only marks this session drew, and only while they can
         still be on screen; the picture is compared after they are gone."""
         s = self.s
-        if s.clock.now() >= getattr(s, "marks_until", 0.0) or "draw.visible" not in getattr(s, "capabilities", ()):
+        if not self.marked():
             return
         s.marks_until = 0.0
         s.serial += 1
@@ -1128,6 +1133,7 @@ class SessionBrain(Brain):
             self.interrupt("inspect the fresh view")
             await self.look_again(cmd, frame)
             return
+        await self.unmark(cmd, frame, assessment)
         preview = await self._start_cmd(cmd, frame)
         try:
             await super()._dispatch(cmd, timing, frame, assessment, plan)
@@ -1228,6 +1234,23 @@ class SessionBrain(Brain):
                     x, y = ("x1", "y1") if cmd.verb == "drag" else ("x", "y")
                     hit = self._hit(cmd.args[x], cmd.args[y])
                 self.recording.acknowledge(cmd, hit)
+
+    async def unmark(self, cmd, frame, assessment) -> None:
+        """The planner boxes a button and then clicks it. Where the drawings
+        are in the frames, its own box made the button look changed: the user
+        was asked about an unnamed point, said yes, the click was refused as
+        stale, and the next turn asked again. The box goes before a question,
+        or when it is already in the way; any other click loses no time."""
+        s = self.executor.s
+        if s.local or cmd.verb not in ("click", "double", "drag") or not self.executor.marked():
+            return
+        if not stale(cmd, frame, s.ring.newest(), s.clock.now()):
+            if assessment is None:
+                return
+            with suppress(Exception):  # raised again where the verdict is used
+                if (await assessment).action != "confirm":
+                    return
+        await self.executor.wipe_marks(frame)
 
     async def moved_on(self, frame) -> bool:
         s = self.executor.s
