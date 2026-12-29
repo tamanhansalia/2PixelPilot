@@ -19,7 +19,7 @@ def looker(answers, moving, acted=True):
     n-th answer; `moving` says whether the screen near the point changed."""
     seen = []
 
-    async def locate(x, y):
+    async def locate(x, y, rows=False):
         seen.append((x, y))
         return answers(len(seen))
 

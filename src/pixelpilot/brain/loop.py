@@ -206,6 +206,7 @@ def planner_prompt(space: str, cfg: "BrainConfig", *, pointer: bool, elements: b
     )
 
 
+ROW_ROLES = {"AXRow", "AXCell"}
 PICK_ROLES = {"AXCheckBox", "AXRadioButton"} | (TEXT_ROLES - {"AXSecureTextField", "password"})
 # What says two looks at a point found the same text field (Brain._field_at).
 # Not its value: the text a task types changes it.
@@ -1574,21 +1575,24 @@ class Brain:
         self._clicked_at, self._named_focus = at or (None, None)
         self._acted_since_look = at is not None
 
-    async def locate(self, x: int, y: int) -> list[dict]:
+    after_words = False  # these lines come from Live, right after the user spoke
+
+    async def locate(self, x: int, y: int, rows: bool = False) -> list[dict]:
         """The control the client finds under a frame point right now, in a
         session without element tables: its element dict, then the text on it
-        when that is listed by itself. [] here; the app session asks its
-        client (dispatch.SessionBrain)."""
+        when that is listed by itself. `rows`: a list row or a table cell too,
+        by its text. [] here; the app session asks its client
+        (dispatch.SessionBrain)."""
         return []
 
-    async def _locate(self, x: int, y: int) -> list[dict]:
+    async def _locate(self, x: int, y: int, rows: bool = False) -> list[dict]:
         """`locate`, once the screen around the point is still after an
         earlier line of this turn; [] when it is not, or it changed there
         while the client looked."""
         if self._acted_since_look and not await self._still(x, y):
             return []
         seq = getattr(self.ring, "seq", 0)
-        els = await self.locate(x, y)
+        els = await self.locate(x, y, rows)
         if self._moved_near(seq, x, y) or self._stopping():
             return []
         return els
@@ -1688,7 +1692,13 @@ class Brain:
             cmd.verb == "hold" and a.get("key") in FOCUS_KEYS
         )
         if cmd.verb in ("click", "double") and "x" in a:
-            els = await self._locate(a["x"], a["y"])
+            els = await self._locate(a["x"], a["y"], rows=True)
+            if els and els[0].get("role") in ROW_ROLES and not self.after_words:
+                # A row names nothing that can be pressed: it only counts as
+                # what a plain click there does, which is to pick or open it.
+                looked = self._only_looks(cmd, v, els[0])
+                self.gate.named_target = els[0] if looked is not v else None
+                return looked
             if not els:
                 return v
             self._named_now = (id(cmd), els)

@@ -188,6 +188,21 @@ def test_a_click_that_asks_nothing_does_not_wait_for_its_box_to_go(monkeypatch):
     assert lines[:2] == ['box 60 18 14 14 "Second"', "click 67 25"]
 
 
+def test_shift_on_a_row_only_selects():
+    async def go():
+        s = session()
+        gate = WireGate(s, None)
+        gate.work = Progress(s, "Select all and delete it")
+        gate.held = {"shift"}
+        click = parse_line("click 5 5", width=128, height=96)
+        assert gate.only_looks(click, dict(role="AXRow", title="Budget 2026"))
+        assert not gate.only_looks(click, dict(role="AXLink", title="Budget 2026"))
+        gate.held = {"option"}
+        assert not gate.only_looks(click, dict(role="AXRow", title="Budget 2026"))
+
+    asyncio.run(go())
+
+
 FIELD = dict(role="AXTextField", title="Search mail")
 
 
@@ -204,6 +219,11 @@ FIELD = dict(role="AXTextField", title="Search mail")
         ("click 5 5", dict(role="AXButton", title="Gmail"), False),
         ("double 5 5", dict(role="AXLink", title="Gmail"), False),
         ("click 5 5", None, False),
+        ("click 5 5", dict(role="AXRow", title="Invoice.pdf me 12 Dec"), True),
+        ("click 5 5 right", dict(role="AXRow", title="Invoice.pdf me 12 Dec"), True),
+        ("double 5 5", dict(role="AXRow", title="Invoice.pdf me 12 Dec"), False),
+        ("click 5 5", dict(role="AXCell", title="Delete forever"), False),
+        ("click 5 5", dict(role="AXRow"), False),
         ('type "invoice"', FIELD, True),
         ('type "invoice"', dict(role="AXTextField", title="Subject"), False),
         ("press return", FIELD, True),
@@ -223,6 +243,8 @@ def test_which_steps_of_a_delete_request_only_look(line, el, looks):
         assert not gate.only_looks(parse_line(line, width=128, height=96), el)
         await event(s, "client.state", held=["cmd"])
         gate.work = Progress(s, "Search for invoice and delete all of them")
-        assert not gate.only_looks(parse_line(line, width=128, height=96), el)
+        # With cmd held a row is only added to the selection; a link opens elsewhere.
+        row = looks and bool(el) and el["role"] == "AXRow"
+        assert gate.only_looks(parse_line(line, width=128, height=96), el) is row
 
     asyncio.run(go())

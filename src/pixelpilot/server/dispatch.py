@@ -16,7 +16,7 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.events import sync_held
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import NO_ACKNOWLEDGEMENT, PICK_ROLES, STOPPED_BEFORE_SEND, Brain
+from ..brain.loop import NO_ACKNOWLEDGEMENT, PICK_ROLES, ROW_ROLES, STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
 from ..commands import (
     COORD_VERBS,
@@ -312,7 +312,9 @@ class WireGate(SafetyGate):
 
     def only_looks(self, cmd, el=None):
         """A step of a delete request that only goes somewhere or looks for
-        something: it opens an app or a web page, follows a link, or searches.
+        something: it opens an app or a web page, follows a link, searches, or
+        clicks a row of a list, which picks or opens it (with shift or cmd
+        held: adds it to the selection).
         The offline check reads the word "delete" in the request and scored
         every step 1.0, so "go to Chrome, open email, search for invoice, then
         delete those" asked five times, once to open Chrome. What it finds is
@@ -322,7 +324,8 @@ class WireGate(SafetyGate):
         with a word for deleting, sending or "all" in its name ("Select all
         1,234 conversations") asks as before."""
         work = self.work
-        if not work or work.needs_yes or self.held_keys():
+        row = bool(el) and el.get("role") in ROW_ROLES
+        if not work or work.needs_yes or self.held_keys() - (AUTO_HELD if row else set()):
             return False
         if cmd.verb == "open":
             # Not a mail draft or another app's own link.
@@ -332,10 +335,10 @@ class WireGate(SafetyGate):
             return False
         if cmd.verb == "click":
             names = element_names(el)
-            single = cmd.args.get("count", 1) == 1 and cmd.args.get("button", "left") == "left"
+            single = cmd.args.get("count", 1) == 1 and (row or cmd.args.get("button", "left") == "left")
             return (
                 single
-                and el.get("role") == "AXLink"
+                and (row or el.get("role") == "AXLink")
                 and bool(names)
                 and not any(_DELETE.search(n) or NEEDS_YES.search(n) or _BULK.search(n) for n in names)
             )
@@ -934,11 +937,9 @@ class SessionBrain(Brain):
             self.hints.append(work.hint)
             self.private_hints.append(work.hint)
 
-    after_words = False  # these lines come from Live, right after the user spoke
-
-    async def locate(self, x, y):
+    async def locate(self, x, y, rows=False):
         s = self.executor.s
-        return await (s.elements_at(x, y, rows=True) if self.after_words else s.elements_at(x, y))
+        return await (s.elements_at(x, y, rows=True) if rows or self.after_words else s.elements_at(x, y))
 
     recording: Recording | None = None
     _recoveries = 0
