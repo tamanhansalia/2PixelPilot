@@ -51,6 +51,14 @@ def test_the_open_a_longer_request_starts_with(said, opens):
     assert (got.text if got else None) == opens
 
 
+@pytest.mark.parametrize(
+    "said",
+    ["Open the red ones.", "open the second tab", "open the first email", "open these", "open both of them"],
+)
+def test_words_for_what_is_on_screen_are_no_app_name(said):
+    assert instant.match(said, platform="macos", app="Finder", apps=APPS) is None
+
+
 def run(monkeypatch, said, script, on_line, state=STATE):
     p = planner(monkeypatch, *script)
 

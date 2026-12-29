@@ -437,7 +437,8 @@ def match(
             or _TASKY.search(name)
             # Descriptions of page content must not launch an app or folder.
             or re.search(
-                r"\b(?:above|below|earlier|previous|upper|lower|video|trailer|thumbnail|poster|link|result|one)$",
+                r"\b(?:above|below|earlier|previous|upper|lower|video|trailer|thumbnail|poster|link|results?|ones?|"
+                r"these|those|them|both|all)$|^(?:first|second|third|fourth|fifth|last|next|latest|newest|other)\s",
                 name,
                 re.I,
             )

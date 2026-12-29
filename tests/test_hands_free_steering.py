@@ -490,3 +490,67 @@ def test_a_loud_fan_is_no_overlong_request(drive):  # noqa: F811
         await drive.close()
 
     asyncio.run(run())
+
+
+QUESTION = 'say "I selected three. Should I open them?"\n'
+
+
+async def ends_on_a_question(ws, s, planner):
+    """A spoken request that ends with the model asking the user something."""
+    planner.scripts[:] = ["click 15 25\n", QUESTION, 'done "Opened"\n']
+    await s.live_start(hands_free.PROVIDER)
+    hears(s, "Open the red ones.")
+    await utterance(s)
+    await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+    await page_moved(ws, s, "green")
+    await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])  # the question itself
+    async with asyncio.timeout(5):
+        while s.open_question is None or s.turn_busy():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("words", ["Yes.", "Yeah, go ahead.", "Okay, do it.", "Sure."])
+def test_yes_to_the_question_a_task_ended_on_goes_on_with_it(planner, words):
+    """ "Should I open them?" "Yes." was dropped as a filler word: nothing happened."""
+
+    async def run():
+        async with drive_client() as (ws, s):
+            await ends_on_a_question(ws, s, planner)
+            n = len(planner.calls)
+            await corrected(ws, s, words)
+            title = f"Open the red ones. Answer: {words}"
+            await finished(ws, title)
+            asked = prompt(planner, n)
+            assert "Should I open them?" in asked and "click 15 25" in asked
+            assert not s.answerable()  # once
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("words", ["No.", "Hmm.", "Thank you."])
+def test_only_a_yes_answers_it(planner, words):
+    async def run():
+        async with drive_client() as (ws, s):
+            await ends_on_a_question(ws, s, planner)
+            n = len(planner.calls)
+            hears(s, words)
+            await utterance(s)
+            await asyncio.sleep(0.1)
+            assert len(planner.calls) == n and not s.turn_busy()
+
+    asyncio.run(run())
+
+
+def test_a_late_yes_or_one_after_another_task_is_no_answer(planner):
+    async def run():
+        async with drive_client() as (ws, s):
+            await ends_on_a_question(ws, s, planner)
+            tid, question, t = s.open_question
+            s.open_question = (tid, question, t - 61)
+            assert not s.answerable()
+            s.open_question = (tid, question, t)
+            assert s.answerable()
+            s.last_planned = (tid + 1, None)
+            assert not s.answerable()
+
+    asyncio.run(run())

@@ -708,6 +708,8 @@ class HandsFree(VoiceCountdown):
                 if not self.active():
                     return
                 text = command(heard, asked=s.last_end is not None and s.last_end[1] == "asked")
+                if not text and s.answerable() and yes_no(heard) is True:
+                    text = clean_transcript(heard)  # "Yes" to the question the last task ended on
                 # A late answer belongs only to the exact prompt visible when
                 # speech began. It must never approve the next operation.
                 question = phrase.question
