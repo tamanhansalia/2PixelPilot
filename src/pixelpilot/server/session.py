@@ -1164,6 +1164,9 @@ class Session:
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
                     # title may be model text, so it never becomes a user task.
+                    if not replay and self.answerable() and hands_free.yes_no(d["text"]) is True:
+                        await self.answer(d["text"])  # typed "yes" to the question the last task ended on
+                        return
                     await self.start(d["text"], user=not replay)
             case "client.state":
                 held = d.get("held", [])

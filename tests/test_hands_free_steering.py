@@ -554,3 +554,14 @@ def test_a_late_yes_or_one_after_another_task_is_no_answer(planner):
             assert not s.answerable()
 
     asyncio.run(run())
+
+
+def test_a_typed_yes_answers_it_too(planner):
+    async def run():
+        async with drive_client() as (ws, s):
+            await ends_on_a_question(ws, s, planner)
+            await send(ws, "input.text.append", text="yes")
+            await page_moved(ws, s, "blue")
+            await finished(ws, "Open the red ones. Answer: yes")
+
+    asyncio.run(run())
