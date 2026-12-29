@@ -57,7 +57,17 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..elements import SECURE_ROLES, TEXT_KEYS, ElementStore, _clean_text
 from ..types import Frame
-from .dispatch import AUTO_YES, DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, refusal_reason, scripted
+from .dispatch import (
+    AT_QUICK_S,
+    AUTO_YES,
+    DryRunOnly,
+    MissingKey,
+    SessionBrain,
+    WireGate,
+    WireSink,
+    refusal_reason,
+    scripted,
+)
 from . import routines
 from .memory import SessionMemory
 
@@ -82,9 +92,6 @@ MAX_MEMORY_CHARS = 2000
 # Naming what a click lands on without an element table (Session.element_at).
 # The wait is short: the line asks as before when the client is slower.
 AT_TIMEOUT_S = 1.0
-# The same for a click that runs anyway when nothing names it: no ordinary
-# click may wait longer than this for an app that does not answer.
-AT_QUICK_S = 0.1
 # Controls only, as the Mac client names them: what a press or typing acts on.
 AT_ROLES = {
     "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",

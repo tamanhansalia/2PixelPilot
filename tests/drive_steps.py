@@ -46,7 +46,7 @@ class Played:
         return [line for line, _ in self.posted]
 
 
-async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line, extra, table, cfg):
+async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line, extra, table, fronts, named, cfg):
     script = [*(t if t.endswith("\n") else t + "\n" for t in turns), 'done "Finished"\n']
     planner = FakeProvider(script=[*script, 'say "I stopped."\n', 'say "I stopped."\n'], chunk=500)
     planner.name = "chatgpt:test"
@@ -72,15 +72,19 @@ async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line
         await send(ws, "client.state", **(state or SAFARI))
         await show("white")
 
+        front = [(state or SAFARI)["frontmost_app"]]  # what the Mac says is in front, one per question, the last stays
+
         async def answer(d):
             await asyncio.sleep(delay)
             f = s.ring.newest()
             chain = at(*d["at"]) if callable(at) else at
+            if d["at"] == [-1, -1]:
+                chain = []
             await send(
                 ws,
                 "ax.result",
                 query_id=d["query_id"],
-                app="Safari",
+                app=front.pop(0) if len(front) > 1 else front[0],
                 elements=chain,
                 frame=[f.width, f.height],
                 at=d["at"],
@@ -110,6 +114,13 @@ async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line
                 elif kind == "computer.commands":
                     for c in d["cmds"]:
                         r = dict(cmd_id=c["cmd_id"], at=1, ok=True)
+                        if c["line"].startswith("open "):
+                            app = c["line"][6:-1]
+                            link = "://" in app
+                            front[:] = ["Safari"] if link else list(fronts or [app])
+                            r["observed"] = {"open": "url" if link else "app"}
+                            if named and not link:
+                                r["observed"]["opened_app"] = app
                         if c["line"].startswith(("done ", "say ")):  # words to the user, not a step in the app
                             await send(ws, "computer.command.results", results=[r])
                             continue
@@ -140,15 +151,21 @@ def play(
     on_line=None,
     extra=None,
     table=None,
+    fronts=None,
+    named=True,
     **cfg,
 ):
     """`turns`: the planner's replies. `at`: what the app finds under a point,
     innermost first (a list, or a function of x and y). `delay`: how long it
     takes to say so, None for never. `table`: the elements the app lists, for
-    Private mode (then it is never asked about a point)."""
+    Private mode (then it is never asked about a point). `fronts`: the apps
+    the Mac says are in front after an `open`, one per question (default: the
+    one opened). `named`: the reply to `open` names the app."""
     turns = [turns] if isinstance(turns, str) else turns
     chain = at if callable(at) else list(at)
-    return asyncio.run(_play(monkeypatch, said, turns, chain, reply, auto, delay, state, on_line, extra, table, cfg))
+    return asyncio.run(
+        _play(monkeypatch, said, turns, chain, reply, auto, delay, state, on_line, extra, table, fronts, named, cfg)
+    )
 
 
 CLICK = f"click {AT[0]} {AT[1]}"
@@ -213,6 +230,7 @@ ORDINARY = [
     ("Scroll through the page slowly", "scroll 40 40 0 300", []),
     ("Move down two rows", "press down", []),
     ("Copy the selected text", "press cmd+c", []),
+    ("Open Notes and write hello", ['open "Notes"', 'type "hello"', "press tab", 'type "again"'], []),
     ("Take me to the example site", 'open "https://example.org"', []),
     ("Write hello in the box", [CLICK, 'type "hello"'], [el("AXTextField", "Title")]),
     (
