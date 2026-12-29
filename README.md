@@ -206,6 +206,8 @@ Say **“read the title of this window”** and pause. No wake word is needed. Y
 
 - What you say while Drive is working waits its turn and starts by itself when the task ends, against the screen as it is then; nothing to say or press. Up to three requests wait, in the order said. **“Stop”**, also as “no, stop”, “stop doing that” or “stop the task”, clears them too, and a task that was stopped (Stop, Esc twice, taking over the mouse or keyboard, a declined question) starts none of them.
 - In English you can change a task while it runs: **“No, the blue one”**, **“I meant the second one”**, **“Use my work email instead”**. The steps still to come are dropped and the request starts again at once with your correction and with the steps that already ran. It declines a question on screen; it is never a yes. **“Wait”** or **“Don't send it”** stops the task and keeps listening for what to do instead.
+- When a task ends on a question of its own (“Should I delete these three?”), say **“yes”** within a minute and it goes on from there. That is not an approval: a step that needs one still asks.
+- In a request with several steps (“Go to Chrome, open email, search for invoice, then delete those”) the app you named opens at once, while the rest is being planned.
 - One request can last up to a minute. Of a longer one nothing runs, and you are asked to say it in parts. A pause after “Delete everything except” waits for the rest; with nothing more said, it does not run.
 - When the card shows **Say “yes” or “no”**, say **“yes”**, **“allow”** or **“approve that”** to act now. Say **“no”** or **“cancel”** to skip the step and keep listening. You can also click the buttons. Wait for the card to close before giving another request.
 - The Mac transcribes audio locally. Codex receives submitted requests and the screen context shared for each task. Nearby speech can start a task or answer a question, so turn Hands-free off during calls, video playback or when you leave. Cloud Live is separate.
@@ -455,6 +457,8 @@ circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the
 | hello, are you there, can you hear me | answers "I'm here." at once |
 
 On macOS, `open` can use an app's localized display name even when the Mac uses a different language. After trying filenames and running apps, 2PixelPilot checks names and bundle identifiers in the usual Applications folders. A translated name never wins over another app's filename, bundle identifier or Info.plist name. If several installed apps match at the same level, nothing opens: use the exact filename or the bundle identifier. In Private mode, `open` still opens only the shared app, whichever of its names you use.
+
+A name the speech model misheard is compared, by how it sounds, with the apps installed on this Mac, the ones in the Dock and the ones running: “Cloud” opens Claude, “Grogboat” opens Grok Bot. No list of app names is built in.
 
 Coordinates are screenshot pixels; the executor maps them to screen points. When the app limits itself to one target app, each turn also lists that app's accessibility elements as `#N`, and the model can act on an element by its number instead of guessing pixels. The app checks the element again right before acting and refuses if it changed.
 
