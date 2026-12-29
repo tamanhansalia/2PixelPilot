@@ -288,6 +288,20 @@ public final class BuddyModel: ObservableObject {
         set(state: approved ? .working : .idle)
     }
 
+    /// A step that was about to go ahead by itself waits `seconds` for a yes,
+    /// from now, and is skipped without one. The card stays the same one, so
+    /// `start`, which a yes is measured from, does not move.
+    func waitForAnswer(_ seconds: Double) {
+        guard var c = confirm, c.auto else { return }
+        let t = clock()
+        c.auto = false
+        c.total = max(1, seconds)
+        c.pausedFor = t - c.start
+        if c.hoverStart != nil { c.hoverStart = t }
+        confirm = c
+        onLog?("confirmation \(c.id) waits for an answer: the user typed or clicked")
+    }
+
     public func hoverConfirm(_ inside: Bool) {
         guard var c = confirm else { return }
         let t = Self.now

@@ -338,12 +338,28 @@ public final class ClientSession {
         publishState(force: true)
     }
 
-    /// One Esc: stop talking and wipe the drawings (the brain hears it).
-    /// Esc twice still stops everything.
+    /// One Esc: answer an open question with no, stop talking and wipe the
+    /// drawings (the brain hears it). Esc twice still stops everything. The
+    /// card promises this key, and its window never has the keyboard while
+    /// another app is in front, so the card's own shortcut cannot keep the promise.
     func escapePressed() {
+        overlay?.model.answerConfirm(false, source: .key)
+        hush()
+    }
+
+    private func hush() {
         stopSpeaking()
         overlay?.model.clearInk()
         overlay?.drawing.store.clear(byUser: true)
+    }
+
+    /// The user types, or clicks somewhere else, while a card counts down to
+    /// going ahead by itself: they are not watching it run out, so it waits
+    /// for their answer instead. Not in Background, where they go on working.
+    func userPressed(at point: CGPoint?) {
+        guard config.interruptsOnInput, let m = overlay?.model, m.confirm?.auto == true else { return }
+        if let point, m.pillRect?.contains(point) == true { return }  // a click on the card is an answer
+        m.waitForAnswer(confirmCountdown)
     }
 
     /// What this client tells the brain it can do.
@@ -392,6 +408,9 @@ public final class ClientSession {
             }
             t.onEscape = { [weak self] in
                 DispatchQueue.main.async { self?.escapePressed() }
+            }
+            t.onPress = { [weak self] at in
+                DispatchQueue.main.async { self?.userPressed(at: at) }
             }
             if !t.start() {
                 if config.mode == .drive {
@@ -1752,7 +1771,7 @@ public final class ClientSession {
             events.inputStopped()
             talk.begin(keeping: false)  // discard any partial push-to-talk recording
             voice.flush()
-            escapePressed()
+            hush()
         }
         inFlight = nil
         busy = false
