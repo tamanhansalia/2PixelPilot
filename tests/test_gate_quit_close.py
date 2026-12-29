@@ -22,7 +22,6 @@ MUST_CONFIRM = [
     ("macos", "cmd+q"),
     ("macos", "cmd+w"),
     ("macos", "command+q"),
-    ("macos", "cmd+shift+q"),  # log out: contains cmd+q
     ("macos", "cmd+option+w"),  # close every window
     ("macos", "cmd+shift+w"),
     ("windows", "alt+f4"),

@@ -1598,9 +1598,9 @@ class Brain:
         # The user's own request, never screen or planner text: only it can
         # let a lock, a shut down or an answer to a permission prompt ask
         # instead of being refused (gate.system_check).
-        request = getattr(self, "task", "") or ""
+        self.gate.request = getattr(self, "task", "") or ""
         plan = {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
-        return {**plan, "request": request, "deletes": deletes_row}
+        return {**plan, "deletes": deletes_row} if deletes_row else plan
 
     @property
     def caret(self) -> tuple | None:
