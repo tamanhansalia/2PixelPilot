@@ -889,6 +889,9 @@ class SessionBrain(Brain):
         s = self.executor.s
         return await (s.elements_at(x, y, rows=True) if self.after_words else s.elements_at(x, y))
 
+    async def look(self, x, y):
+        return await self.executor.s.elements_at(x, y, quick=True)
+
     recording: Recording | None = None
     _recoveries = 0
     _refused_line = None  # the last action line, when the client refused it
@@ -1336,7 +1339,7 @@ class SessionBrain(Brain):
         self._planned_held = set(self.gate.held)
         # No task text stands behind these lines (gate.assess, `untasked`);
         # cleared when the batch ends.
-        self.gate.untasked = untasked
+        self.gate.untasked = self.looks_first = untasked
         with self.acting():
             try:
                 for i, cmd in enumerate(commands, 1):
@@ -1364,7 +1367,7 @@ class SessionBrain(Brain):
                 # MCP act, Live act and Insert end here, and the caller then goes
                 # back to Listening: never leave the mouse button down.
                 await self._let_go_bounded("direct commands ended")
-                self.gate.untasked = False
+                self.gate.untasked, self.looks_first = False, True
         return self.confirmed
 
     async def _release_after_stalled_move(self):

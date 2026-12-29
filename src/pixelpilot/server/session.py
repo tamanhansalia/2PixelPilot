@@ -82,6 +82,9 @@ MAX_MEMORY_CHARS = 2000
 # Naming what a click lands on without an element table (Session.element_at).
 # The wait is short: the line asks as before when the client is slower.
 AT_TIMEOUT_S = 1.0
+# The same for a click that runs anyway when nothing names it: no ordinary
+# click may wait longer than this for an app that does not answer.
+AT_QUICK_S = 0.1
 # Controls only, as the Mac client names them: what a press or typing acts on.
 AT_ROLES = {
     "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
@@ -2417,7 +2420,7 @@ class Session:
                 detail = {"error": why} if why else {}
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
-    async def elements_at(self, x, y, rows=False):
+    async def elements_at(self, x, y, rows=False, quick=False):
         """What a click at a frame point lands on right now, for a session
         without element tables (Drive on the full screen): [control], or
         [control, the text or image on it] (a button's label). [] when it
@@ -2429,6 +2432,11 @@ class Session:
 
         `rows` (Live): a list row or a table cell is named too, by the text
         the point is on, when that text has words in it.
+
+        `quick` (Brain._looked, a click that runs unless its button says
+        Send or Delete): waits AT_QUICK_S at most, and the first control
+        around the point is named also with a group in between, since here a
+        name can only add a question.
 
         For the safety gate only (Brain._named): it lets a click on a checkbox
         pass and a click on button "Delete" ask, instead of asking at every
@@ -2444,7 +2452,7 @@ class Session:
         if type(x) is not int or type(y) is not int:
             return []
         try:
-            reply = await self.ax_at(x, y)
+            reply = await (self.ax_at(x, y, AT_QUICK_S) if quick else self.ax_at(x, y))
         except Exception:
             return []
         newest = self.ring.newest()
@@ -2490,7 +2498,7 @@ class Session:
         # ...any other control: only when the point is on its own text or
         # image, with nothing but text or images in between (a group there
         # can act on its own). Those words are checked too (targets).
-        if any(m.get("role") not in AT_LABEL_ROLES for m, _ in chain[:at]):
+        if not quick and any(m.get("role") not in AT_LABEL_ROLES for m, _ in chain[:at]):
             return []
         control, inner = clean(c, cbox), clean(e, box)
         words = inner.get("title") or inner.get("value") or inner.get("label")
@@ -2518,11 +2526,11 @@ class Session:
             el["dialog"] = dialog
         return el
 
-    async def ax_at(self, x, y):
+    async def ax_at(self, x, y, timeout=AT_TIMEOUT_S):
         """The client's answer for one frame point (`ax.query` with `at`), or
         None when it did not answer in time."""
         key = "ax_" + uuid.uuid4().hex
-        return await self.request(key, "ax.query", AT_TIMEOUT_S, query_id=key, at=[x, y])
+        return await self.request(key, "ax.query", timeout, query_id=key, at=[x, y])
 
     async def ax_query(self, timeout=2.0, *, chrome_profiles=False):
         """Actionable elements of the session's target app (only that app when

@@ -74,6 +74,7 @@ from ..safety.gate import (
     presses_focus,
     typed_key,
 )
+from ..safety import named_click
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
@@ -1581,6 +1582,39 @@ class Brain:
         client (dispatch.SessionBrain)."""
         return []
 
+    # A click the risk check let through is looked up before it goes out
+    # (`_looked`). Off for what the user said at their own pointer (Instant).
+    looks_first = True
+
+    async def look(self, x: int, y: int) -> list[dict]:
+        """`locate` for a click that is about to run anyway: at once, and
+        never for long. [] here (dispatch.SessionBrain asks its client)."""
+        return []
+
+    async def _looked(self, cmd: Command, v: Verdict, plan: dict) -> Verdict:
+        """A last look at a click that runs without a question, in Drive on
+        the full screen: the request's words said nothing risky ("tell Priya
+        I'm late"), and the button under the point may still say Send, Pay now
+        or Delete. It only ever adds the question (safety.named_click): with no
+        answer, or nothing it knows there, the click runs as it did. Not for a
+        right click, which opens a menu, or a click with a key held, which
+        selects."""
+        a = cmd.args
+        if cmd.verb not in ("click", "double") or "x" not in a or a.get("button", "left") != "left":
+            return v
+        if not self.looks_first or self.cfg.guide or plan.get("targets") or self.gate.held_keys(plan.get("held", ())):
+            return v
+        t0 = time.monotonic()
+        els = await self.look(a["x"], a["y"])
+        context = f"Task: {self.task}"
+        found = named_click.check(els, context, wrote=bool(self._typed_since_click.strip()))
+        ms = round((time.monotonic() - t0) * 1000, 1)
+        self._log("looked", line=cmd.verb, role=els[0].get("role") if els else None, asks=found is not None, ms=ms)
+        if found is None:
+            return v
+        self.gate.named_target = els[0]
+        return replace(found, risk=v.risk, decision_ms=v.decision_ms, backend=v.backend)
+
     async def _locate(self, x: int, y: int) -> list[dict]:
         """`locate`, once the screen around the point is still after an
         earlier line of this turn; [] when it is not, or it changed there
@@ -1675,10 +1709,13 @@ class Brain:
         no later line may have moved focus. Anything it cannot name keeps the first
         verdict: no answer in time, no control there, a screen that changed
         while the client looked or is still changing after an earlier line.
-        It never looks again at a line that must ask (`force`) or was denied."""
+        It never looks again at a line that must ask (`force`) or was denied.
+        A click that would run is looked up too (`_looked`)."""
         self._named_now = None
         self.gate.named_target = None
         plan = plan or {}
+        if v.action == "allow" and self.elements is None and not self.cfg.dry_run:
+            return await self._looked(cmd, v, plan)
         if v.action != "confirm" or v.force or self.elements is not None or self.cfg.dry_run:
             return v
         if plan.get("targets") or plan.get("blind"):
