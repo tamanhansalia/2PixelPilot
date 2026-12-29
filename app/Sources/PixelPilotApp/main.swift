@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self, self.windows["onboarding"]?.isVisible != true else { return }
             self.show("disclosure")
         }
+        state.showSettings = { [weak self] front in self?.show("settings", front: front) }
 
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
@@ -484,13 +485,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateItem.isEnabled = u.menuEnabled
     }
 
-    func show(_ name: String) {
+    /// `front`: take the keyboard too. Background opens nothing that way: the
+    /// user is typing elsewhere, so the window only comes up.
+    func show(_ name: String, front: Bool = true) {
         popover.performClose(nil)
-        if let w = windows[name] {
+        func bringUp(_ w: NSWindow) {
+            guard front else { return w.orderFrontRegardless() }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            return
         }
+        if let w = windows[name] { return bringUp(w) }
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
             if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
@@ -498,8 +502,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         w.isReleasedWhenClosed = false
         w.center()
         windows[name] = w
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        bringUp(w)
+    }
+}
+
+/// The agent can bring Settings up (`open "2PixelPilot"`), and the switch for
+/// its own confirmations is in there: what it posts never works this window.
+final class SettingsWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if InjectedInput.isOurInput(event) { return }
+        super.sendEvent(event)
     }
 }
 
@@ -557,9 +569,9 @@ enum AppWindows {
         host.sceneBridgingOptions = [.title, .toolbars]
         host.sizingOptions = []  // the window keeps its size, not the page shown
         let size = NSSize(width: SettingsView.width, height: SettingsView.height)
-        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                         backing: .buffered, defer: false)
+        let w = SettingsWindow(contentRect: NSRect(origin: .zero, size: size),
+                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                               backing: .buffered, defer: false)
         w.title = "Settings"
         w.toolbarStyle = .unified
         w.contentView = host
