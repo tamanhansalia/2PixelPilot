@@ -83,6 +83,25 @@ struct CompanionRecoveryTests {
         #expect(state.status == .unreachable("Drive requires Input Monitoring"))
     }
 
+    /// Drive without Input Monitoring said only "Not reachable": the pill and
+    /// the popover show a reason, with Retry, only from `brainNote`.
+    @Test func driveWithoutInputMonitoringNamesTheSwitch() {
+        let (state, _, _) = app()
+        let s = session(state)
+        state.status = .connecting
+        s.events.disconnected(InputReadiness.driveNeedsInputMonitoring)
+        #expect(state.brainNote == InputReadiness.inputMonitoring().full)
+        #expect(state.brainNote?.contains("System Settings > Privacy & Security > Input Monitoring, turn on 2PixelPilot") == true)
+        #expect(state.overlay.model.state == .error)
+        #expect(state.overlay.model.labelText == "Allow Input Monitoring for Drive")
+        // Any other refusal keeps its own words.
+        state.brainNote = nil
+        let other = session(state)
+        state.status = .connecting
+        other.events.disconnected("The brain did not answer in time.")
+        #expect(state.brainNote == nil)
+    }
+
     @Test func aSessionClosedOnPurposeDoesNotRecover() {
         let (state, starts, _) = app()
         let old = session(state)

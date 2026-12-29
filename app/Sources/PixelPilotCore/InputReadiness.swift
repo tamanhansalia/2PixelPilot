@@ -117,6 +117,20 @@ public enum InputReadiness {
         }
     }
 
+    /// Drive stops the moment you touch the mouse or keyboard, through a
+    /// listen-only input tap; macOS gives it no events without Input
+    /// Monitoring, so Drive refuses to start (public #2862, #2379).
+    public static func inputMonitoring() -> Problem {
+        let app = AppIdentity.current.name
+        return Problem(id: "input-monitoring", short: "Allow Input Monitoring for Drive",
+                       full: "Drive cannot start: Input Monitoring is off for \(app), so it would not notice when you touch the "
+                           + "mouse or keyboard. Open \(settings) > Input Monitoring, turn on \(app) (not your terminal), "
+                           + "then quit and reopen it. Background mode works without it.")
+    }
+
+    /// The reason a Drive session gives when its input tap cannot start.
+    public static let driveNeedsInputMonitoring = "Drive requires Input Monitoring"
+
     /// Every problem for this input, most basic first. Screen Recording and
     /// Accessibility matter in every mode: without Accessibility, frames are
     /// held (password fields cannot be hidden), so the model sees nothing.

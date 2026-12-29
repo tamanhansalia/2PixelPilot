@@ -1254,6 +1254,12 @@ final class AppState: ObservableObject {
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
             if lost { self.recover(after: why) }
+            // Not the brain: say which switch Drive needs, with Retry beside it (public #2862).
+            if why == InputReadiness.driveNeedsInputMonitoring {
+                let problem = InputReadiness.inputMonitoring()
+                self.brainNote = problem.full
+                self.overlay.model.showError(problem.short)
+            }
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
