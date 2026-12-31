@@ -34,7 +34,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-UPGRADE_CODE = "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"
+UPGRADE_CODE = "{34FB12F2-3FD7-43C2-BCC7-AD2F24B82B14}"
 # Paths under the install folder, compared without case.
 REQUIRED_FILES = (
     "pixelpilot.cmd",

@@ -4,6 +4,7 @@ which a newer Mac app names as `owner`. Fake app, no model."""
 
 import pytest
 
+import brain_host
 from drive_steps import CLICK, el, play
 
 UNC = {"owner": "com.apple.UserNotificationCenter"}
@@ -44,6 +45,7 @@ def test_the_apple_menu(monkeypatch, item, ident):
 
 
 def test_the_shut_down_dialog_and_keys(monkeypatch):
+    brain_host.as_brain_host(monkeypatch, "macos")
     gone = "Are you sure you want to shut down your computer now?"
     login = {"owner": "com.apple.loginwindow"}
     r = play(monkeypatch, "Tidy up this window", CLICK, [el("AXButton", "Shut Down", dialog=gone)], extra=login)

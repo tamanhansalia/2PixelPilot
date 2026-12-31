@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+import brain_host
 from drive_steps import CLICK, el, play
 
 from pixelpilot import config
@@ -64,7 +65,8 @@ def test_off_unless_the_user_set_it(monkeypatch, tmp_path):
         ("press cmd+backspace", "press cmd+backspace"),
     ],
 )
-def test_a_step_that_can_be_taken_back_goes_ahead(line, what):
+def test_a_step_that_can_be_taken_back_goes_ahead(line, what, monkeypatch):
+    brain_host.as_brain_host(monkeypatch, "macos")
     assert secs(line, what) == 5
 
 

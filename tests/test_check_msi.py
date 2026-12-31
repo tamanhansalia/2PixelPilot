@@ -74,7 +74,7 @@ def good() -> dict:
                 "Target": "2PixelPilot is installed in [INSTALLFOLDER]. Start it from the Start menu: 2PixelPilot.",
             }
         ],
-        "Property": [{"Property": "UpgradeCode", "Value": "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"}],
+        "Property": [{"Property": "UpgradeCode", "Value": "{34FB12F2-3FD7-43C2-BCC7-AD2F24B82B14}"}],
     }
 
 
@@ -325,3 +325,10 @@ def test_the_build_links_the_c_runtime_in_and_checks_the_client():
     check = script.index('check_msi.py") imports (Join-Path $Stage "bin\\pixelpilot-windows.exe")')
     assert copied < check < script.index("4/4 MSI")
     assert 'throw "the client needs a Visual C++ runtime DLL' in script[check:]
+
+
+def test_upgrade_check_matches_pilot_installer():
+    import xml.etree.ElementTree as ET
+
+    package = ET.parse(ROOT / "clients/windows/packaging/2PixelPilot.wxs").find("{*}Package")
+    assert check_msi.UPGRADE_CODE == "{" + package.attrib["UpgradeCode"] + "}"
