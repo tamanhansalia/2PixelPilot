@@ -1,5 +1,7 @@
 # Following a search with an action
 
+See the [December 31 main validation](pilot-main-validation.md) for the five voice workflows, delayed dialogs, multi-page selections and replay instructions.
+
 In Drive or Background, choose the ChatGPT plan and turn on Memory for follow-ups. Try “Search for NSE.” Once the filtered list appears, try “Select all and delete it.” Review the filter, the highlighted control and the selected rows before you approve. In a real mailbox, try the selection by itself first and cancel if the scope looks wrong.
 
 ## What stopped the original requests
@@ -20,13 +22,37 @@ The old Mac default gave the user three seconds to respond, even though the serv
 | Remarks | A phrase made only of praise, surprise or swearing ("Okay, nice.") starts no task, unless the last task ended on a question to the user. |
 | Context | With Memory enabled, the planner gets recent task history plus up to four short progress records for two minutes in the same app, display and mode. They distinguish commands the client acknowledged from steps whose approval expired or was declined. A new search supersedes earlier search progress. |
 | Search | The planner checks the current app's results, including an empty result. A filled search field or suggestions alone cannot establish the selection scope. After an interrupted search, an unchanged view blocks bulk changes and the planner can ask for clarification. |
-| Selection | For recognized bulk deletion requests, the planner is told to use the list control and stay within the current results page. It must inspect another view between actions. A changed app, moved target or substantial screen change during approval can stop input. |
+| Selection | For recognized bulk deletion requests, the planner should respect the current selection. A fresh selection stays on the visible page unless the user requests all matches. A manually expanded selection is checked against the current view. It must inspect another view between actions. A changed app, moved target or substantial screen change during approval can stop input. |
 | Approval | The Mac prompt remains visible when the companion is hidden. Countdown defaults to 20 seconds, with a range of 1–60. Existing choices are preserved. Hands-free allows at least 20 seconds with the bundled server. Some approvals require a physical click. An expired prompt cancels that step. With `confirm_auto_s` set in the user's config file (off by default), a step of the user's own Drive or Background task that can be taken back instead goes ahead when that many seconds pass with no answer: a click, a selection with Shift or Cmd held, a delete key, or a draft typed into a named text field. The card then reads "Continues in N s" and a no still stops it. A step that sends, posts, pays, signs, logs in, takes a secret or deletes for good, and any step the safety check always asks about or could not read, keeps waiting for a yes. |
 | What a click lands on | Drive on the full screen has no element table, so the offline safety check used to judge every click by the request's words and asked at each one. Now, before such a line asks, the Mac app is asked what a click at that point lands on (one hit test of the app in front, a few milliseconds, not a read of the whole window). A checkbox, a radio button, or a text field and what is typed into it, passes. A button, link or menu item still asks, and the prompt names it (button "Delete"). Return runs without asking only in a one-line field whose name starts with "Search", during a request that looks something up: it says search, or it plays or shows something, or it is a short answer to the app's own question about one. A request that sends, pays, signs in or deletes always asks. The field this task clicked is also known while suggestions or a preview move beside it, once the app names the same text field at every look for 0.7 seconds. Anything the app cannot name asks as before: no answer within a second, a row or plain text, a group between the text and its button, another app's window or the Dock on top at that point, a screen that changed meanwhile, Accessibility not granted, an older app that cannot answer one point. Checked on December 28 in Chrome on a mock inbox: 2 to 6 ms a lookup, the same answers on three repeats (the row and select-all checkboxes, the search field, Compose and star buttons), also with 2PixelPilot's own overlay above the page. Not yet checked on a real mailbox. A click that runs without a question gets the same look, for 0.1 seconds at most, and asks when the button sends, pays, deletes, allows or cannot be undone (`safety/named_click.py`); a link that opens a page, a row, a checkbox and anything unnamed runs. After a click on a list row, a delete key asks once, like Move to Trash or Move to Bin. |
 | A reply where an action was asked for | When the request asks for an action ("play this song", "click the first result"), nothing has run yet, and the planner's first line only tells the user to do it themselves, says it cannot, or asks for a copy of the content, that line is not shown. The turn is planned once more in a new conversation with one added rule: press the control the user would press. A second such reply is shown as it is. Questions, replies that ask something back, and Guide are unchanged. A reminder inside the same conversation did not change the answer in tests (0 of 8); the new conversation did (20 of 20 with the earlier prompt and a memory full of such replies). |
 | Result | The planner checks the screen again. A timeout after an acknowledged step warns that part of the task may have run. Inspect the current state before retrying. |
 
-The progress records keep action categories in memory. They exclude typed values, coordinates and screenshots. A temporary image fingerprint detects identical views after an interruption. Stop, “forget this page,” a privacy hold, changing apps or display, switching modes and disabling Memory clear this extra context. Existing task history and the screen shared with the chosen model follow their own settings.
+The progress records keep action categories and recognized selection counts and scope in memory. They exclude typed values, coordinates and screenshots. A temporary image fingerprint detects identical views after an interruption. Stop, “forget this page,” a privacy hold, changing apps or display, switching modes and disabling Memory clear this extra context. Existing task history and the screen shared with the chosen model follow their own settings.
+
+## Hidden controls and draft edits on macOS
+
+In Drive and Background, the app uses the current window to interpret ambiguous requests. With a planner available, “open settings” or “click that” can go to the model even when the Mac supplies a pointer location. An explicit shortcut, known app, web address or standard Mac folder can still run locally. Quote literal text when dictating a phrase such as `type "it again"`.
+
+When the planner knows the active app, it can focus a field and type in one step. It must look again before clicking another target or submitting a message it just edited. A frozen capture stops the next turn. The model receives the updated app name on each turn. Live also checks a saved target against the current view and looks it up again if the screen changed.
+
+“Refresh this message” in a draft means rewrite the text in place. If the recipient or intended message is unclear, the model should ask. Confirmations follow the user's settings. A screen or app change during a send approval can invalidate that approval. If a send is uncertain, check the conversation before requesting another send.
+
+### Repeating the workflow checks
+
+The offline tests use scripted responses, generated frames and simulated speech transcripts. Run them from the repository root.
+
+```sh
+.venv/bin/python -m pytest tests/test_macos_workflows.py
+```
+
+The screen suite uses a separate Chrome profile and local mock pages. Its default planner uses the signed-in ChatGPT plan and consumes model usage. The simulated client approves requests within those pages. No message leaves the test mailbox.
+
+```sh
+.venv/bin/python scripts/screen_suite.py --case account-settings --case avatar-preferences --case mail-polish-send
+```
+
+The first two cases hide settings behind a username or avatar in different positions. The mail case checks for an unsent draft before it asks for a rewrite, then checks for one revised reply in the intended thread. Use `--no-ax` to test with screenshots alone, or `--list` to see the other cases without calling a model.
 
 ## Speed and accuracy
 
