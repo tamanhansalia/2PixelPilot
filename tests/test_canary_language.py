@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,6 +23,9 @@ def runtime(monkeypatch):
     wave.__len__.return_value = len(PCM) // 2
     asr = MagicMock()
     asr.load_model.return_value.recognize.return_value = "test"
+    # Parakeet is asked for the odds of its words too (Transcript.sure).
+    timed = asr.load_model.return_value.with_timestamps.return_value
+    timed.recognize.return_value = SimpleNamespace(text=" test ", logprobs=[-0.1, -0.3])
     monkeypatch.setitem(sys.modules, "numpy", numpy)
     monkeypatch.setitem(sys.modules, "onnx_asr", asr)
     monkeypatch.setitem(sys.modules, "onnxruntime", MagicMock())
@@ -55,5 +59,7 @@ def test_preloaded_model_does_not_keep_another_requests_language(runtime):
 
 @pytest.mark.parametrize("spec", ["parakeet:v3", "whisper:small", "whisper:turbo"])
 def test_auto_detecting_models_keep_their_own_language_detection(runtime, spec):
-    recognize(spec, "fr")
-    assert "language" not in runtime.load_model.return_value.recognize.call_args.kwargs
+    heard, model = recognize(spec, "fr"), runtime.load_model.return_value
+    asked = model.with_timestamps.return_value if spec.startswith("parakeet") else model
+    assert heard == "test" and "language" not in asked.recognize.call_args.kwargs
+    assert round(getattr(heard, "sure", 1.0), 2) == (0.82 if spec.startswith("parakeet") else 1.0)

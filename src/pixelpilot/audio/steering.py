@@ -25,8 +25,10 @@ from .utterance import _STOP_WORDS, _norm, clean_transcript
 
 MAX_WORDS = 10  # a longer sentence says more than "stop"
 
-# In front of the words that count. "ну": the recognizer's Indian English "No, stop." is "Ну, стоп.".
-_LEAD = r"(?:(?:no|nope|nah|ну|wait|hey|oh|ah|ok|okay|please|just|now|sorry|hold on|my god|i said|can you|could you) )*"
+# In front of the words that count. "ну", "nu": the recognizer's Indian English "No, stop." is "Ну, стоп." or "Nu stop.".
+_LEAD = (
+    r"(?:(?:no|nope|nah|ну|nu|wait|hey|oh|ah|ok|okay|please|just|now|sorry|hold on|my god|i said|can you|could you) )*"
+)
 _TASK = r"(?:(?:the|this|that|your) (?:current )?task|what you ?a?re doing)"
 # What the app itself does, so "stop typing" is about the task and "stop recording" is not.
 _DOING = r"(?:doing|working|typing|writing|clicking|scrolling|selecting|sending|deleting|moving|opening|searching)"

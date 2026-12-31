@@ -22,7 +22,7 @@ def kind(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "Stop, stop, stop, stop.", "No, stop.", "Ну, стоп.", "Wait, stop.", "Stop doing that.", "Stop the task.",
+        "Stop, stop, stop, stop.", "No, stop.", "Ну, стоп.", "Nu stop.", "Wait, stop.", "Stop doing that.", "Stop the task.",
         "Stop right now.", "Oh no stop.", "Stop everything.", "Stop typing.", "Can you stop?", "No no no stop.",
         "Stop what you're doing.", "Cancel the task.", "Never mind, stop.", "Could you please stop that?",
     ],

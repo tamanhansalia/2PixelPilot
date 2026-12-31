@@ -455,6 +455,7 @@ class Session:
         self.codex_connection = None
         self.asking = None  # (confirm id, a spoken yes may approve) while the user is asked
         self.asking_delete = False
+        self.asking_card = None  # what the client was sent for it (ask_again)
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.priming = None  # the planner's turn being opened ahead of a request (prime_planner)
         self.primed_t = 0.0  # when that last began (time.monotonic)
@@ -584,6 +585,13 @@ class Session:
             return None
         finally:
             self.pending.pop(key, None)
+
+    async def ask_again(self, key, *, countdown: bool) -> None:
+        """Show the question that is up once more: with its countdown from the
+        start, or without one, so that it waits for an answer."""
+        if self.asking and self.asking[0] == key and self.asking_card:
+            card = {k: v for k, v in self.asking_card.items() if countdown or k != "auto_s"}
+            await self.emit("confirm.request", **card)
 
     def resolve(self, key, value):
         future = self.pending.get(key)

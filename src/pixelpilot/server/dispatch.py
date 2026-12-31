@@ -578,13 +578,7 @@ class WireGate(SafetyGate):
         try:
             if live:
                 await live.begin()
-            approved = await s.request(
-                key,
-                "confirm.request",
-                # The client starts its timer on receipt. Allow the reply
-                # and any speech already in progress to finish. A missing
-                # reply still times out without authorizing anything.
-                max(60, auto + 5),
+            card = s.asking_card = dict(
                 confirm_id=key,
                 cmd_id=s.cmd_id,
                 summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
@@ -594,8 +588,12 @@ class WireGate(SafetyGate):
                 # the user (ConfirmReply `auto`). Only offered here.
                 **({"auto_s": auto} if auto else {}),
             )
+            # The client starts its timer on receipt. Allow the reply
+            # and any speech already in progress to finish. A missing
+            # reply still times out without authorizing anything.
+            approved = await s.request(key, "confirm.request", max(60, auto + 5), **card)
         finally:
-            s.asking = None
+            s.asking = s.asking_card = None
             s.asking_delete = False
             if voice:
                 voice.last_answered = time.monotonic()

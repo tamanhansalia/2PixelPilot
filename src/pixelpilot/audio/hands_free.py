@@ -62,6 +62,12 @@ HANGOVER_MS, ANSWER_HANGOVER_MS = 680, 500
 # cross the voice detector's 90 ms threshold after the timer message.
 ANSWER_GRACE_S = 0.22
 ANSWER_FINISH_S = 4.0
+# How sure the speech model must be of words that do something (Transcript.sure). Measured 30 Dec 2026 with Parakeet
+# v3: this drops 13 of 16 noises that came out as a request, and 1 of 231 spoken ones, which was misheard.
+SURE = 0.5
+# "Yeah." and "Okay." are what a noise most often comes out as: 16 of 482, at 0.67 at most.
+SURE_YES = 0.7
+_NOISY_YES = {"yeah", "ok", "okay"}
 # Requests said while a task runs wait in line and start by themselves when it
 # ends: at most this many, so an open microphone beside a talking video cannot
 # line up task after task.
@@ -138,6 +144,25 @@ def yes_no(text: str, *, deleting: bool = False) -> bool | None:
         return None
     # "go ahead" and "do it" say yes without a yes word.
     return True if any(w in _AGREE for w in said) or " ".join(said) in _AGREE_PHRASES else None
+
+
+def sure(heard: str, least: float = SURE) -> bool:
+    """Did someone say this? Noise comes out as words the model is not sure
+    of. A recognizer that does not say how sure it is counts as sure."""
+    return getattr(heard, "sure", 1.0) >= least
+
+
+def sure_yes(heard: str) -> bool:
+    """A yes clear enough to act on."""
+    return sure(heard, SURE_YES if set(_words(clean_transcript(heard))) <= _NOISY_YES else SURE)
+
+
+def always_counts(heard: str) -> bool:
+    """A stop, a wait or a no, however unclear: heard wrongly, it costs one more try."""
+    text = command(heard)
+    if is_stop(text) or steering.stops(text) or steering.holds(text):
+        return True
+    return yes_no(heard) is False and only_answers(heard)
 
 
 def only_answers(text: str) -> bool:
@@ -280,13 +305,17 @@ class VoiceCountdown:
                 return
             # The VAD saw speech during this question. A yes or no goes
             # straight to the same future in recognize(), even after zero.
-            note("countdown held for a spoken answer")
-            delay = ANSWER_FINISH_S if listening else 0
-            limit = loop.call_later(delay, s.resolve, key, None)
-            future.add_done_callback(lambda _: limit.cancel())
+            self.heard_at_zero(key, automatic, listening, future)
 
         timer = loop.call_later(ANSWER_GRACE_S, decide)
         future.add_done_callback(lambda _: timer.cancel())
+
+    def heard_at_zero(self, key, automatic, listening, future):
+        """There was a sound during the countdown, and no answer yet."""
+        note("countdown held for a spoken answer")
+        delay = ANSWER_FINISH_S if listening else 0
+        limit = asyncio.get_running_loop().call_later(delay, self.session.resolve, key, None)
+        future.add_done_callback(lambda _: limit.cancel())
 
     def resolve_answer(self, heard, question, *, over_reply=False):
         s = self.session
@@ -296,7 +325,7 @@ class VoiceCountdown:
         if answer is None:
             return False
         key, by_voice = question
-        if answer and (over_reply or not by_voice):
+        if answer and (over_reply or not by_voice or not sure_yes(heard)):
             return False
         note("approval by voice" if answer else "declined by voice")
         s.resolve(key, answer)
@@ -325,6 +354,10 @@ class HandsFree(VoiceCountdown):
         self.job = None
         self.busy = False
         self.question = self.ended_on = None
+        # What was heard during the question on screen that is no answer:
+        # (its id, 1 for unclear words or 2 for clear ones). Noise leaves none.
+        self.doubt: tuple[str, int] = ("", 0)
+        self.asked_again = ""  # the question whose countdown was started over
         self.use_early = check_mode(session.cfg.stt_early) != "off"  # this recognizer always runs locally
         # The app is reading a reply aloud (client.state `speaking`), with the
         # microphone open: until `reply_tail` samples after it ends, a phrase
@@ -511,6 +544,65 @@ class HandsFree(VoiceCountdown):
             phrase, self.pending = self.pending, None
             await self.recognize(phrase)
 
+    def doubted(self, heard: str, key: str) -> None:
+        """Words during a question that did not answer it."""
+        # Not `command(heard)` alone: "Oops" is no request, but no silence either.
+        if yes_no(heard) is True or not command(heard, asked=True):
+            return
+        level = 2 if sure(heard) else 1
+        self.doubt = (key, max(level, self.doubt[1] if self.doubt[0] == key else 0))
+
+    def heard_at_zero(self, key, automatic, listening, future):
+        task = asyncio.create_task(self.weigh(key, automatic, listening, future))
+        future.add_done_callback(lambda _: task.cancel())
+
+    async def weigh(self, key, automatic, listening, future):
+        """The countdown ran out and something was heard during it. A noise is
+        silence: the step goes ahead. Unclear words, or a sound at the very
+        end: ask once more, with a new countdown (1 of 75 spoken noes came out
+        as nothing, and there must be time to say it again). Clear words that
+        are no answer: wait for one. Nothing here stops the task, which is
+        what a cough did on 30 Dec 2026."""
+        s = self.session
+        limit = time.monotonic() + ANSWER_FINISH_S
+        try:
+            while self.vad.utterance() or (self.job and not self.job.done()):
+                if time.monotonic() < limit:
+                    await asyncio.sleep(IDLE_POLL_S)
+                    continue
+                # A sound that does not end (music, a fan), or a slow computer.
+                sound = self.vad.utterance()[-OVERLONG_TAIL_S * RATE * 2 :]
+                heard = await self.recognizer.transcribe(sound, RATE) if sound else None
+                if future.done():
+                    return
+                if heard is not None and self.resolve_answer(heard, s.asking, over_reply=self.over_reply):
+                    return
+                if heard is None or (self.over_reply and yes_no(heard)):
+                    self.doubt = (key, 2)
+                else:
+                    self.doubted(heard, key)
+                break
+            level = self.doubt[1] if self.doubt[0] == key else 0
+            if future.done() or not self.active():
+                return
+            first = self.asked_again != key
+            if not level and not (listening and first):
+                note("only noise during the countdown: it counts as silence")
+                s.resolve(key, automatic)
+                return
+            again = level < 2 and first
+            self.doubt = ("", 0)
+            if again:
+                self.asked_again, self.timed_question = key, None
+                if not self.vad.utterance():
+                    self.question = None  # the new countdown starts in silence
+            note("unclear sound during the countdown: asking " + ("once more" if again else "until it is answered"))
+            await self.notice("I did not catch that. Please say yes or no." if level < 2 else "Please say yes or no.")
+            await s.ask_again(key, countdown=again)
+        except Exception as exc:
+            note(f"could not tell what was said ({type(exc).__name__})")
+            s.resolve(key, None)
+
     async def failed(self, exc: Exception):
         note(f"voice input failed ({type(exc).__name__})")
         if self.session.live is self:
@@ -604,7 +696,9 @@ class HandsFree(VoiceCountdown):
 
     def answers_it(self, heard: str) -> bool:
         """Only a yes or a no, for the question the last task ended on."""
-        return not self.partial and self.session.answerable() and (yes_no(heard) is True or only_answers(heard))
+        if self.partial or not self.session.answerable():
+            return False
+        return sure_yes(heard) if yes_no(heard) is True else only_answers(heard)
 
     async def send(self, text: str, question=None) -> bool:
         """Hand one request to the session. False when a task or a question
@@ -710,6 +804,13 @@ class HandsFree(VoiceCountdown):
             note("not acted on: heard while a reply was read aloud")
             if phrase.user_spoke and command(heard) and self.active():
                 await self.notice("I was still talking. Please say that again.")
+            if phrase.question and (phrase.user_spoke or yes_no(heard)):
+                self.doubt = (phrase.question[0], 2)  # someone may have answered: ask, do not go ahead
+            return ""
+        if not (sure(heard) or phrase.question or self.session.asking or self.partial or always_counts(heard)):
+            note("not acted on: the words were not clear")
+            if not phrase.busy and len(_words(command(heard))) > 1 and self.active():
+                await self.notice("I did not catch that. Please say it again.")
             return ""
         return heard
 
@@ -740,8 +841,12 @@ class HandsFree(VoiceCountdown):
                 elif self.resolve_answer(heard, question):
                     if yes_no(heard) is False and not (answers or phrase.over_reply or steering.stops(text)):
                         await self.notice("I took that as a no. If you want something else, please say it again.")
-                elif question and question == s.asking and not question[1] and yes_no(heard, deleting=s.asking_delete):
-                    await self.notice("This action needs a click to approve.")
+                elif question and question == s.asking and yes_no(heard, deleting=s.asking_delete):
+                    if question[1]:  # "Yeah." is also what a cough sounds like
+                        note("ignored a yes that was not clear")
+                        await self.notice("Was that a yes? Please say it again.")
+                    elif sure_yes(heard):
+                        await self.notice("This action needs a click to approve.")
                 elif is_stop(text) or (running and steering.stops(text)):
                     await s.stop()
                     if s.live is self:
@@ -749,7 +854,9 @@ class HandsFree(VoiceCountdown):
                     return
                 elif question or s.asking:
                     note("ignored a non-answer or an answer to an expired question")
-                    if text and not answers:
+                    if question and question == s.asking:
+                        self.doubted(heard, question[0])
+                    if text and not answers and sure(heard):
                         await self.notice(
                             "Please answer yes or no first. Then say that again."
                             if s.asking

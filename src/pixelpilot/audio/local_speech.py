@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib.metadata
+import math
 import os
 import shutil
 import sys
@@ -360,6 +361,22 @@ def language(supported: tuple[str, ...]) -> str:
     return supported[0]
 
 
+class Transcript(str):
+    """What was heard, and how sure the model was of it (`sure`, 0 to 1).
+
+    A cough, a door or a fan can come out as words: over 482 noises 93 did,
+    16 of them "Yeah." or "Okay.". The model gives such words low odds."""
+
+    sure: float = 1.0
+
+    @classmethod
+    def of(cls, text: str, logprobs) -> Transcript:
+        heard = cls(text)
+        if heard and logprobs:
+            heard.sure = math.exp(sum(logprobs) / len(logprobs))
+        return heard
+
+
 class Model:
     def __init__(self, spec: str):
         import numpy as np
@@ -375,6 +392,8 @@ class Model:
         self.asr = onnx_asr.load_model(
             m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
         )
+        # The same words, with the odds of each token. Whisper gives none here.
+        self.with_odds = self.asr.with_timestamps() if spec.startswith("parakeet") else None
 
     def transcribe(self, pcm: bytes, rate: int, language_hint: str = "") -> str:
         np = self.np
@@ -386,6 +405,9 @@ class Model:
             return ""
         # The loaded model is shared. Override its default only for this utterance.
         options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
+        if self.with_odds is not None:
+            heard = self.with_odds.recognize(wave, sample_rate=RATE, **options)
+            return Transcript.of(heard.text.strip(), heard.logprobs)
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
 
 

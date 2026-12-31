@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from pixelpilot.audio import hands_free
+from pixelpilot.audio.local_speech import Transcript
 from pixelpilot.cli import _config_from_args, build_parser
 from pixelpilot.providers.fake import FakeProvider
 from pixelpilot.server.session import Session
@@ -14,6 +15,20 @@ from test_hands_free import feed, utterance
 from test_instant import NoNetwork, ack, client, page_moved, send, until
 from test_named_targets import CHECKBOX, DELETE, chain_at
 from test_scroll_context import STATE
+
+
+# Sounds during the countdown that are neither a yes nor a no.
+HEARD = {"noise", "noise yeah", "mumble", "mumble no", "mumble twice", "music", "fan"}
+
+
+def heard(text, sure):
+    said = Transcript(text)
+    said.sure = sure
+    return said
+
+
+async def no_wait():
+    pass
 
 
 @pytest.fixture
@@ -54,6 +69,13 @@ def test_app_can_override_the_file_including_explicit_off(tmp_path, monkeypatch)
         "pause",
         "changed",
         "unclear",
+        "noise",
+        "noise yeah",
+        "mumble",
+        "mumble no",
+        "mumble twice",
+        "music",
+        "fan",
     ],
 )
 def test_inbox_highlight_then_one_question_and_at_most_one_trash_click(offline, monkeypatch, reply):
@@ -82,7 +104,9 @@ def test_inbox_highlight_then_one_question_and_at_most_one_trash_click(offline, 
                 while True:
                     event = json.loads(await ws.recv())
                     kind, d = event["type"], event["data"]
-                    if kind == "ax.query":
+                    if kind == "ax.query" and "at" not in d:  # no dialog is left open
+                        await send(ws, "ax.result", query_id=d["query_id"], frame=[128, 96], elements=[])
+                    elif kind == "ax.query":
                         await send(
                             ws,
                             "ax.result",
@@ -93,26 +117,50 @@ def test_inbox_highlight_then_one_question_and_at_most_one_trash_click(offline, 
                             elements=chain_at([CHECKBOX, DELETE], *d["at"]),
                         )
                     elif kind == "confirm.request":
-                        assert not questions and len(boxes) == 1
-                        assert d["auto_s"] == 5 and d["voice_allowed"] and "Delete" in d["summary"]
                         questions.append(d)
+                        assert len(boxes) == 1 and d["voice_allowed"] and "Delete" in d["summary"]
+                        assert d.get("auto_s") == 5 or len(questions) > 1
                         # Feedback is visible to the user. Capture still sees the selected list.
                         await page_moved(ws, s, "orange" if reply == "changed" else "green")
                         live = s.live
                         live.recognizer.transcribe = AsyncMock(
-                            return_value={"late no": "No, don't delete them", "unclear": "Which ones?"}.get(
-                                reply, reply
-                            )
+                            return_value={
+                                "late no": "No, don't delete them",
+                                "unclear": "Which ones?",
+                                "noise": "",
+                                "noise yeah": heard("Yeah.", 0.6),
+                                "music": "All the single ladies",
+                                "fan": "",
+                            }.get(reply, heard("Bon a fair", 0.3) if reply.startswith("mumble") else reply)
                         )
+                        if len(questions) > 1:
+                            # The same question again, never a new one.
+                            assert d["confirm_id"] == questions[0]["confirm_id"]
+                            assert clicks == ["click 15 25"] and s.asking[0] == d["confirm_id"]
+                            if reply in {"mumble", "fan"} or (reply == "mumble twice" and len(questions) == 2):
+                                assert d["auto_s"] == 5  # its countdown starts over, once
+                                await (utterance(s) if reply == "mumble twice" else feed(s, 4, loud=False) or no_wait())
+                                await send(ws, "confirm.reply", confirm_id=d["confirm_id"], approved=True, auto=True)
+                                continue
+                            assert ("auto_s" in d) == (reply == "mumble no")
+                            # A leftover timer of the card before it approves nothing now.
+                            if "auto_s" not in d:
+                                await send(ws, "confirm.reply", confirm_id=d["confirm_id"], approved=True, auto=True)
+                            live.recognizer.transcribe.return_value = "No." if reply == "mumble no" else "Yes."
+                            await feed(s, 20, loud=False)
+                            await utterance(s)
+                            continue
                         if reply == "late no":
                             feed(s, 6)  # speech before zero, endpoint after zero
                         if reply == "click":
                             await send(ws, "confirm.reply", confirm_id=d["confirm_id"], approved=True)
                             await send(ws, "confirm.reply", confirm_id=d["confirm_id"], approved=True, auto=True)
-                        elif reply in {"silent", "changed", "late no", "unclear", "mic stalled"}:
+                        elif reply in {"silent", "changed", "late no", "unclear", "mic stalled"} | HEARD:
                             if reply in {"silent", "changed"}:
                                 feed(s, 4, loud=False)
-                            if reply == "unclear":
+                            if reply in {"music", "fan"}:
+                                feed(s, 6)  # and it does not end
+                            elif reply in HEARD | {"unclear"}:
                                 await utterance(s)
                             await send(ws, "confirm.reply", confirm_id=d["confirm_id"], approved=True, auto=True)
                             if reply == "late no":
@@ -134,12 +182,65 @@ def test_inbox_highlight_then_one_question_and_at_most_one_trash_click(offline, 
                                 await page_moved(ws, s, "green" if line == "click 15 25" else "purple")
                     elif kind == "task.updated" and d["title"] == title and d["state"] in {"done", "stopped"}:
                         await s.job
-                        ok = reply in {"yes", "allow", "approve that", "click", "yes, delete it", "silent"}
-                        assert len(questions) == 1
+                        ok = reply in {"yes", "allow", "approve that", "click", "yes, delete it", "silent", "unclear"}
+                        ok = ok or reply in HEARD - {"mumble no"}
+                        assert len(questions) == {"mumble twice": 3}.get(
+                            reply, 2 if reply in {"unclear", "mumble", "mumble no", "music", "fan"} else 1
+                        )
                         assert clicks == ["click 15 25"] + (["click 67 25"] if ok else [])
                         assert d["state"] == ("done" if ok else "stopped")
                         assert s.live is not None
                         break
+
+    asyncio.run(run())
+
+
+def test_unclear_words_start_nothing_but_a_stop_always_counts(offline):
+    """ "Ah, money.", "Bon.": tasks nobody asked for, made of noise (30 Dec 2026)."""
+
+    async def run():
+        async with client("drive", provider="chatgpt:test", decider="local", stt_early="off") as (_, s):
+            await s.live_start(hands_free.PROVIDER)
+            live, s.heard, s.emit = s.live, AsyncMock(), AsyncMock()
+
+            async def say(text, sure):
+                live.recognizer.transcribe = AsyncMock(return_value=heard(text, sure))
+                await utterance(s)
+
+            await say("Bon.", 0.3)
+            await say("Ah, money.", 0.49)
+            s.heard.assert_not_awaited()
+            told = [c.kwargs["text"] for c in s.emit.await_args_list if c.kwargs.get("role") == "agent"]
+            assert told == ["I did not catch that. Please say it again."]  # not for one stray word
+            await say("Open Safari.", 0.51)
+            assert s.heard.await_args.args == ("Open Safari.",)
+            # The other half of a request is kept, however it was heard.
+            await say("Write an email to John saying", 0.8)
+            await say("I am late", 0.4)
+            assert s.heard.await_args.args == ("Write an email to John saying I am late",)
+            s.stop, s.live_stop = AsyncMock(), AsyncMock()
+            await say("Stop.", 0.2)
+            s.stop.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("voice_only", [False, True])
+def test_noise_never_says_yes(offline, voice_only):
+    """ "Yeah." at 0.39 to 0.67 is what 15 of 482 noises came out as. No countdown here: a send, a payment."""
+
+    async def run():
+        async with client("drive", provider="chatgpt:test", decider="local", stt_early="off") as (_, s):
+            await s.live_start(hands_free.PROVIDER)
+            s.asking = ("q", not voice_only)
+            answer = s.pending["q"] = asyncio.get_running_loop().create_future()
+            for said in (heard("Yeah.", 0.67), heard("Okay.", 0.4), heard("Yes.", 0.49)):
+                s.live.recognizer.transcribe = AsyncMock(return_value=said)
+                await utterance(s)
+                assert not answer.done()
+            s.live.recognizer.transcribe = AsyncMock(return_value=heard("Yes.", 0.56))
+            await utterance(s)
+            assert answer.done() == (not voice_only) and (voice_only or answer.result() is True)
 
     asyncio.run(run())
 
