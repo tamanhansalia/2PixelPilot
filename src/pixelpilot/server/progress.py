@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from dataclasses import dataclass, replace
 
 from ..brain.loop import same_app
 from ..commands import MUTATING
@@ -111,6 +112,18 @@ def task_for_good(task: str) -> bool:
     return bool(_FOR_GOOD_TASK.search(asked) or FOR_GOOD.search(asked) or _GONE_TWICE.search(asked))
 
 
+def more_than_for_good(name: str, dialog: str) -> bool:
+    """Besides saying that it cannot be undone, this button or its dialog
+    sends, pays, signs or takes a secret."""
+
+    def rest(text):
+        for words in (_GONE_TWICE, _FOR_GOOD_TASK, FOR_GOOD):
+            text = words.sub(" ", text)
+        return text
+
+    return needs_a_yes(rest(name)) or task_needs_a_yes(rest(dialog))
+
+
 _DURATION = re.compile(r"\b(wait|pause|delay|sleep|countdown|seconds?|minutes?|hours?|ms|secs?)\b", re.I)
 # Only unambiguous, individually spelled capital letters. No corrections
 # between similar-sounding letters or substitution inside a literal string.
@@ -129,6 +142,24 @@ def _only_holds(cmd) -> bool:
     back: the key would stay down."""
     key = str(cmd.args.get("key") or "").removeprefix("right")
     return cmd.verb == "release" or (cmd.verb == "hold" and key in _MODIFIERS)
+
+
+@dataclass
+class Agreed:
+    """The step the user last said yes to, or let run by not answering. Kept
+    until the task changes anything else, for the app's own "Are you sure?"
+    about that same step (WireGate.asks_again)."""
+
+    cmd_id: str
+    what: str  # the question as it was put to the user
+    name: str = ""  # the control it pressed
+    deletes: bool = False  # the question, or the key it pressed, deletes
+    dialog: str = ""  # the dialog that control sat in already
+    said_yes: bool = False  # a real yes, not a countdown that ran out
+    for_good: bool = False  # the question said that nobody can take it back
+    ran_t: float | None = None
+    looked: bool = False  # a dialog left open after it was looked for (SessionBrain._left_waiting)
+    popup: tuple[str, str] | None = None  # the click that answers the app's own dialog, and what that says
 
 
 def action_name(cmd):
@@ -221,7 +252,9 @@ class Progress:
         # may bring this to the front. See `current`.
         self.opening = None
         self.held = 0  # steps in a row held because the view changed (SessionBrain.look_again)
+        self.told = False  # the planner gave up on a held step once, and was told to go on
         self.last = None  # the last input that ran
+        self.agreed: Agreed | None = None
         rows = s.recent_work.sync(s)
         self.generation = s.recent_work.generation
         self.looks = self.search or self._looks_up(s, task, rows)
@@ -320,6 +353,19 @@ class Progress:
             self.recheck = True
             self.last_image = hash(frame.jpeg)
 
+    def ran(self, cmd, cmd_id, now):
+        """`cmd` went through: the step just agreed to, or one after it."""
+        agreed = self.agreed
+        if agreed is None or _only_holds(cmd):
+            return
+        if agreed.cmd_id == cmd_id:
+            agreed.ran_t = now
+        elif agreed.popup and agreed.popup[0] == cmd_id:
+            # One popup per yes: the next one is a question of its own.
+            self.agreed = replace(agreed, cmd_id=cmd_id, dialog=agreed.popup[1], ran_t=now, looked=False, popup=None)
+        else:
+            self.agreed = None
+
     def fills_search(self, cmd):
         """Words typed right after a click, and Return right after those.
         In a search field nothing is selected or changed by it, and in any
@@ -355,4 +401,13 @@ class Progress:
                 return "The last step did not run. Do it on the current view, or ask the user. Do not claim success."
             if cmd.verb == "done" and not self.actions:
                 return "No input has run. Verify the result or ask the user. Do not claim success."
+        if self.held and not self.told and cmd.verb == "say" and "?" not in cmd.args["text"]:
+            # "The delete was blocked because the screen changed" ended the
+            # request (30 Dec 2026). Nothing was blocked: the page was still
+            # loading. Once, so that a real problem is still said.
+            self.told = True
+            return (
+                "That was not shown: nobody refused the step, it only waited for the page to settle. Do it now on this "
+                "view. Use say only to ask the user something you cannot find out."
+            )
         return None

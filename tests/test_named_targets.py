@@ -215,7 +215,9 @@ async def drive(monkeypatch, script, title, elements, moves, capability=True):
             while True:
                 ev = json.loads(await ws.recv())
                 kind, d = ev["type"], ev["data"]
-                if kind == "ax.query":
+                if kind == "ax.query" and "at" not in d:  # is a dialog left open?
+                    await send(ws, "ax.result", query_id=d["query_id"], elements=[], frame=[128, 96])
+                elif kind == "ax.query":
                     queries.append(d["at"])
                     f = s.ring.newest()
                     await send(

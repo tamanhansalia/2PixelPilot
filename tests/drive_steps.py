@@ -46,7 +46,9 @@ class Played:
         return [line for line, _ in self.posted]
 
 
-async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line, extra, table, fronts, named, cfg):
+async def _play(
+    monkeypatch, said, turns, at, reply, auto, delay, state, on_line, extra, table, fronts, named, dialog, cfg
+):
     script = [*(t if t.endswith("\n") else t + "\n" for t in turns), 'done "Finished"\n']
     planner = FakeProvider(script=[*script, 'say "I stopped."\n', 'say "I stopped."\n'], chunk=500)
     planner.name = "chatgpt:test"
@@ -104,6 +106,9 @@ async def _play(monkeypatch, said, turns, at, reply, auto, delay, state, on_line
                     out.queries.append(d["at"])
                     if delay is not None:  # None: the app never answers
                         late.append(asyncio.create_task(answer(d)))
+                elif kind == "ax.query" and dialog != "no answer":
+                    els = [dialog] if dialog else []
+                    await send(ws, "ax.result", query_id=d["query_id"], elements=els, windows=[], frame=[128, 96])
                 elif kind == "confirm.request":
                     out.asks.append(d)
                     if reply == "silence":  # nobody answers: only an offered yes counts
@@ -153,6 +158,7 @@ def play(
     table=None,
     fronts=None,
     named=True,
+    dialog=None,
     **cfg,
 ):
     """`turns`: the planner's replies. `at`: what the app finds under a point,
@@ -160,11 +166,29 @@ def play(
     takes to say so, None for never. `table`: the elements the app lists, for
     Private mode (then it is never asked about a point). `fronts`: the apps
     the Mac says are in front after an `open`, one per question (default: the
-    one opened). `named`: the reply to `open` names the app."""
+    one opened). `named`: the reply to `open` names the app. `dialog`: the one
+    element the app lists when asked for all of them ("no answer": it does not
+    say)."""
     turns = [turns] if isinstance(turns, str) else turns
     chain = at if callable(at) else list(at)
     return asyncio.run(
-        _play(monkeypatch, said, turns, chain, reply, auto, delay, state, on_line, extra, table, fronts, named, cfg)
+        _play(
+            monkeypatch,
+            said,
+            turns,
+            chain,
+            reply,
+            auto,
+            delay,
+            state,
+            on_line,
+            extra,
+            table,
+            fronts,
+            named,
+            dialog,
+            cfg,
+        )
     )
 
 

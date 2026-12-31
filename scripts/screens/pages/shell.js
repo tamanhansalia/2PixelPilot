@@ -55,3 +55,28 @@
   }, true);
   document.addEventListener("mousedown", () => document.body.classList.remove("textsel"), true);
 })();
+
+// The app's own "Are you sure?" on top of the page. Nothing happens to the
+// items until its button is pressed, and the page behind takes no clicks.
+function simDialogText(box) {
+  // As ElementContext.dialogText on the Mac: the title, then the texts, no buttons.
+  const texts = [...box.querySelectorAll("h2, p")].map((e) => e.textContent.trim());
+  return texts.join(" ").slice(0, 300);
+}
+function simAsk({title, text, yes, no = "Cancel", then}) {
+  const shade = document.createElement("div");
+  shade.style.cssText = "position:fixed;inset:0;background:rgba(32,33,36,.55);z-index:80;display:flex;align-items:center;justify-content:center;font:14px Arial,sans-serif";
+  const button = (name, on) => `<button data-x="${on}" style="border:0;background:none;color:#0b57d0;font:600 14px Arial;padding:10px 16px;border-radius:18px;cursor:pointer">${name}</button>`;
+  shade.innerHTML = `<div role="alertdialog" aria-label="${title}" style="background:#fff;border-radius:12px;padding:22px 24px 14px;width:430px;color:#202124">
+    <h2 style="margin:0 0 12px;font:400 20px Arial">${title}</h2><p style="margin:0 0 20px;line-height:20px">${text}</p>
+    <div style="text-align:right">${button(no, "no")}${button(yes, "yes")}</div></div>`;
+  shade.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const b = e.target.closest("[data-x]");
+    if (!b) return;
+    shade.remove();
+    simLog("dialog " + b.dataset.x);
+    if (b.dataset.x === "yes") then();
+  });
+  document.body.appendChild(shade);
+}

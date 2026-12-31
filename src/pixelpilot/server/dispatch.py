@@ -37,12 +37,12 @@ from ..decide.local import names_bin, risky
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
+from ..safety.gate import DELETE_KEYS, MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
 from ..safety import named_click
 from ..safety.gate import element_describe, element_names, generic_confirm, has_line_break
 from ..tasks.routines import Recording
-from .progress import _BULK, _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name
-from .progress import needs_a_yes, task_needs_a_yes
+from .progress import _BULK, _DELETE, NEEDS_YES, SECRET_FIELD, Agreed, Heard, _only_holds, action_name
+from .progress import more_than_for_good, needs_a_yes, task_for_good, task_needs_a_yes
 
 
 def log(line: str) -> None:
@@ -62,6 +62,11 @@ def target(cmd, frame):
         y=a.get("y", a.get("y1")),
         display=frame.meta.get("display", 0),
     )
+
+
+def _deletes_by_key(cmd) -> bool:
+    keys = {normalize_key(k) for k in cmd.args.get("keys") or []} if cmd.verb == "press" else set()
+    return bool(keys & DELETE_KEYS)
 
 
 CLIPBOARD_NOTICE = "I copied a picture to your clipboard. It replaced what you had copied before."
@@ -230,6 +235,9 @@ AUTO_HELD = {"shift", "cmd"}  # held, these make a click a selection
 AUTO_FIELDS = PICK_ROLES - {"AXCheckBox", "AXRadioButton"}  # text fields; a checkbox may say "I agree"
 # What Session.resolve gets for a reply the client gave by that default.
 AUTO_YES = "auto"
+# How long after a step the user agreed to its app may ask "Are you sure?" and
+# have that taken as the same question. A slow model needs a few seconds to see it.
+ASKS_AGAIN_S = 60.0
 
 
 class WireGate(SafetyGate):
@@ -450,8 +458,52 @@ class WireGate(SafetyGate):
             return 0.0
         return seconds
 
+    def asks_again(self, cmd, verdict, shown) -> bool:
+        """This line answers the app's own "Are you sure?" about the step the
+        user agreed to a moment ago, so they are not asked a second time.
+
+        30 Dec 2026: "delete it" on 129 mails was agreed to and clicked, Gmail
+        put up "This action will affect all 129 conversations" [OK], and that
+        click was one more question. Nobody answered it, so the popup stayed
+        and nothing was deleted. Any app can do this.
+
+        Only a plain click on a button the app named, in a dialog that was not
+        there before that step, while the task did nothing else since, in the
+        same app and view. The button must go on with the step: OK or Continue,
+        the same name, or a delete after a delete. Not what the gate asks about
+        whatever the settings (a payment, credentials, a second send), and not
+        a dialog that says more than was agreed to: that it sends, pays, or
+        cannot be undone. That one is news to the user, unless they said yes to
+        just that ("Empty Trash", then "permanently erase the items?")."""
+        s, work = self.s, getattr(self, "work", None)
+        agreed = getattr(work, "agreed", None)
+        if agreed is None or agreed.ran_t is None or agreed.dialog or verdict.force or self.held_keys():
+            return False
+        if s.clock.now() - agreed.ran_t > ASKS_AGAIN_S or not work.current(s):
+            return False
+        plain = cmd.args.get("count", 1) == 1 and cmd.args.get("button", "left") == "left"
+        if cmd.verb not in ("click", "el_press") or not plain or not shown or shown.get("role") != "AXButton":
+            return False
+        name, dialog = element_name(shown).strip(), element_dialog(shown)
+        if not name or not dialog:
+            return False
+        same = name.casefold() == agreed.name.casefold() or (agreed.deletes and _DELETE.search(name))
+        if not (same or generic_confirm(name)):
+            return False
+        if work.needs_yes and not agreed.said_yes:
+            return False
+        if not (needs_a_yes(name) or task_needs_a_yes(dialog)):
+            return True
+        return agreed.said_yes and agreed.for_good and not more_than_for_good(name, dialog)
+
     async def ask(self, cmd, verdict):
         s = self.s
+        shown = getattr(self, "named_target", None) or getattr(self, "hit", None) or command_element(cmd)
+        if WireGate.asks_again(self, cmd, verdict, shown):
+            # Used up when this click has run, not when it was held for a moving page.
+            self.work.agreed.popup = (s.cmd_id, element_dialog(shown))
+            log("the app asked again about the step just agreed to: going on")
+            return True
         self.asked_cmd = s.cmd_id
         self.confirmation_failure = None
         key = uuid.uuid4().hex
@@ -563,6 +615,16 @@ class WireGate(SafetyGate):
             self.confirmation_failure = "Confirmation declined." if approved is False else "Confirmation timed out."
             if work:
                 work.blocked = action_name(cmd)
+        elif work:
+            work.agreed = Agreed(
+                s.cmd_id,
+                what,
+                name=element_name(shown or command_element(cmd) or {}).strip(),
+                deletes=bool(_DELETE.search(what)) or _deletes_by_key(cmd),
+                dialog=dialog,
+                said_yes=not by_default,
+                for_good=task_for_good(what) or getattr(work, "for_good", False),
+            )
         elapsed = round((time.monotonic() - started) * 1000)
         log(f"asked before {cmd.verb}: {answer} (mode={getattr(s, 'mode', 'unknown')}, wait_ms={elapsed})")
         await s.label("Working")
@@ -816,6 +878,7 @@ class WireSink(Executor):
         if cmd.verb in MUTATING:
             if self.work:
                 self.work.delivered(cmd, frame)
+                self.work.ran(cmd, s.cmd_id, s.clock.now())
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))
             s.action_times.append(
@@ -1456,10 +1519,30 @@ class SessionBrain(Brain):
             self.killswitch.trigger("The target changed. Check the selection before trying again.")
             return
         self.feedback.append(
-            f"{cmd.as_written} did not run: the screen changed after your screenshot. Look at the new one. If the "
-            "same items are still selected, do the step again; if not, select them again first. If you cannot tell, "
-            "ask the user with say."
+            f"{cmd.as_written} did not run yet: the screen changed after your screenshot. Nobody refused it. Look at "
+            "the new one. If the same items are still selected, do the step again now; if not, select them again "
+            "first. If you cannot tell, ask the user with say."
         )
+
+    async def _left_waiting(self) -> str | None:
+        """The dialog the app put up in answer to the step the user agreed to,
+        when it is still open and the planner says it is finished.
+
+        "Delete" and `done` in one reply: Gmail asked "Are you sure?", and the
+        user heard that the mails were gone. Looked for once per step, so a
+        dialog that has nothing to do with it costs one more look, not the
+        task. A client that cannot say changes nothing."""
+        s, work = self.executor.s, self.work
+        agreed = work.agreed if work else None
+        if agreed is None or agreed.ran_t is None or agreed.looked or "ax.query" not in s.capabilities:
+            return None
+        agreed.looked = True
+        for el in await s.ax_query(1.0) or ():
+            text = element_dialog(el)
+            if text and text != agreed.dialog and el.get("role") == "AXButton":
+                log("not done yet: the app's own dialog is still open")
+                return text
+        return None
 
     def refuses_long_type(self, cmd, timing, assessment) -> bool:
         """A Windows Drive `type` line over WINDOWS_DRIVE_TYPE_CHARS is refused

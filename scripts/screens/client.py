@@ -92,6 +92,8 @@ AX_JS = """JSON.stringify((() => {
       const row = e.closest("[role=row], tr");
       if (row) el.ancestor = clip(row.textContent).slice(0, 60);
     }
+    const box = e.closest("[role=dialog], [role=alertdialog]");
+    if (box) { el.dialog = clip(simDialogText(box)); if (leaf) leaf.dialog = el.dialog; }
     out.push(el);
     if (leaf) out.push(leaf);
   }
@@ -155,6 +157,8 @@ AX_AT_JS = """JSON.stringify(((X, Y) => {
       const row = e.closest("[role=row], tr");
       if (row) el.ancestor = clip(row.textContent).slice(0, 60);
     }
+    const around = e.closest("[role=dialog], [role=alertdialog]");
+    if (around && around !== e) el.dialog = simDialogText(around);
     out.push(el);
     if (CONTROLS.includes(role)) break;
   }

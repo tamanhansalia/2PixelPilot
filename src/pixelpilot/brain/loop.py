@@ -3627,6 +3627,11 @@ class Brain:
         """The verdict asked because the line would send again."""
         return "sends again: " in verdict.reason
 
+    async def _left_waiting(self) -> str | None:
+        """What a dialog says that the last step left open, or None. Only a
+        client can tell (server/dispatch.py)."""
+        return None
+
     def _draw_only_done(self) -> bool:
         """Done after a run that only drew (box, circle, ...): a drawing
         changes nothing in the app, so it does not do a task that asks for an
@@ -4489,6 +4494,18 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
+                if turn < self.cfg.max_turns and (asks := await self._left_waiting()):
+                    self._log("done_check", ok=False, reason="the app's dialog is open")
+                    self.feedback.append(
+                        f"You wrote done, but the app answered your last step with a dialog that is still open: "
+                        f"{quote(asks[:160])}. Until it is answered the step has not happened. Look at the new "
+                        "screenshot and press its button that goes on with what the user asked for. If it has nothing "
+                        "to do with the task, write done again."
+                    )
+                    self._done_summary = None
+                    if self._after_repeat(changes0, result):
+                        break
+                    continue
                 # Dry-run ends as done without a verdict, so it has nothing to gain.
                 retry_until = None if self.cfg.dry_run else start + self.cfg.max_seconds
                 p = await self._verify_done(summary, retry_until) if self.cfg.verify_done else None
