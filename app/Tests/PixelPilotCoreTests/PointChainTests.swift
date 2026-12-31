@@ -33,6 +33,22 @@ import Testing
         #expect(chain[1].layer == "dialog")
     }
 
+    @Test func dialogContextOmitsRepeatedNeutralButtonsButKeepsWarnings() {
+        let window = FakeNode("AXWindow")
+        let dialog = window.add(FakeNode("AXGroup", subrole: "AXApplicationAlertDialog", title: "Confirm bulk action"))
+        dialog.add(FakeNode("AXStaticText", title: "Move 127 conversations to Trash?"))
+        let cancel = dialog.add(FakeNode("AXButton", title: "Cancel"))
+        cancel.add(FakeNode("AXStaticText", value: "Cancel"))
+        let ok = dialog.add(FakeNode("AXButton", title: "OK"))
+        ok.add(FakeNode("AXStaticText", value: "OK"))
+        #expect(ElementContext.chain(from: ok)[0].dialog == "Confirm bulk action Move 127 conversations to Trash?")
+        let another = dialog.add(FakeNode("AXButton", title: "Continue"))
+        another.add(FakeNode("AXStaticText", label: "Permanently delete", value: "Continue"))
+        #expect(ElementContext.chain(from: ok)[0].dialog.contains("Permanently delete"))
+        ok.add(FakeNode("AXStaticText", value: "This cannot be undone."))
+        #expect(ElementContext.chain(from: ok)[0].dialog.contains("This cannot be undone."))
+    }
+
     @Test func anItemOfAnOpenMenuIsInThatLayer() {
         let app = FakeNode("AXApplication")
         let menu = app.add(FakeNode("AXMenu"))

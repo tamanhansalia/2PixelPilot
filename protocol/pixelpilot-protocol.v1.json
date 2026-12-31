@@ -24,7 +24,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.at", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "memory"],
+  "x-capabilities": ["ax.query", "ax.at", "ax.surface", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "memory"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -349,6 +349,7 @@
         "enabled": {"type": "boolean"},
         "help": {"type": "string", "description": "AX help text (tooltip)."},
         "ancestor": {"type": "string", "description": "For an element with no name: its nearest named ancestor (not a window)."},
+        "focused": {"type": "boolean", "description": "True only on the same focused text field at both ends of a focused_only scan."},
         "chrome_profile": {"type": "string", "enum": ["menu", "other"], "description": "The browser toolbar profile button or a row in its native Other Chrome profiles group. Omitted for web content."},
         "dialog": {"type": "string", "description": "The title and text of the sheet, dialog or alert the element sits in."},
         "layer": {"type": "string", "enum": ["menu", "popover", "sheet", "dialog"], "description": "The open menu, popover, sheet or dialog the element sits in, on top of the app. Listed first."},
@@ -362,6 +363,7 @@
       "properties": {
         "query_id": {"type": "string"},
         "app": {"type": ["string", "null"]},
+        "surface": {"type": "string", "pattern": "^[a-f0-9]{1,16}$", "description": "Opaque, process-local identity of the focused window and exact document. Absent when unknown. Never the title, URL or account."},
         "elements": {"type": "array", "items": {"$ref": "#/$defs/AXElement"}},
         "windows": {"type": "array", "items": {"$ref": "#/$defs/Rect"}},
         "frame": {"$ref": "#/$defs/Size"},
@@ -522,6 +524,7 @@
       "properties": {
         "task_id": {"type": ["integer", "string"]},
         "state": {"enum": ["active", "queued", "done", "stopped"]},
+        "outcome": {"enum": ["needs_input"], "description": "The run ended by asking the user. Do not display this as successful completion."},
         "title": {"type": "string"},
         "notes": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]},
         "routine": {"$ref": "#/$defs/RoutinePlan", "description": "A candidate for the user to review and explicitly save, only on successful user tasks."},
@@ -579,6 +582,7 @@
       "properties": {
         "query_id": {"type": "string"},
         "app": {"type": ["string", "null"]},
+        "focused_only": {"type": "boolean", "description": "Only with ax.surface. Restrict the walk to the focused window and its sheets. A change of window or document invalidates the read."},
         "chrome_profiles": {"type": "boolean", "description": "Request only native Chrome profile controls, skipping page content."},
         "at": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[x, y] in frame pixels."}
       },

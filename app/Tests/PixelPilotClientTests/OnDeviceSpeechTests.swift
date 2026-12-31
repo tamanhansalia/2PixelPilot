@@ -11,6 +11,7 @@ final class FakeRecognizer: OnDeviceRecognizer {
     var allowed: Bool
     var result: Result<String, Error>
     var heard: [Data] = []
+    var waitForSpeech: (() async -> Void)?
 
     init(onDevice: Bool = true, allowed: Bool = true, result: Result<String, Error> = .success("open safari")) {
         self.onDevice = onDevice
@@ -22,6 +23,7 @@ final class FakeRecognizer: OnDeviceRecognizer {
     func authorize() async -> Bool { allowed }
     func transcribe(_ pcm: Data, locale: Locale) async throws -> String {
         heard.append(pcm)
+        await waitForSpeech?()
         return try result.get()
     }
 }
@@ -117,6 +119,41 @@ final class FakeRecognizer: OnDeviceRecognizer {
         #expect(r.heard == [PCMChunker.littleEndian([100, -100, 200, 50])])  // the whole recording, once
         #expect(errors().isEmpty)
         #expect(s.talkPCM.isEmpty)  // not kept after use
+    }
+
+    @Test func aLateShortcutReleaseCannotSubmitPartialSpeechAfterStop() {
+        let (s, sent, _) = session(FakeRecognizer())
+        s.beginTalk()
+        s.sendAudio(PCMChunker.littleEndian([7, -7]), seq: 1)
+        s.userStop()
+        s.endAudio()
+        #expect(s.stopped && s.talkPCM.isEmpty)
+        #expect(!sent().contains { $0.type == EventType.inputAudioEnd })
+    }
+
+    @Test func aLateTranscriptCannotUndoStopOrReplaceANewerRequest() async throws {
+        for stopped in [true, false] {
+            let r = FakeRecognizer()
+            var finish: CheckedContinuation<Void, Never>?
+            r.waitForSpeech = {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { finish = continuation }
+                }
+            }
+            let (s, sent, errors) = session(r)
+            talk(s)
+            audioError(s, fallback: true)
+            let pending = try #require(s.transcription)
+            try await waitFor { finish != nil }
+            let release = try #require(finish)
+            if stopped { s.userStop() } else { s.sendText("open calculator") }
+            release.resume()
+            await pending.value
+            #expect(s.stopped == stopped)
+            #expect(sent().filter { $0.type == EventType.inputTextAppend }.compactMap { $0.data["text"]?.string }
+                == (stopped ? [] : ["open calculator"]))
+            #expect(errors().isEmpty)
+        }
     }
 
     @Test func whenAppleCannotHearItTheBrainsMessageShows() async throws {

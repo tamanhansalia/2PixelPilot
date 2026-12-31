@@ -24,7 +24,7 @@ from PIL import Image, ImageChops, ImageDraw
 from pixelpilot.commands import parse_line
 from pixelpilot.draw import ALL_DRAW_VERBS
 
-from .chrome import MODS, H, W, Chrome
+from .chrome import MODS, H, W, Chrome, allowed_press
 
 HEADER = struct.Struct(">BdI")
 # What the Mac app's ax.query answers for the app in front: its windows' named
@@ -32,7 +32,7 @@ HEADER = struct.Struct(">BdI")
 # them from the browser's accessibility tree; LiveSupport.swift `collect`).
 # Here the same list is read from the page: a control counts only by its tag
 # or its `role` attribute, as the browser would report it.
-AX_JS = """JSON.stringify((() => {
+_AX_LIST = """JSON.stringify(((focused) => {
   const out = [];
   const clip = (s) => (s || "").replace(/\\s+/g, " ").trim().slice(0, 120);
   const roleOf = (e) => {
@@ -69,16 +69,18 @@ AX_JS = """JSON.stringify((() => {
     if (r.width <= 1 || r.height <= 1 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
     if (cs.visibility === "hidden" || cs.display === "none") continue;
     const el = {role, x: Math.max(0, Math.round(r.left)), y: Math.max(0, Math.round(r.top)), w: Math.round(r.width), h: Math.round(r.height)};
-    const label = clip(e.getAttribute("aria-label") || e.getAttribute("title"));
+    const label = clip(e.getAttribute("aria-label") || e.labels?.[0]?.innerText || e.getAttribute("title"));
     const text = clip(e.textContent);
     if (role === "AXStaticText") {
       el.value = text;
+      if (focused && e.closest("[role=status], [role=alert]")) el.role = "AXStatus";
       // Its box is the words', as on a Mac, not the whole column's.
       const words = document.createRange(); words.selectNodeContents(e);
       const w = words.getBoundingClientRect(), right = Math.min(r.right, w.right), left = Math.max(r.left, w.left, 0);
       if (right - left > 1) { el.x = Math.round(left); el.w = Math.round(right - left); }
     }
     else if (["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].includes(role)) {
+      if (focused && e === document.activeElement && !e.disabled && !e.readOnly) el.focused = true;
       if (label) el.label = label;
       if (e.getAttribute("placeholder")) el.placeholder = clip(e.getAttribute("placeholder"));
       const v = clip(e.value !== undefined ? e.value : e.textContent);
@@ -92,13 +94,19 @@ AX_JS = """JSON.stringify((() => {
       const row = e.closest("[role=row], tr");
       if (row) el.ancestor = clip(row.textContent).slice(0, 60);
     }
-    const box = e.closest("[role=dialog], [role=alertdialog]");
-    if (box) { el.dialog = clip(simDialogText(box)); if (leaf) leaf.dialog = el.dialog; }
+    const around = e.closest("dialog[open], [role=dialog], [role=alertdialog]");
+    if (around) {
+      const info = {layer: "dialog", dialog: simDialogText(around)};
+      Object.assign(el, info);
+      if (leaf) Object.assign(leaf, info);
+    }
     out.push(el);
     if (leaf) out.push(leaf);
   }
   return out;
-})())"""
+})(%s))"""
+AX_JS = _AX_LIST % "false"
+FOCUSED_AX_JS = _AX_LIST % "true"
 # One point (`ax.query` with `at`), as a Chromium page answers the Mac app's
 # hit test: the text under the point when there is some, then every element
 # up the tree that Accessibility would list, up to and including the first
@@ -145,7 +153,7 @@ AX_AT_JS = """JSON.stringify(((X, Y) => {
     const r = e.getBoundingClientRect();
     if (!(r.left <= X && X < r.right && r.top <= Y && Y < r.bottom)) break;
     const el = {role, ...box(r)};
-    const label = clip(e.getAttribute("aria-label") || e.getAttribute("title"));
+    const label = clip(e.getAttribute("aria-label") || e.labels?.[0]?.innerText || e.getAttribute("title"));
     if (["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].includes(role)) {
       if (label) el.label = label;
       if (e.getAttribute("placeholder")) el.placeholder = clip(e.getAttribute("placeholder"));
@@ -157,20 +165,23 @@ AX_AT_JS = """JSON.stringify(((X, Y) => {
       const row = e.closest("[role=row], tr");
       if (row) el.ancestor = clip(row.textContent).slice(0, 60);
     }
-    const around = e.closest("[role=dialog], [role=alertdialog]");
-    if (around && around !== e) el.dialog = simDialogText(around);
     out.push(el);
     if (CONTROLS.includes(role)) break;
   }
+  const around = document.elementFromPoint(X, Y).closest("dialog[open], [role=dialog], [role=alertdialog]");
+  if (around) for (const el of out) Object.assign(el, {layer: "dialog", dialog: simDialogText(around)});
   return out;
 })(%d, %d))"""
 FOCUS_JS = """JSON.stringify((() => {
   const e = document.activeElement;
   if (!e || e === document.body) return {role: "AXWebArea", title: document.title};
-  const name = e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.getAttribute("title") || "";
-  if ((e.getAttribute("role") || "") === "combobox") return {role: "AXComboBox", title: name};
-  if (e.tagName === "INPUT") return {role: /search/i.test(name) ? "AXSearchField" : "AXTextField", title: name};
-  if (e.tagName === "TEXTAREA" || e.isContentEditable) return {role: "AXTextArea", title: name || document.title};
+  const name = e.getAttribute("aria-label") || e.labels?.[0]?.innerText || e.getAttribute("placeholder") || e.getAttribute("title") || "";
+  const dialog = e.closest("dialog[open], [role=dialog], [role=alertdialog]");
+  const context = dialog ? {context: simDialogText(dialog)} : {};
+  if ((e.getAttribute("role") || "") === "combobox") return {role: "AXComboBox", title: name, ...context};
+  if (e.tagName === "INPUT") return {role: /search/i.test(name) ? "AXSearchField" : "AXTextField", title: name, ...context};
+  if (e.tagName === "TEXTAREA" || e.isContentEditable) return {role: "AXTextArea", title: name || document.title, ...context};
+  if (dialog) return {role: e.tagName === "BUTTON" ? "AXButton" : "AXGroup", title: name || e.innerText, context: simDialogText(dialog)};
   return {role: "AXGroup", title: name || document.title};
 })())"""
 
@@ -225,6 +236,7 @@ class SimClient:
         self._send_lock = asyncio.Lock()
         self._frame_lock = asyncio.Lock()  # a screenshot never overlaps an input: its capture time is true
         self.ax_queries = 0
+        self.surface_key = secrets.token_bytes(16)  # one isolated window per session
         self._tasks: list[asyncio.Task] = []
 
     # ------------------------------------------------------------------ wire
@@ -276,14 +288,16 @@ class SimClient:
         im.save(out, "JPEG", quality=70)
         return out.getvalue()
 
-    async def open(self, what: str) -> None:
-        """From the desktop page: a browser with a new tab, or the mailbox
-        itself. On any other page the one under test is open already."""
-        if self.front != "Finder" and "newtab" not in await self.chrome.js("location.href"):
-            return
+    async def open(self, what: str) -> bool:
+        """Only the desktop and new tab can open another bundled page.
+        No model-supplied path or URL goes to the browser."""
+        current = await self.chrome.js("location.pathname.split('/').pop()")
+        if current not in {"desktop.html", "newtab.html"}:
+            return False
         page = "mail.html?brand=Gmail&host=mail.google.com" if "mail" in what.lower() else "newtab.html"
         await self.chrome.goto((await self.chrome.js("location.href")).rsplit("/", 1)[0] + "/" + page)
         self.front = "Google Chrome"
+        return True
 
     async def state(self) -> None:
         focus = json.loads(await self.chrome.js(FOCUS_JS) or "{}")
@@ -311,7 +325,10 @@ class SimClient:
             due = max(due + 0.25, time.monotonic() + 0.02)
             await asyncio.sleep(due - time.monotonic())
             try:
+                old = self.seq
                 await self.frame(force=time.monotonic() - self.last_sent >= 2.0)
+                if self.seq != old:
+                    await self.state()  # asynchronous dialogs can take focus after a command's reply
                 missed = 0
             except Exception:
                 missed += 1  # a page that is just loading has no picture for a moment
@@ -325,6 +342,12 @@ class SimClient:
         c = self.chrome
         if verb is None:
             return False, "bad_command"
+        if (
+            verb == "copy"
+            or (verb == "press" and not allowed_press(a["keys"], self.held))
+            or (verb == "click" and a.get("button", "left") != "left")
+        ):
+            return False, "unsupported_command"
         if verb == "click":
             await c.click(a["x"], a["y"], a.get("button", "left"), a.get("count", 1), self.held)
         elif verb == "double":
@@ -348,14 +371,15 @@ class SimClient:
         elif verb == "wait":
             await asyncio.sleep(min(a.get("ms", 0), 10000) / 1000)
         elif verb == "open":
-            await self.open(a.get("target") or a.get("name") or line)
+            if not await self.open(a.get("target") or a.get("name") or a.get("text") or line):
+                return False, "open_not_found"
         elif verb == "clear":
             self.marks = []
         elif verb in ALL_DRAW_VERBS and "x" in a:
             # In the frames, as in the Mac app's Drive: a mark stays 6 s and fades.
             rect = (a["x"], a["y"], a["x"] + a.get("w", 80), a["y"] + a.get("h", 24))
             self.marks.append((time.monotonic() + 6.8, rect, str(a.get("label") or a.get("text") or "")))
-        # Everything else (drawings, say, note, done, copy) changes nothing in the page.
+        # Everything else (drawings, say, note, done) changes nothing in the page.
         return True, ""
 
     async def on_commands(self, data: dict) -> None:
@@ -388,7 +412,7 @@ class SimClient:
         await self.event("confirm.reply", confirm_id=data["confirm_id"], approved=self.approve)
 
     # ------------------------------------------------------------------ life
-    async def connect(self, mode: str = "drive") -> None:
+    async def connect(self, mode: str = "drive", *, memory: bool = True) -> None:
         from websockets.asyncio.client import connect
 
         self.ws = await connect(f"ws://127.0.0.1:{self.port}/v1/session", max_size=16 << 20)
@@ -403,7 +427,7 @@ class SimClient:
             modes=["dry-run", "background", "drive", "guide"],
             mode=mode,
             input_backend="sim",
-            capabilities=["ax.query", "ax.at", "ax.elements", "draw", "draw.visible", "memory"],
+            capabilities=["ax.query", "ax.at", "ax.elements", "ax.surface", "draw", "draw.visible", "memory"],
             drive_consent=True,
             capture="screen",
             platform="macos",
@@ -414,7 +438,7 @@ class SimClient:
         async with asyncio.timeout(10):
             while not any(e["kind"] == "session.created" for e in self.events):
                 await asyncio.sleep(0.02)
-        await self.event("memory.set", text="", enabled=True)  # as the app does once the user accepted
+        await self.event("memory.set", text="", enabled=memory)
         await self.frame(force=True)
         await self.state()
         self._tasks.append(asyncio.create_task(self.capture_loop()))
@@ -441,16 +465,21 @@ class SimClient:
                     self.ax_queries += 1
                     t0 = time.monotonic()
                     at = data.get("at")
+                    reply = dict(query_id=data["query_id"], app=self.front, frame=[W, H])
                     async with self._frame_lock:
+                        # As on the Mac, bind the opaque token to the current
+                        # document, including account, search and fragment.
                         if not self.ax:
                             els = []
-                        elif at:
-                            els = json.loads(await self.chrome.js(AX_AT_JS % (at[0], at[1])))
                         else:
-                            els = json.loads(await self.chrome.js(AX_JS))
+                            url = await self.chrome.js("document.getElementById('urltext')?.innerText || location.href")
+                            reply["surface"] = hashlib.blake2b(
+                                url.encode(), key=self.surface_key, digest_size=8
+                            ).hexdigest()
+                            query = FOCUSED_AX_JS if data.get("focused_only") else AX_JS
+                            els = json.loads(await self.chrome.js(AX_AT_JS % (at[0], at[1]) if at else query))
                     self.note("ax", elements=len(els), ms=round((time.monotonic() - t0) * 1000), at=at)
-                    reply = dict(query_id=data["query_id"], app=self.front, elements=els, frame=[W, H])
-                    await self.event("ax.result", **reply, **({"at": at} if at else {}))
+                    await self.event("ax.result", **reply, elements=els, **({"at": at} if at else {}))
                 elif kind == "say":
                     self.note("say", text=data.get("text", ""))
                 elif kind == "computer.label.updated":
@@ -466,10 +495,20 @@ class SimClient:
             self.note("closed", why=f"{type(exc).__name__}: {exc}"[:200])
             self.done.set()
 
-    async def ask(self, text: str, timeout: float = 150.0, typing_s: float = 0.0) -> dict:
+    async def ask(
+        self,
+        text: str,
+        timeout: float = 150.0,
+        typing_s: float = 0.0,
+        *,
+        pcm: bytes | None = None,
+        spoken: bool = False,
+    ) -> dict:
         """Type one request and wait for its task to end. typing_s: the
         request field is opened that long before the request is sent, as by
-        a user who types it (input.text.start)."""
+        a user who types it (input.text.start). For a simulated push to talk,
+        send only the test PCM. Then `text` is the expected task title.
+        `spoken` instead replays the app's on-device transcript."""
         self.title = text
         self.final = {}
         self.done.clear()
@@ -478,7 +517,12 @@ class SimClient:
             await self.event("input.text.start")
             await asyncio.sleep(typing_s)
         self.asked_t = time.monotonic()
-        await self.event("input.text.append", text=text)
+        if pcm is None:
+            await self.event("input.text.append", text=text, spoken=spoken)
+        else:
+            async with self._send_lock:
+                await self.ws.send(HEADER.pack(2, self.now(), 1) + pcm)
+            await self.event("input.audio.end")
         try:
             async with asyncio.timeout(timeout):
                 await self.done.wait()

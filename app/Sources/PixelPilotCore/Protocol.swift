@@ -271,6 +271,8 @@ public struct AXQuery: Codable, Equatable, Sendable {
     public var app: String?
     /// A small native query. Skip web pages even when their labels match.
     public var chrome_profiles: Bool? = nil
+    /// Read the focused window and its sheets only (capability `ax.surface`).
+    public var focused_only: Bool? = nil
     /// [x, y] in frame pixels (capability `ax.at`): answer with what a click
     /// there lands on now, not with the app's whole element list.
     public var at: [Int]?
@@ -302,6 +304,9 @@ public struct AXElementInfo: Codable, Equatable, Sendable {
     public var layer: String?
     /// Chrome's native profile menu button or another profile. Omitted for page content.
     public var chrome_profile: String?
+    /// Only a focused-window scan can attest that this exact field held
+    /// keyboard focus throughout the scan. Omitted on ordinary element tables.
+    public var focused: Bool?
     public init(role: String, title: String? = nil, label: String? = nil, placeholder: String? = nil, id: String? = nil, value: String? = nil,
                 x: Int, y: Int, w: Int, h: Int, n: Int? = nil, enabled: Bool? = nil,
                 help: String? = nil, ancestor: String? = nil, dialog: String? = nil, layer: String? = nil) {
@@ -339,8 +344,10 @@ public struct AXResult: Codable, Equatable, Sendable {
     /// Set when macOS's own window is on top at `at` (a permission prompt,
     /// the shut down dialog): its bundle id. `elements` are then that window's.
     public var owner: String?
+    /// Opaque identity of the focused window and document, when both are known.
+    public var surface: String?
     public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil,
-                at: [Int]? = nil, owner: String? = nil) {
+                at: [Int]? = nil, owner: String? = nil, surface: String? = nil) {
         query_id = queryID
         self.app = app
         self.elements = elements
@@ -348,6 +355,7 @@ public struct AXResult: Codable, Equatable, Sendable {
         self.frame = frame
         self.at = at
         self.owner = owner
+        self.surface = surface
     }
 }
 
@@ -740,12 +748,17 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
     /// "user" when the user started it (typed, spoken, re-activated); "model"
     /// for a task the model added. Memory keeps only "user" tasks.
     public var origin: String?
-    public init(taskID: String, state: String, title: String, notes: [String]? = nil, origin: String? = nil) {
+    /// A finished turn can end with a question instead of completing the request.
+    public var outcome: String?
+    public var needsInput: Bool { state == "done" && outcome == "needs_input" }
+    public init(taskID: String, state: String, title: String, notes: [String]? = nil, origin: String? = nil,
+                outcome: String? = nil) {
         self.task_id = taskID
         self.state = state
         self.title = title
         self.notes = notes
         self.origin = origin
+        self.outcome = outcome
     }
 
     public var startedByUser: Bool { origin == "user" }
@@ -768,6 +781,7 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
             notes = nil
         }
         origin = try? c.decode(String.self, forKey: .origin)
+        outcome = try? c.decode(String.self, forKey: .outcome)
         routine = try? c.decode(RoutinePlan.self, forKey: .routine)
     }
 }
@@ -804,7 +818,7 @@ public enum PixelPilot {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:\(AppIdentity.current.brainPort)/v1/session"
-    public static let capabilities = ["ax.query", "ax.at", "ax.elements", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.at", "ax.elements", "ax.surface", "live", "voice.out"]
     /// Instant commands that need no model or key (src/pixelpilot/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

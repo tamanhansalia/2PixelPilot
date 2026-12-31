@@ -104,7 +104,7 @@ struct OverlayRootView: View {
                     .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                     .allowsHitTesting(false)
             }
-            if model.visible && onThisScreen, let b = model.bubble, b.style == .say || model.showsPointer {
+            if onThisScreen, let b = model.displayedBubble {
                 let at = Self.bubblePlace(tip: tip, tag: model.showsTag ? place.rect(tagSize) : nil, asking: model.confirm != nil,
                                           leading: place.leading, screen: size)
                 let w: CGFloat = 306, h: CGFloat = 190
@@ -244,8 +244,9 @@ struct PillContent: View {
             if let c = model.confirm {
                 ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
                             voice: c.voice, auto: c.auto, corner: corner,
-                            onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
-                    .onHover { model.hoverConfirm($0) }
+                            onApprove: { model.answerConfirm(true, source: $0, id: c.id) },
+                            onCancel: { model.answerConfirm(false, id: c.id) })
+                    .onHover { model.hoverConfirm($0, id: c.id) }
             } else if model.showsTag {
                 LabelPill(state: model.state, text: model.labelText, time: time, level: model.micLevel, corner: corner,
                           onStop: { model.onStop?() })

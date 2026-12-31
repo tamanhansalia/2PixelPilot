@@ -54,7 +54,9 @@ Tools:
     ""
     if sys.platform == "win32"
     else '''
-  To launch an app or bring it to the front: open "App Name" (open "Notes"). Never press cmd+space or cmd+tab: app search and the app switcher are refused in Background mode.'''
+  To launch an app or bring it to the front: open "App Name" (open "Notes"). Never press cmd+space or cmd+tab: app search and the app switcher are refused in Background mode.
+  For a hidden setting inside the app or site, look for its sidebar, avatar, username or overflow menu. Open the visible parent alone, then find the next target on the new screen. Use check to verify the result.
+  Follow corrections in the context of the visible draft. "Refresh this message" can mean rewrite it in place. Preserve facts and recipient. Never reload a draft to edit it. Send only on an explicit request, in a separate act after checking the revised text and recipient. If ambiguous, ask. Verify once and never retry a send automatically.'''
 }
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
@@ -161,6 +163,13 @@ REF = re.compile(r'(?:(?<=^)|(?<=[\s(,]))@(?:"([^"]+)"|\'([^\']+)\'|(t\d+)\b)')
 # word right after it: `point "instruction"` is text and stays verbatim.
 REF_VERBS = POINTER | {"point"}
 RAW_TOLERANCE_PX = 16
+
+
+@dataclass
+class LiveTarget:
+    found: Found
+    description: str
+    view: tuple | None
 
 
 @dataclass
@@ -437,7 +446,8 @@ class LiveAgent:
         self._sentence_done.set()
         self.trace: list[dict[str, Any]] = []
         self.metrics = LiveMetrics()
-        self.refs: dict[str, Found] = {}
+        self.refs: dict[str, LiveTarget] = {}
+        self._ref_number = 0
         self.tasks: set[asyncio.Task] = set()
         self._tool_tasks: dict[str, asyncio.Task] = {}
         self._cancelled_calls: set[str] = set()
@@ -874,10 +884,36 @@ class LiveAgent:
         except Exception as exc:
             self.metrics.errors.append(f"tool reply: {exc}"[:200])
 
-    def _ref(self, found: Found) -> str:
-        key = f"t{len(self.refs) + 1}"
-        self.refs[key] = found
+    def _view(self):
+        s = self.s
+        if not getattr(s, "mac_acting", lambda: False)():
+            return None
+        app = s.target_app or s.state.get("frontmost_app")
+        return (app, s.display, s.capture_mode, s.ring.changes)
+
+    def _ref(self, found: Found, description: str) -> str:
+        self._ref_number += 1
+        key = f"t{self._ref_number}"
+        self.refs[key] = LiveTarget(found, description, self._view())
+        if len(self.refs) > 128:
+            del self.refs[next(iter(self.refs))]
         return key
+
+    async def _target(self, key: str, field: bool = False) -> Found | None:
+        """A menu can move between find and act. Never replay an old point."""
+        ref = self.refs.get(key)
+        if not ref:
+            return None
+        view = self._view()
+        if ref.view == view:
+            return ref.found
+        if not view or not ref.view or view[:-1] != ref.view[:-1]:
+            return None
+        current = await self.resolver.find(ref.description, field=field)
+        if current is None or self._view() != view:
+            return None
+        self.refs[key] = LiveTarget(current, ref.description, view)
+        return current
 
     async def tool_find(self, target: str = "") -> dict:
         if self.answers and self.answers.blocked:
@@ -889,6 +925,7 @@ class LiveAgent:
         f = await self.resolver.find(target, wait_s=0.6)
         if f is None:
             return {"ok": True, "found": False, "target": target}
+        key = self._ref(f, target)
         await self.s.emit(
             "ink.draw",
             shape="circle",
@@ -896,7 +933,7 @@ class LiveAgent:
             color="#4285ff",
             ttl_ms=900,
         )
-        return {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
+        return {"ok": True, "found": True, "ref": key, "label": f.label, "via": f.via}
 
     def _again(self, batch: tuple[str, ...]) -> bool:
         """The same act as the last one, which just ran, with no word from the
@@ -931,11 +968,11 @@ class LiveAgent:
                     f = await self.resolver.find(desc, field=True) if typed_next else await self.resolver.find(desc)
                     if f is None:
                         return None, f"could not find {desc!r} on screen"
-                    self._ref(f)
+                    self._ref(f, desc)
                 else:
-                    f = self.refs.get(m.group(3))
+                    f = await self._target(m.group(3), typed_next)
                     if f is None:
-                        return None, f"unknown ref {m.group(3)}"
+                        return None, f"unknown ref {m.group(3)} on this screen, use find again"
                 parts.append(f"{f.x} {f.y}")
                 pos = m.end()
             parts.append(resolved[pos:])
@@ -957,9 +994,13 @@ class LiveAgent:
                 if p.verb == "drag"
                 else [(p.args["x"], p.args["y"])]
             )
+            view = self._view()
             for x, y in pts:
                 near = any(
-                    abs(f.x - x) <= RAW_TOLERANCE_PX and abs(f.y - y) <= RAW_TOLERANCE_PX for f in self.refs.values()
+                    ref.view == view
+                    and abs(ref.found.x - x) <= RAW_TOLERANCE_PX
+                    and abs(ref.found.y - y) <= RAW_TOLERANCE_PX
+                    for ref in self.refs.values()
                 )
                 if not near:
                     return None, f'{line!r}: use @"description" or a find ref, not raw coordinates'
@@ -1134,11 +1175,11 @@ class LiveAgent:
             line = line.strip()
             while m := REF.search(line):
                 desc = m.group(1) or m.group(2)
-                f = await self.resolver.find(desc) if desc else self.refs.get(m.group(3))
+                f = await self.resolver.find(desc) if desc else await self._target(m.group(3))
                 if f is None:
                     return {"ok": False, "error": f"could not find {desc or m.group(3)!r} on screen"}
                 if desc:
-                    self._ref(f)
+                    self._ref(f, desc)
                 line = line[: m.start()] + f"{f.x} {f.y}" + line[m.end() :]
             p = parse_line(line, width=frame.width if frame else None, height=frame.height if frame else None)
             if not isinstance(p, Command) or p.verb not in draw.ALL_DRAW_VERBS:

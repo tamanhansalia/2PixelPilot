@@ -138,7 +138,7 @@ public final class ClientSession {
     }
     /// Live voice playback, copied from `config` so turning spoken replies off
     /// in Settings silences the session that is already open.
-    public var speakLive: Bool { didSet { if oldValue, !speakLive { voice.flush() } } }
+    public var speakLive: Bool { didSet { if oldValue, !speakLive { livePlayer?.flush() } } }
     public var events = SessionEvents()
     public let clock = SessionClock()
     public let executor: Executor
@@ -198,14 +198,16 @@ public final class ClientSession {
     /// held, or Live on). The app owns the microphone, so it answers; nil
     /// counts Live alone. Read on the main thread, where brain events land.
     public var microphoneOpen: (() -> Bool)?
-    lazy var voice: VoicePlayer = {
-        voiceMade = true
+    /// Only playback needs a Core Audio device. Stopping a silent session must
+    /// work even when the device is unavailable.
+    private(set) var livePlayer: VoicePlayer?
+    var voice: VoicePlayer {
+        if let livePlayer { return livePlayer }
         let v = VoicePlayer()
         v.onLog = { [weak self] line in DispatchQueue.main.async { self?.events.log(line) } }
+        livePlayer = v
         return v
-    }()
-    /// Live has spoken: asking `voice` before would make the player for nothing.
-    private var voiceMade = false
+    }
     /// The task that runs: its answers show together, the next task's take their place.
     var taskID: String?
     var lastState: ClientState?
@@ -431,7 +433,7 @@ public final class ClientSession {
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirmExpired = { [weak self] id in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: false, timedOut: true))
-            self?.overlay?.model.say("Approval expired. That step didn't run. Ask again and choose Allow to continue.")
+            self?.overlay?.model.approvalExpired()
         }
         overlay?.model.onConfirm = { [weak self] id, ok in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
@@ -441,7 +443,7 @@ public final class ClientSession {
         }
         overlay?.drawing.store.isReadingAloud = { [weak self] in
             guard let self else { return false }
-            return self.speaker?.isSpeaking == true || (self.voiceMade && self.voice.isPlaying)
+            return self.speaker?.isSpeaking == true || self.livePlayer?.isPlaying == true
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
             guard let self, !self.stopped else { return }
@@ -453,6 +455,7 @@ public final class ClientSession {
     public func close() {
         stopped = true
         closed = true
+        discardTalk()
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
@@ -793,6 +796,7 @@ public final class ClientSession {
     }
 
     public func resumeInput() {
+        discardTalk()
         stopped = false
         tap?.resetKillSwitch()
     }
@@ -850,7 +854,13 @@ public final class ClientSession {
             }
         }
         /// The recording, emptied: used once.
-        func take() -> Data { lock.withLock { defer { pcm = Data() }; return pcm } }
+        func take() -> Data {
+            lock.withLock {
+                guard !keeping else { return Data() }  // an earlier error, while the next request is still being recorded
+                defer { pcm = Data() }
+                return pcm
+            }
+        }
         var copy: Data { lock.withLock { pcm } }
     }
 
@@ -858,22 +868,34 @@ public final class ClientSession {
     /// The kept recording (tests).
     var talkPCM: Data { talk.copy }
     var saidOnDeviceNotice = false
+    private(set) var transcription: Task<Void, Never>?
+
+    /// Permission and recognition can both outlive a Stop or the next request.
+    private func discardTalk() {
+        transcription?.cancel()
+        transcription = nil
+        talk.begin(keeping: false)
+        owesSpokenReply = false
+    }
 
     /// The brain could not transcribe this recording (`speech_fallback`):
     /// Apple's on-device speech tries the copy kept on this Mac. The text goes
     /// to the brain like a typed request; when nothing on this Mac can
     /// transcribe it, the brain's message (which says what to set up) shows.
-    func transcribeOnDevice(_ pcm: Data, after e: ErrorEvent) async {
+    @MainActor func transcribeOnDevice(_ pcm: Data, after e: ErrorEvent) async {
+        guard !Task.isCancelled else { return }
         let recognizer = config.onDeviceSpeech
         let locale = config.speechLocale
         let choice = await SpeechFallback.choose(brainAsked: e.speech_fallback == true, recognizer: recognizer,
                                                  locale: locale, hasAudio: !pcm.isEmpty)
+        guard !Task.isCancelled else { return }
         var text: String?
         if choice == .appleOnDevice, let recognizer {
             text = try? await recognizer.transcribe(pcm, locale: locale)
         }
-        let heard = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        await MainActor.run { self.finishOnDevice(heard, after: e) }
+        guard !Task.isCancelled, !stopped, !closed else { return }
+        transcription = nil
+        finishOnDevice(text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", after: e)
     }
 
     func finishOnDevice(_ text: String, after e: ErrorEvent) {
@@ -889,12 +911,12 @@ public final class ClientSession {
             saidOnDeviceNotice = true
             overlay?.model.say(SpeechFallback.notice)
         }
-        resumeInput()
         send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
     }
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
+        discardTalk()
         talk.begin(keeping: config.onDeviceSpeech != nil)
     }
 
@@ -902,6 +924,7 @@ public final class ClientSession {
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
+        guard !stopped, !closed else { discardTalk(); return }
         talk.end()
         owesSpokenReply = true
         let p = Displays.pointer
@@ -961,14 +984,13 @@ public final class ClientSession {
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil, cloudVoice: Bool = false) {
-        stopped = false
-        tap?.resetKillSwitch()
+        resumeInput()
         send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive, cloud_voice: cloudVoice ? true : nil))
     }
 
     public func stopLive() {
         send(EventType.liveStop, [String: String]())
-        voice.flush()
+        livePlayer?.flush()
     }
 
     func answerAX(_ q: AXQuery) {
@@ -978,20 +1000,32 @@ public final class ClientSession {
         let target = config.targetApp ?? q.app
         let bound = config.isPrivate ? capturer?.bound : nil
         let mapping = latest
+        guard !stopped else { return }
+        guard (!config.isPrivate || bound != nil), !(q.focused_only == true && q.chrome_profiles == true) else {
+            send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: [], at: q.at))
+            return
+        }
         let t0 = Date()
         if let at = q.at {
             // One point (`ax.at`): its own queue, so a slow read of a whole
             // window never holds the answer the safety gate waits for.
             axPoint.async { [weak self] in
                 let app = AXSearch.app(target: target, bound: bound)
-                var els = at.count == 2 ? AXSearch.at(x: at[0], y: at[1], of: app, mapping: mapping) : []
+                var hitWindow: AXNode?
+                var els = at.count == 2 ? AXSearch.at(x: at[0], y: at[1], of: app, mapping: mapping,
+                                                     hitWindow: { hitWindow = $0 }) : []
+                let focused = hitWindow == nil ? nil : AXSurface.current(of: app)
+                let same = focused?.contains(window: hitWindow) == true
+                let token = same ? focused?.token : nil
+                if !same && q.focused_only == true { els = [] }
                 // Never in a session bound to one app: it reads that app only.
                 let system = els.isEmpty && at.count == 2 && target == nil ? AXSearch.systemWindow(x: at[0], y: at[1], mapping: mapping) : nil
                 if let system { els = system.elements }
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, !self.stopped else { return }
                     self.send(EventType.axResult, AXResult(queryID: q.query_id, app: app?.localizedName, elements: els,
-                                                              frame: mapping.map { [$0.shotW, $0.shotH] }, at: at, owner: system?.owner))
+                                                              frame: mapping.map { [$0.shotW, $0.shotH] }, at: at,
+                                                              owner: system?.owner, surface: token))
                     self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
                 }
             }
@@ -999,13 +1033,20 @@ public final class ClientSession {
         }
         axWork.async { [weak self] in
             let app = AXSearch.app(target: target, bound: bound)
-            let (name, els) = AXSearch.elements(of: app, mapping: mapping, profilesOnly: q.chrome_profiles == true)
-            let wins = AXSearch.windowRects(of: app, mapping: mapping)
+            let result: AXResult
+            let size = mapping.map { [$0.shotW, $0.shotH] }
+            if q.focused_only == true {
+                let (els, token) = AXSurface.elements(of: app, mapping: mapping)
+                result = AXResult(queryID: q.query_id, app: app?.localizedName, elements: els, frame: size, surface: token)
+            } else {
+                let (name, els) = AXSearch.elements(of: app, mapping: mapping, profilesOnly: q.chrome_profiles == true)
+                result = AXResult(queryID: q.query_id, app: name, elements: els,
+                                  windows: AXSearch.windowRects(of: app, mapping: mapping), frame: size)
+            }
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.send(EventType.axResult, AXResult(queryID: q.query_id, app: name, elements: els, windows: wins,
-                                                          frame: mapping.map { [$0.shotW, $0.shotH] }))
-                self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+                guard let self, !self.stopped else { return }
+                self.send(EventType.axResult, result)
+                self.events.axQuery(q, result.elements.count, Date().timeIntervalSince(t0) * 1000)
             }
         }
     }
@@ -1354,7 +1395,7 @@ public final class ClientSession {
                 if s.outcome == "block" { overlay?.model.showError(s.reason ?? "Blocked for safety") }  // showError fits it in 40
             }
         case EventType.confirmRequest:
-            guard !takeoverPending else { return }
+            guard !stopped, !takeoverPending else { return }
             if let r = try? env.payload(ConfirmRequest.self) { confirm(r) }
         case EventType.inkDraw:
             if let i = try? env.payload(InkDraw.self) { ink(i) }
@@ -1364,7 +1405,7 @@ public final class ClientSession {
             if let m = try? env.payload(MemoryUpdated.self) { events.memory(m) }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
-                if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if !stopped, t.state == "done", !t.needsInput, overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 if t.state == "active" { taskID = t.task_id }
                 events.task(t)
             }
@@ -1375,7 +1416,7 @@ public final class ClientSession {
                 let wasHandsFree = live?.provider == Self.handsFreeProvider
                 live = l.on ? l : nil
                 if !l.on {
-                    voice.flush()
+                    livePlayer?.flush()
                     if wasHandsFree { stopSpeaking() }  // "stop", or the switch: quiet at once
                 }
                 if !l.on {
@@ -1394,7 +1435,7 @@ public final class ClientSession {
             }
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
-                if a.interrupted == true { voice.flush() }
+                if a.interrupted == true { livePlayer?.flush() }
                 if a.who == "user", a.active, microphoneCapturing, !stopped, !busy, overlay?.model.confirm == nil {
                     overlay?.model.set(state: .listening)
                 }
@@ -1405,9 +1446,11 @@ public final class ClientSession {
         case EventType.error:
             if let e = try? env.payload(ErrorEvent.self) {
                 if e.code == "audio", e.speech_fallback == true, config.onDeviceSpeech != nil {
+                    guard !stopped, !takeoverPending else { return }
                     let pcm = talk.take()
                     if !pcm.isEmpty {
-                        Task { await self.transcribeOnDevice(pcm, after: e) }
+                        transcription?.cancel()
+                        transcription = Task { await self.transcribeOnDevice(pcm, after: e) }
                         return
                     }
                 }
@@ -1461,7 +1504,7 @@ public final class ClientSession {
         if let o = overlay {
             let provider = live?.provider ?? ""
             let gemini = (provider.hasPrefix("gemini-live:") || provider.hasPrefix("gemini-duplex:")) && r.voice_allowed == true
-            let spoken = config.sendsMicrophone && (live?.provider == Self.handsFreeProvider || gemini)
+            let spoken = microphoneCapturing && (live?.provider == Self.handsFreeProvider || gemini)
             let limit = spoken ? max(confirmCountdown, Self.handsFreeConfirmWait) : confirmCountdown
             let auto = Self.autoSeconds(r.auto_s)
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
@@ -1844,10 +1887,10 @@ public final class ClientSession {
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
         insertPending = false
+        if scope != nil { discardTalk() }
         if scope == .escape {
             events.inputStopped()
-            talk.begin(keeping: false)  // discard any partial push-to-talk recording
-            voice.flush()
+            livePlayer?.flush()
             hush()
         }
         inFlight = nil

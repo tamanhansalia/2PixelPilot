@@ -52,6 +52,73 @@ import PixelPilotCore
         #expect(m.confirm == nil && b.answers.count == 1 && b.answers[0] == ("c1", true))
     }
 
+    @Test func approvalCannotBeatTheExpiryTickAfterTheDeadline() {
+        let (m, b) = model()
+        var expired: [String] = []
+        m.onConfirmExpired = { expired.append($0) }
+        b.t = 110.01
+        // A busy main queue can deliver the button before the next timer.
+        m.answerConfirm(true, source: .accessibility)
+        m.advance(pointer: .zero, now: 111)
+        #expect(expired == ["c1"])
+        #expect(m.confirm == nil && b.answers.isEmpty && b.log.isEmpty)
+    }
+
+    @Test func onlyTheCurrentCardCanBeAnsweredOrPaused() {
+        let (m, b) = model()
+        b.t += 2
+        m.requestConfirm(id: "c1", summary: "Press Send", countdown: 10)
+        #expect(m.confirm?.remaining(at: b.t) == 8)
+        m.requestConfirm(id: "c2", summary: "Click Delete", countdown: 10)
+        b.t += 1
+        m.hoverConfirm(true, id: "c1")
+        m.answerConfirm(true, source: .click, id: "c1")
+        #expect(m.confirm?.id == "c2" && m.confirm?.hoverStart == nil)
+        #expect(b.answers.count == 1 && b.answers[0] == ("c1", false))
+        m.answerConfirm(false, id: "c2")
+        #expect(b.answers.count == 2 && b.answers[1] == ("c2", false))
+    }
+
+    @Test func handsFreeCanReopenTheSameQuestionOnlyAfterTheCountdownEnds() {
+        let m = BuddyModel()
+        let b = Box()
+        m.clock = { b.t }
+        var automatic: [String] = [], expired: [String] = []
+        m.onConfirmAuto = { automatic.append($0) }
+        m.onConfirmExpired = { expired.append($0) }
+        func ask(auto: Bool) {
+            m.requestConfirm(id: "q", summary: "Click Delete", countdown: auto ? 5 : 20, voice: true, auto: auto)
+        }
+        ask(auto: true)
+        b.t = 103
+        ask(auto: true)
+        #expect(m.confirm?.remaining(at: b.t) == 2)  // an active card cannot be extended
+        for t in [105.0, 110.0] {
+            b.t = t
+            m.advance(pointer: .zero, now: t)
+            #expect(m.confirm == nil)  // cleared before the server can send session.ask_again
+            ask(auto: t == 105)  // first unclear sound retries once, second waits for a person
+        }
+        #expect(m.confirm?.auto == false && m.confirm?.remaining(at: b.t) == 20)
+        b.t = 115
+        ask(auto: true)  // a stale retry cannot make that new card automatic
+        m.advance(pointer: .zero, now: b.t)
+        #expect(m.confirm?.auto == false && m.confirm?.remaining(at: b.t) == 15)
+        m.advance(pointer: .zero, now: 130)
+        #expect(automatic == ["q", "q"] && expired == ["q"])
+    }
+
+    @Test func hiddenCompanionStillExplainsWhyAnApprovalExpired() {
+        let m = BuddyModel()
+        m.visible = false
+        m.say("Ordinary answer")
+        #expect(m.displayedBubble == nil)
+        m.approvalExpired()
+        #expect(m.displayedBubble?.text.contains("didn't run") == true)
+        m.requestConfirm(id: "next", summary: "Click Delete", countdown: 10)
+        #expect(m.displayedBubble == nil && m.showsPill)
+    }
+
     @Test func inputPixelPilotPostedNeverApproves() {
         for reason in ["the event was posted by 2PixelPilot", "2PixelPilot was posting input"] {
             let (m, b) = model()

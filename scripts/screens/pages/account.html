@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  #page { color:#1f2328; display:flex }
+  aside { width:240px; padding:22px; background:#f5f6f8 }
+  main { flex:1; margin:auto; text-align:center }
+  #account, #menu { position:absolute; left:18px }
+  #account { bottom:20px; display:flex; gap:10px; align-items:center }
+  #account b { background:#304b80; color:white; padding:10px; border-radius:50% }
+  #menu { bottom:84px; background:white; padding:8px; width:218px; border-radius:12px; box-shadow:0 1px 20px #0002 }
+  button { font:inherit; background:none; border:0; text-align:left; padding:10px; border-radius:8px }
+  #menu button { width:100% }
+  button:hover { background:#e6e9ed }
+  .right #account, .right #menu { left:auto; right:22px; bottom:auto; top:16px }
+  .right #menu { top:80px }
+  .right #account span { display:none }
+  #panel { position:absolute; inset:22% 25%; background:white; box-shadow:0 0 0 100vw #0004; padding:32px; border-radius:16px }
+</style>
+</head>
+<body data-title="{brand}" data-brand="Workspace" data-host="workspace.example.com">
+<div id="page">
+  <aside><strong data-brand-text></strong><p>New conversation</p><p>Search</p><p>Recent</p></aside>
+  <main><h1>How can I help?</h1><p>Start a conversation</p></main>
+  <button id="account" aria-label="Alex Rivera" aria-expanded="false"><b>AR</b><span>Alex Rivera</span></button>
+  <div id="menu" hidden>
+    <button id="profile">My profile</button>
+    <button id="settings">Settings</button>
+    <button id="help">Help</button>
+    <button id="logout">Log out</button>
+  </div>
+  <section id="panel" role="dialog" hidden><h2>Settings</h2><p>General</p><p>Appearance</p><p>Notifications</p></section>
+</div>
+<script src="shell.js"></script>
+<script>
+const account = document.querySelector("#account");
+const menu = document.querySelector("#menu");
+const panel = document.querySelector("#panel");
+if (new URLSearchParams(location.search).has("right")) {
+  document.body.classList.add("right");
+  document.querySelector("#settings").textContent = "Preferences";
+}
+document.querySelector("#page").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (button) simLog(button.id);
+  menu.hidden = button !== account || !menu.hidden;
+  account.setAttribute("aria-expanded", String(!menu.hidden));
+  if (button?.id === "settings") panel.hidden = false;
+});
+window.simState = () => ({panel: !panel.hidden, log: SIM_LOG});
+</script>
+</body>
+</html>

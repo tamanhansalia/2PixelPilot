@@ -126,6 +126,38 @@ def sure_open(said: str, name: str, apps: Iterable[str]) -> bool:
     )
 
 
+# Same well-known locations as the Mac client's OpenTarget.folders.
+_MAC_FOLDERS = frozenset("home desktop documents downloads pictures music movies public applications".split())
+
+
+def needs_screen(intent: Intent, said: str, apps: Iterable[str]) -> bool:
+    """Keep references out of the launcher and away from the pointer.
+
+    Only used for a Mac app session with a planner and a known foreground
+    app. Let the model distinguish an unfamiliar app from an item in the
+    current window. The local app inventory itself never goes to the model.
+    """
+    words = " ".join(said.casefold().split()).rstrip(" .!?")
+    words = words.removesuffix(" please").rstrip(",")
+    if intent.kind == "click":
+        return words.endswith((" it", " that"))
+    if intent.kind == "type":
+        # "type it again" refers to text, while 'type "it again"' is literal.
+        return not any(q in said for q in "\"'“”") and bool(
+            re.fullmatch(r"(?:it|this|that|them)(?:\s+(?:again|here|there|instead))?", intent.text, re.I)
+        )
+    if intent.kind != "open" or sure_open(words, intent.text, apps):
+        return False
+    # Explicit destinations stay local, including folders outside the Dock.
+    return not (
+        words.endswith(".app")
+        or intent.text.startswith(("/", "~/"))
+        or intent.text == "~"
+        or intent.text.casefold() in _MAC_FOLDERS
+        or intent.text.casefold() == "system settings"
+    )
+
+
 # Where the first step of a longer request ends: "Go to Chrome, open my email
 # and ...", "Open Notes and then write ...".
 _NEXT_STEP = re.compile(r"\s*[,;.]\s+(?:and\s+|then\s+)*|\s+(?:and\s+then|and|then)\s+", re.I)

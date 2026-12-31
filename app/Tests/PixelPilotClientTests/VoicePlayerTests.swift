@@ -31,6 +31,15 @@ private func matches(_ rendered: [Float], _ expected: [Int16]) -> Bool {
     rendered.count == expected.count && zip(rendered, expected).allSatisfy { abs($0 - Float($1) / 32768) < 0.0001 }
 }
 
+@Test func cancellingAnUnusedPlayerNeverOpensAnAudioNode() {
+    let player = VoicePlayer()
+    player.play(Data())
+    player.flush()
+    player.stop()
+    #expect(player.playerNode == nil)
+    #expect(!player.isPlaying)
+}
+
 @Test func voicePlayerPlaysOnlyNewAudioAfterAFlushOrStop() throws {
     let player = try offlinePlayer()
     defer { player.stop() }

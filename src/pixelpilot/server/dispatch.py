@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import json
 import math
 import re
 import os
@@ -17,7 +18,10 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.events import sync_held
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import NO_ACKNOWLEDGEMENT, PICK_ROLES, ROW_ROLES, STOPPED_BEFORE_SEND, Brain
+from ..audio.hands_free import HandsFree
+from ..brain import settle
+from ..brain.loop import NO_ACKNOWLEDGEMENT, PICK_ROLES, RETURN_KEYS, ROW_ROLES, STOPPED_BEFORE_SEND, Brain
+from ..capture.ring import META_GRACE_S, shows_after
 from ..clock import ActionTiming
 from ..commands import (
     COORD_VERBS,
@@ -37,12 +41,12 @@ from ..decide.local import names_bin, risky
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import DELETE_KEYS, MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
+from ..safety.gate import MODIFIER_KEYS, SINGLE_LINE_ROLES, TEXT_INPUT_ROLES, SafetyGate, _unside
 from ..safety import named_click
 from ..safety.gate import element_describe, element_names, generic_confirm, has_line_break
 from ..tasks.routines import Recording
-from .progress import _BULK, _DELETE, NEEDS_YES, SECRET_FIELD, Agreed, Heard, _only_holds, action_name
-from .progress import more_than_for_good, needs_a_yes, task_for_good, task_needs_a_yes
+from .progress import _BULK, _DELETE, NEEDS_YES, SECRET_FIELD, Heard, _only_holds, action_name
+from .progress import needs_a_yes, scope, task_needs_a_yes
 
 
 def log(line: str) -> None:
@@ -62,11 +66,6 @@ def target(cmd, frame):
         y=a.get("y", a.get("y1")),
         display=frame.meta.get("display", 0),
     )
-
-
-def _deletes_by_key(cmd) -> bool:
-    keys = {normalize_key(k) for k in cmd.args.get("keys") or []} if cmd.verb == "press" else set()
-    return bool(keys & DELETE_KEYS)
 
 
 CLIPBOARD_NOTICE = "I copied a picture to your clipboard. It replaced what you had copied before."
@@ -195,6 +194,27 @@ def selection_changed(frame, latest):
         return True
 
 
+def _control_changed(before, after, point):
+    """An icon can toggle in place with little change in overall brightness.
+    Look for a solid patch of changed color at the click, at full resolution.
+    This is evidence for ordinary controls only, never for approval or scope.
+    """
+    if not point or after is None or before.jpeg == after.jpeg:
+        return False
+    x, y = point["x"], point["y"]
+
+    def pixels(frame):
+        with Image.open(BytesIO(frame.jpeg)) as im:
+            return im.crop((x - 8, y - 8, x + 9, y + 9)).convert("RGB")
+
+    try:
+        diff = ImageChops.difference(pixels(before), pixels(after))
+        strong = diff.point(lambda level: 255 if level >= 72 else 0)
+        return strong.filter(ImageFilter.MinFilter(3)).getbbox() is not None
+    except (OSError, ValueError):
+        return False
+
+
 def _reported_name(name: str) -> str:
     """A client's held-key name as the gate names it: mouse_left -> mouse,
     ctrl -> control, alt -> option, win -> cmd, rightctrl -> control. A name
@@ -217,6 +237,7 @@ def refusal_reason(error, denied=False):
         "off_target_app": "The selected app is not in front.",
         "other_app_in_front": "Another app came to the front.",
         "stale_target": "The target changed before the command could run.",
+        "approval_changed": "The app or screen changed during approval. Review it before trying again.",
         "no_accessibility": "Accessibility permission is missing.",
         "permission_denied": "Permission denied by the system.",
         "secure_input": "Secure input is active.",
@@ -235,13 +256,12 @@ AUTO_HELD = {"shift", "cmd"}  # held, these make a click a selection
 AUTO_FIELDS = PICK_ROLES - {"AXCheckBox", "AXRadioButton"}  # text fields; a checkbox may say "I agree"
 # What Session.resolve gets for a reply the client gave by that default.
 AUTO_YES = "auto"
-# How long after a step the user agreed to its app may ask "Are you sure?" and
-# have that taken as the same question. A slow model needs a few seconds to see it.
-ASKS_AGAIN_S = 60.0
 
 
 class WireGate(SafetyGate):
     work = None
+    continuation_failure = None
+    named_task_toggle = False
 
     def __init__(self, session, decider):
         self.s = session
@@ -347,6 +367,8 @@ class WireGate(SafetyGate):
         1,234 conversations") asks as before."""
         work = self.work
         row = bool(el) and el.get("role") in ROW_ROLES
+        if work and not getattr(work, "auto_confirm", True):
+            return False
         if work and not work.bulk and self.fills_in(cmd, el):
             return True
         if not work or work.needs_yes or self.held_keys() - (AUTO_HELD if row else set()):
@@ -420,7 +442,7 @@ class WireGate(SafetyGate):
         # A session with no settings of its own offers nothing.
         seconds = float(getattr(getattr(s, "cfg", None), "confirm_auto_s", 0.0) or 0.0)
         work = getattr(self, "work", None)
-        if seconds <= 0 or verdict.force or work is None:
+        if seconds <= 0 or verdict.force or work is None or not getattr(work, "auto_confirm", True):
             return 0.0
         if not getattr(s, "owner", False) or getattr(s, "local", True) or getattr(s, "mode", "") not in AUTO_MODES:
             return 0.0
@@ -458,52 +480,8 @@ class WireGate(SafetyGate):
             return 0.0
         return seconds
 
-    def asks_again(self, cmd, verdict, shown) -> bool:
-        """This line answers the app's own "Are you sure?" about the step the
-        user agreed to a moment ago, so they are not asked a second time.
-
-        30 Dec 2026: "delete it" on 129 mails was agreed to and clicked, Gmail
-        put up "This action will affect all 129 conversations" [OK], and that
-        click was one more question. Nobody answered it, so the popup stayed
-        and nothing was deleted. Any app can do this.
-
-        Only a plain click on a button the app named, in a dialog that was not
-        there before that step, while the task did nothing else since, in the
-        same app and view. The button must go on with the step: OK or Continue,
-        the same name, or a delete after a delete. Not what the gate asks about
-        whatever the settings (a payment, credentials, a second send), and not
-        a dialog that says more than was agreed to: that it sends, pays, or
-        cannot be undone. That one is news to the user, unless they said yes to
-        just that ("Empty Trash", then "permanently erase the items?")."""
-        s, work = self.s, getattr(self, "work", None)
-        agreed = getattr(work, "agreed", None)
-        if agreed is None or agreed.ran_t is None or agreed.dialog or verdict.force or self.held_keys():
-            return False
-        if s.clock.now() - agreed.ran_t > ASKS_AGAIN_S or not work.current(s):
-            return False
-        plain = cmd.args.get("count", 1) == 1 and cmd.args.get("button", "left") == "left"
-        if cmd.verb not in ("click", "el_press") or not plain or not shown or shown.get("role") != "AXButton":
-            return False
-        name, dialog = element_name(shown).strip(), element_dialog(shown)
-        if not name or not dialog:
-            return False
-        same = name.casefold() == agreed.name.casefold() or (agreed.deletes and _DELETE.search(name))
-        if not (same or generic_confirm(name)):
-            return False
-        if work.needs_yes and not agreed.said_yes:
-            return False
-        if not (needs_a_yes(name) or task_needs_a_yes(dialog)):
-            return True
-        return agreed.said_yes and agreed.for_good and not more_than_for_good(name, dialog)
-
     async def ask(self, cmd, verdict):
         s = self.s
-        shown = getattr(self, "named_target", None) or getattr(self, "hit", None) or command_element(cmd)
-        if WireGate.asks_again(self, cmd, verdict, shown):
-            # Used up when this click has run, not when it was held for a moving page.
-            self.work.agreed.popup = (s.cmd_id, element_dialog(shown))
-            log("the app asked again about the step just agreed to: going on")
-            return True
         self.asked_cmd = s.cmd_id
         self.confirmation_failure = None
         key = uuid.uuid4().hex
@@ -525,7 +503,11 @@ class WireGate(SafetyGate):
             what = f"{what} ({element_describe(shown)})"
         # Credentials, a signature, a payment or a second send: say which, it
         # asks even with confirmations off.
-        if verdict.force and verdict.reason != target:
+        if shown and self.named_task_toggle and verdict.reason.startswith("always asks: payment:"):
+            # Quote the item as a checkbox, not as a confirmed purchase.
+            # Preserve both the warning and the required manual decision.
+            what = f"Mark {element_describe(shown)} complete? Verify this only updates a task and makes no payment."
+        elif verdict.force and verdict.reason != target:
             what += f" ({verdict.reason})"
         # Hands-free answers by voice (audio/hands_free.py). A forced question
         # (credentials, a signature, a payment) takes a spoken no, never a spoken yes.
@@ -548,6 +530,15 @@ class WireGate(SafetyGate):
         for_good = bool(dialog) and task_needs_a_yes(dialog)
         if for_good and dialog[:20] not in what:
             what += f" in dialog {quote(dialog[:80])}"
+        policy = getattr(work, "continuation", None)
+        if policy and policy.review:
+            if dialog:
+                control = element_describe(shown) if shown else describe_command(cmd)
+                what = f"{control} in dialog {quote(dialog[:240])}. {policy.review}"
+            else:
+                what = f"{policy.review} {what}"
+        if policy and policy.deleting and policy.view.selected:
+            what += f" ({policy.view.selected.describe()})"
         named_it = bool(target or (shown and element_name(shown)))
         auto = 0.0 if for_good else WireGate.goes_ahead(self, cmd, verdict, what, named_it)
         agent = getattr(s, "live", None)
@@ -613,16 +604,6 @@ class WireGate(SafetyGate):
             self.confirmation_failure = "Confirmation declined." if approved is False else "Confirmation timed out."
             if work:
                 work.blocked = action_name(cmd)
-        elif work:
-            work.agreed = Agreed(
-                s.cmd_id,
-                what,
-                name=element_name(shown or command_element(cmd) or {}).strip(),
-                deletes=bool(_DELETE.search(what)) or _deletes_by_key(cmd),
-                dialog=dialog,
-                said_yes=not by_default,
-                for_good=task_for_good(what) or getattr(work, "for_good", False),
-            )
         elapsed = round((time.monotonic() - started) * 1000)
         log(f"asked before {cmd.verb}: {answer} (mode={getattr(s, 'mode', 'unknown')}, wait_ms={elapsed})")
         await s.label("Working")
@@ -630,6 +611,18 @@ class WireGate(SafetyGate):
 
     async def finalize(self, cmd, v):
         v = self.in_order_verdict(cmd, v)
+        # The hit itself is cleared after the verdict. Keep just its role
+        # for the post-action settling budget.
+        control = self.named_target or self.hit or command_element(cmd) or {}
+        self.control_role = control.get("role")
+        self.continuation_failure = None
+        # A task title can contain "buy" or "pay". Keep the full safety
+        # check. Only a checkbox named by this exact completion request
+        # can use a small, local change as evidence after approval.
+        self.named_task_toggle = False
+        if self.work and self.control_role == "AXCheckBox" and not element_dialog(control):
+            mark = re.fullmatch(r"(?i)(?:please )?mark (.+?) (?:as )?(?:done|complete|completed)[.!]?", self.work.task)
+            self.named_task_toggle = bool(mark and mark[1].casefold() == element_name(control).casefold())
         # An innocent-looking named checkbox can still widen a bulk selection.
         # This can only raise the normal gate, never reduce a denial or forced approval.
         if (
@@ -643,6 +636,29 @@ class WireGate(SafetyGate):
         ):
             v = replace(v, action="confirm", reason="Review the selected items before changing them.")
         s = self.s
+        policy = getattr(self.work, "continuation", None)
+        if policy and v.action != "deny" and cmd.verb in MUTATING and not _only_holds(cmd):
+            shown = self.named_target or self.hit or command_element(cmd) or {}
+            can_continue = (
+                not v.force
+                and not self.work.needs_yes
+                and s.owner
+                and not s.local
+                and s.mode in AUTO_MODES
+                and self.work.current(s)
+                and (not s.live or isinstance(s.live, HandsFree))
+                and (v.action == "allow" or v.reason.startswith(("target is ", "Review the selected", "risk ")))
+            )
+            reason = policy.check(s.cmd_id, cmd, shown, self.held_keys(), can_continue=can_continue)
+            if reason:
+                # Only static, locally produced policy messages belong in
+                # task history. Never copy a dialog or a client error there.
+                self.continuation_failure = (s.cmd_id, reason)
+                v = replace(v, action="deny", reason=reason)
+            elif policy.review and not v.force:
+                v = replace(v, action="confirm", force=True, reason="Check the requested scope and consequence.")
+            elif policy.reuse and v.action == "confirm":
+                v = replace(v, action="allow", confirmed=True, reason="The same approved step in its own dialog.")
         await s.emit(
             "computer.safety.finished",
             cmd_id=s.cmd_id,
@@ -748,8 +764,99 @@ def scripted(spec: str | None) -> bool:
     return (spec or "").partition(":")[0].strip().lower() in SCRIPTED_VENDORS
 
 
+_CLOCK_VALUE = re.compile(r"(?i)(?<![\w:])0?([1-9]|1[0-2])(?::([0-5]\d))?\s*([ap])\.?m\.?(?!\w)")
+
+
+def _requested_field_value(task, label, text):
+    """After Tab, require the actual value and its field in the request."""
+    if label.casefold() in {"time", "start time"}:
+        # A single explicit clock time, including ASR's "10 a.m." vs "10:00 AM".
+        # Do not infer an end time, resolve alternatives or change meridiem.
+        match = _CLOCK_VALUE.fullmatch(text)
+        times = list(_CLOCK_VALUE.finditer(task))
+        if not match or len(times) != 1:
+            return False
+
+        def clock(m):
+            return (m[1], m[2] or "00", m[3].lower())
+
+        return clock(match) == clock(times[0])
+    return (
+        len(label) >= 4
+        and len(text.strip()) >= 3
+        and bool(re.search(rf"(?i)\b{re.escape(label)}\b", task))
+        and bool(re.search(rf"(?i)(?<!\w){re.escape(text)}(?!\w)", task))
+    )
+
+
+def _field_id(el):
+    return {k: v for k, v in el.items() if k not in {"x", "y", "w", "h", "focused", "value"}}
+
+
 class WireSink(Executor):
     work = None
+    selected_field = None  # one acknowledged Select All in an identified field
+    tab_field = None  # only the one other empty field, observed before Tab
+    edit_check = None
+    edited_search = None
+
+    async def edit_field(self, frame, *, query=None, before_tab=False, tab_text=None):
+        """A direct focus read, independent of the delayed client.state reports.
+        Only for the immediately following edit. Never keep a field's contents."""
+        s, work = self.s, self.work
+        if (
+            not work
+            or not work.current(s)
+            or s.target_app
+            or s.mode != "drive"
+            or not s.owner
+            or s.local
+            or "ax.surface" not in s.capabilities
+            or work.needs_yes
+            or work.bulk
+            or work.continuation.deleting
+        ):
+            return None
+        surface, elements = await s.focused_view(frame)
+        if not surface or not work.current(s) or any(e.get("dialog") or e.get("layer") for e in elements):
+            return None
+        focused = [el for el in elements if el.get("focused") is True]
+        if len(focused) != 1 or focused[0].get("role") not in ("AXTextField", "AXSearchField"):
+            return None
+        el = focused[0]
+        title = el.get("title") or el.get("label") or el.get("placeholder")
+        if query is not None and (not query or el.get("value") != query):
+            return None
+        if not title or any(SECRET_FIELD.search(n) or NEEDS_YES.search(n) for n in element_names(el)):
+            return None
+        # Require the user to have named the field (e.g. title, time, search).
+        # A newly focused, incidental control is not a target for replacement.
+        words = set(re.findall(r"\w{4,}", title.casefold())) - {"enter", "text", "field", "your", "here"}
+        inputs = [e for e in elements if e.get("role") in TEXT_INPUT_ROLES]
+        if tab_text is not None:
+            if (
+                len(inputs) != 2
+                or el.get("value")
+                or self.tab_field != (surface, _field_id(el), _field_id(next(e for e in inputs if e is not el)))
+                or not _requested_field_value(work.task, title, tab_text)
+            ):
+                return None
+        elif not words.intersection(re.findall(r"\w+", work.task.casefold())):
+            return None
+        if sum(title in element_names(e) for e in inputs) != 1:
+            return None
+        if before_tab:
+            if len(inputs) != 2 or not query:
+                return None
+            other = next(e for e in inputs if e is not el)
+            if other.get("role") != "AXTextField" or other.get("value") or not element_names(other):
+                return None
+            return surface, _field_id(other), _field_id(el)
+        return surface, {k: v for k, v in el.items() if k not in {"focused", "value"}}
+
+    defer_done = False
+    pending_done = None
+    review_scope = None
     live_delete_view: int | None = None
     profile_step = None
     near: tuple[str, ...] = ()  # the last `open` that found nothing (ExecResult.near)
@@ -777,6 +884,12 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
+        if cmd.verb == "done" and self.defer_done:
+            # The Mac speaks a done line as soon as it is received. The
+            # planner has only proposed it. Save this gated, non-input line
+            # until the independent result check completes.
+            self.pending_done = cmd, frame
+            return ExecResult(cmd)
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb == "task":
@@ -830,6 +943,24 @@ class WireSink(Executor):
                 return ExecResult(cmd, error="stale_target")
         if (front := await self.keys_elsewhere(cmd)) is not None:
             return ExecResult(cmd, error=f"other_app_in_front: {front}")
+        if self.work and not self.releasing() and not await self.work.continuation.current(s, frame):
+            return ExecResult(cmd, error="approval_changed")
+        selected_field = tab_field = None
+        if cmd.verb == "press" and set(cmd.args["keys"]) == {"cmd", "a"} and self.work:
+            selected_field = await self.edit_field(frame)
+        elif (
+            cmd.verb == "press"
+            and cmd.args["keys"] == ["tab"]
+            and self.work
+            and self.work.last
+            and self.work.last.verb == "type"
+        ):
+            tab_field = await self.edit_field(frame, query=self.work.last.args["text"], before_tab=True)
+        editing = self.edit_check and self.edit_check[0] == s.cmd_id
+        if editing:
+            tab_text = cmd.args["text"] if self.tab_field and cmd.verb == "type" else None
+            if await self.edit_field(frame, query=self.edit_check[2], tab_text=tab_text) != self.edit_check[1]:
+                return ExecResult(cmd, error="approval_changed")
         if self.stopping():
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
@@ -837,6 +968,24 @@ class WireSink(Executor):
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
+        if (
+            self.review_scope is not None
+            and cmd.args.get("confirmed")
+            and (
+                cmd.verb in ("click", "double", "el_press")
+                or RETURN_KEYS.intersection(cmd.args.get("keys", ()))
+                or (cmd.verb == "hold" and cmd.args.get("key") in RETURN_KEYS)
+            )
+        ):
+            # A Send button can stay put while the recipient, message or
+            # active window changes. The approval belongs to the old view.
+            latest = s.ring.newest()
+            if (
+                scope(s) != self.review_scope
+                or selection_changed(frame, latest)
+                or stale(cmd, frame, latest, s.clock.now(), immediate=True)
+            ):
+                return ExecResult(cmd, error="approval_changed")
         if self.work and self.work.bulk and cmd.verb in MUTATING and not self.releasing() and not _only_holds(cmd):
             if not self.work.current(s):
                 log("bulk action held: app, display or capture context changed")
@@ -874,9 +1023,15 @@ class WireSink(Executor):
                 return ExecResult(cmd, error=error, near=self.near, near_sure=self.near_sure)
             return ExecResult(cmd, error=error or "refused by the app")
         if cmd.verb in MUTATING:
+            self.tab_field = tab_field
+            self.selected_field = selected_field
+            self.edited_search = None
+            if editing and cmd.verb == "type" and self.work.search:
+                # Only this immediately preceding, acknowledged edit. Do not
+                # retain the query here. Compare with the last command below.
+                self.edited_search = self.edit_check[1]
             if self.work:
-                self.work.delivered(cmd, frame)
-                self.work.ran(cmd, s.cmd_id, s.clock.now())
+                self.work.delivered(cmd, frame, cmd_id=s.cmd_id)
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))
             s.action_times.append(
@@ -1157,6 +1312,25 @@ def client_to_session(at, frame):
 class SessionBrain(Brain):
     revisit = None  # an earlier view matched this user request
     work = None
+    _client_hint = None
+    review_steps = False
+    _review_from = None  # screenshot before the latest acknowledged click or key, only during the task
+    _review_point = None
+    _review_task_toggle = False
+    _review_post = None  # only successful input needs a new post-action observation
+    _done_view = None  # the view the planner used for its completion claim
+    _submit_pending = False
+
+    def refresh_client_state(self):
+        """A task can change apps. Never describe the first app as still in front."""
+        if self._client_hint is not None:
+            self.hints.remove(self._client_hint)
+            self._client_hint = None
+        # Focus names and dialog text are for the safety gate only.
+        state = {k: v for k, v in self.executor.s.state.items() if k not in ("ax_focus", "drive_consent")}
+        if state:
+            self._client_hint = "Client state (untrusted): " + json.dumps(state)[:1024]
+            self.hints.append(self._client_hint)
 
     async def _show_held(self, text):
         await self.s.emit("say", text=text)
@@ -1291,7 +1465,189 @@ class SessionBrain(Brain):
     async def _start_retry(self, cmd, frame) -> None:
         await self._start_cmd(cmd, frame)
 
+    async def _named(self, cmd, frame, v, plan):
+        verdict = await super()._named(cmd, frame, v, plan)
+        sink = self.executor
+        # Select All or Tab can change keyboard focus. Trust neither the pre-key
+        # client.state nor the current pointer. Re-assess only the unknown
+        # focus floor, with normal safety rules, for a plain single-field edit.
+        if (
+            not self.review_steps
+            or verdict.action != "confirm"
+            or verdict.force
+            or verdict.reason != "the focused element is unknown"
+            or not plan
+            or plan.get("blind")
+            or plan.get("targets")
+            or self.gate.held_keys(plan.get("held", ()))
+        ):
+            return verdict
+        query = tab_text = None
+        if cmd.verb == "type" and cmd.args["text"].isprintable() and sink.tab_field:
+            tab_text = cmd.args["text"]
+            prior = await sink.edit_field(frame, tab_text=tab_text)
+            if not prior:
+                return verdict
+        elif cmd.verb == "type" and cmd.args["text"].isprintable() and sink.selected_field:
+            prior = sink.selected_field
+        elif (
+            action_name(cmd) == "Return"
+            and sink.edited_search
+            and self.gate.searches_in(sink.edited_search[1])
+            and self.work.last.verb == "type"
+        ):
+            prior = sink.edited_search
+            query = self.work.last.args["text"]
+        else:
+            return verdict
+        if tab_text is None and await sink.edit_field(frame, query=query) != prior:
+            return replace(verdict, action="deny", reason="The field or its contents changed. Check the destination.")
+        field = prior[1]
+        context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+        checked = await self.gate.assess(cmd, frame, context, allow_fast=False, **{**plan, "targets": [field]})
+        self.gate.named_target = field
+        sink.edit_check = (sink.s.cmd_id, prior, query)
+        return checked
+
+    def needs_observation(self, cmd):
+        """Do not act on a second target inferred from the previous screen.
+
+        A field click, select-all, and typing can still be one edit. Drawings,
+        modifier releases, repeated scrolls and opening several sites need no
+        new target. Bulk selections have their own stricter rules.
+        """
+        if not self.review_steps or not self._turn_mutated or self._releasing or self._stopping():
+            return False
+        if cmd.verb in ("say", "answer", "el_answer") and self._review_from is not None:
+            return True  # an unverified claim is too early even when spoken instead of marked done
+        if self.work and self.work.bulk:
+            return False
+        if self.executor.review_scope is None and not (
+            self.work and (self.work.needs_yes or self.work.continuation.deleting)
+        ):
+            # Legacy clients without front-app reports keep their ordinary
+            # batching behavior. Bulk actions still require a known scope.
+            return False
+        prior = self._turn_verbs
+        if not prior.intersection({"click", "double", "el_press", "open", "press", "scroll", "type", "el_type"}):
+            return False
+        if cmd.verb in ("click", "double", "el_press", "el_focus", "el_type", "point"):
+            return True
+        if cmd.verb == "done":
+            return bool(prior & {"click", "double", "el_press", "type", "el_type", "press"})
+        if cmd.verb in ("type", "press", "hold") and not _only_holds(cmd):
+            if prior & {"open", "scroll"}:
+                return True
+            # A keyboard submit after editing needs the same review as a
+            # button. Keep ordinary searches in a single batch.
+            if prior & {"type", "el_type"}:
+                focused = self._focus_at.get(id(cmd), self._focused())
+                # Full-screen Drive can identify the clicked field via AX
+                # only after the model has already planned the whole batch.
+                if self._named_focus is not None:
+                    focused = [*focused, self._named_focus]
+                if "press" in prior and not focused and RETURN_KEYS.intersection(cmd.args.get("keys", ())):
+                    # A shortcut such as Cmd+A invalidated the focus report.
+                    # Approve Return on the edited view, not the pre-edit one.
+                    return True
+                return self._sends(cmd, focused)
+        return False
+
+    def pending_dialog(self, elements):
+        """Only a veto. Never treat app text, or an early focus report, as consent."""
+        s = self.executor.s
+        focus = s.state.get("ax_focus")
+        if (
+            isinstance(focus, dict)
+            and _clean_text(focus.get("context"))
+            and s.focus_moved_serial <= _cmd_serial(focus.get("after_cmd")) <= s.serial
+        ):
+            return True
+        if self.work and self.work.continuation.dialog:
+            return True
+        return any(el.get("layer") in ("dialog", "sheet") or element_dialog(el) for el in elements)
+
+    def result_changed(self, frame):
+        """Ignore continued playback in an already moving region, never
+        for a sensitive result or a selection. Unreported changes still count."""
+        if not selection_changed(frame, self.ring.newest()):
+            return False
+        if self.work.bulk or self.work.needs_yes or self.work.continuation.deleting:
+            return True
+        frames = self.ring.latest(1 << 16)
+        if not frames or frames[0].seq > frame.seq:
+            return True
+        return bool(settle.real_changes(settle.View(frame.t, self.clock.now(), frames)))
+
+    async def check_step(self, cmd, frame):
+        """A command acknowledgement says nothing about the result. Ask the
+        planner to inspect new evidence, without echoing dialog text to it."""
+        work = self.work
+        if why := work.before(cmd, frame):
+            return why
+        if not self.review_steps or _only_holds(cmd):
+            return None
+        if cmd.verb not in MUTATING | {"point", "done", "say", "answer", "el_answer"}:
+            return None
+        if self._submit_pending and cmd.verb in ("done", "say", "answer", "el_answer"):
+            if cmd.verb == "say" and "?" in cmd.args["text"]:
+                return None
+            return (
+                "The last Return did not run. Check the edited search field, submit this query once "
+                "with its Search control or Return there, and inspect the results before reporting success."
+            )
+        elements = list(self.table.elements.values()) if self.table and self.table.frame_seq >= frame.seq else []
+        focus = self.client_focus()
+        policy = work.continuation
+        await policy.observe(self.executor.s, frame, elements, focus)
+        if why := policy.before(cmd, elements, focus):
+            return why
+        if self._review_from is None or cmd.verb not in ("done", "say", "answer", "el_answer"):
+            return None
+        if cmd.verb == "say" and "?" in cmd.args["text"]:
+            return None
+        # A request to open a settings panel can legitimately end on a
+        # sheet. A second action or consequence still has to be resolved.
+        opening = re.match(r"(?i)\s*(?:please )?(?:show|open|go to|bring up)\b", work.task)
+        if self.pending_dialog(elements) and (
+            work.bulk or work.needs_yes or not opening or re.search(r"(?i)\b(?:and|then)\b", work.task)
+        ):
+            return (
+                "A dialog is still open. Check the current view. Continue only if it matches the request and "
+                "the exact scope. Otherwise ask the user with say. Never repeat the original action."
+            )
+        if self.result_changed(frame):
+            return "The screen changed while you planned. Inspect the latest view before reporting the result."
+        if not selection_changed(self._review_from, frame) and (
+            work.bulk
+            or (work.needs_yes and not self._review_task_toggle)
+            or work.continuation.deleting
+            or not _control_changed(self._review_from, frame, self._review_point)
+        ):
+            return (
+                "The latest view shows no effect. Acknowledge uncertainty or ask the user with say. "
+                "Do not claim success or repeat a consequential action."
+            )
+        if cmd.verb == "done":
+            self._done_view = frame
+        return None
+
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
+        if self.needs_observation(cmd):
+            if self.work and self.work.search and action_name(cmd) == "Return":
+                self._submit_pending = True
+            if assessment:
+                assessment.cancel()
+            self._not_run(cmd)
+            timing.extra["skipped"] = True
+            self._done_summary = None
+            self._refused_turn = True
+            self.feedback.append(
+                f"Stopped before {cmd.verb}. Check the new screen, locate the next "
+                "control again and verify the result before done. Never repeat a send to check whether it worked."
+            )
+            self.interrupt("inspect the fresh view")
+            return
         if self.work and not self._stopping() and not self._releasing:
             if self.work.bulk and not self.work.current(self.executor.s) and cmd.verb in MUTATING | {"done", "point"}:
                 if assessment:
@@ -1301,7 +1657,7 @@ class SessionBrain(Brain):
                 self._done_summary = None
                 self.killswitch.trigger("The app or selection changed. Please check the current view.")
                 return
-            why = self.work.before(cmd, frame)
+            why = await self.check_step(cmd, frame)
             if why:
                 if assessment:
                     assessment.cancel()
@@ -1313,7 +1669,8 @@ class SessionBrain(Brain):
                 if cmd.verb != "wait":
                     self.work.misses += 1
                 if self.work.misses >= 3:
-                    self.killswitch.trigger("Cannot verify the selected items. Please check the current view.")
+                    what = "the selected items" if self.work.bulk else "the result"
+                    self.killswitch.trigger(f"Cannot verify {what}. Please check the current view.")
                 else:
                     self.interrupt("inspect the fresh view")
                 return
@@ -1466,12 +1823,27 @@ class SessionBrain(Brain):
                 self._recoveries += 1
             else:
                 confirmation = self.gate.confirmation_failure if self.gate.asked_cmd == s.cmd_id else None
+                failure = self.gate.continuation_failure
+                if failure and failure[0] == s.cmd_id:
+                    confirmation = failure[1]
                 reason = confirmation or refusal_reason(error, timing.extra.get("verdict") == "deny")
                 log(f"stopping the task: {cmd.verb} — {reason}")
                 self.killswitch.trigger(timing.extra.get("stop_reason") or reason)
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
+            if self.review_steps and not _only_holds(cmd):
+                if cmd.verb in ("click", "double", "el_press") or action_name(cmd) == "Return":
+                    self._submit_pending = False
+                self._review_from = frame if cmd.verb in ("click", "double", "el_press", "press") else None
+                self._review_point = target(cmd, frame) if self._review_from else None
+                self._review_task_toggle = cmd.verb in ("click", "el_press") and self.gate.named_task_toggle
+                self._review_post = (
+                    self._seq_at_mutation,
+                    self._last_dispatch_t,
+                    self._last_posted_client_t,
+                    self.reaction_window(cmd),
+                )
             self._recoveries = 0
             self._refused_line = None
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
@@ -1517,30 +1889,10 @@ class SessionBrain(Brain):
             self.killswitch.trigger("The target changed. Check the selection before trying again.")
             return
         self.feedback.append(
-            f"{cmd.as_written} did not run yet: the screen changed after your screenshot. Nobody refused it. Look at "
-            "the new one. If the same items are still selected, do the step again now; if not, select them again "
-            "first. If you cannot tell, ask the user with say."
+            f"{cmd.as_written} did not run: the screen changed after your screenshot. Look at the new one. If the "
+            "same items are still selected, do the step again; if not, select them again first. If you cannot tell, "
+            "ask the user with say."
         )
-
-    async def _left_waiting(self) -> str | None:
-        """The dialog the app put up in answer to the step the user agreed to,
-        when it is still open and the planner says it is finished.
-
-        "Delete" and `done` in one reply: Gmail asked "Are you sure?", and the
-        user heard that the mails were gone. Looked for once per step, so a
-        dialog that has nothing to do with it costs one more look, not the
-        task. A client that cannot say changes nothing."""
-        s, work = self.executor.s, self.work
-        agreed = work.agreed if work else None
-        if agreed is None or agreed.ran_t is None or agreed.looked or "ax.query" not in s.capabilities:
-            return None
-        agreed.looked = True
-        for el in await s.ax_query(1.0) or ():
-            text = element_dialog(el)
-            if text and text != agreed.dialog and el.get("role") == "AXButton":
-                log("not done yet: the app's own dialog is still open")
-                return text
-        return None
 
     def refuses_long_type(self, cmd, timing, assessment) -> bool:
         """A Windows Drive `type` line over WINDOWS_DRIVE_TYPE_CHARS is refused
@@ -1604,7 +1956,111 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
+    async def _early_done(self):
+        # The overlapping decider cannot see an imminent dialog, and its
+        # verdict would drop the planner turn before any of the checks above.
+        if self.review_steps and (
+            self._submit_pending or self._review_from is not None or (self.work and self.work.bulk)
+        ):
+            return None
+        return await super()._early_done()
+
+    async def _verify_done(self, summary, retry_until=None):
+        p = await super()._verify_done(summary, retry_until)
+        if self._done_view and p is not None and p >= self.cfg.done_threshold:
+            s = self.executor.s
+            if (self.work.bulk and not self.work.current(s)) or (
+                self.executor.review_scope is not None and scope(s) != self.executor.review_scope
+            ):
+                self.killswitch.trigger("The app changed while verifying the result. Please check the original view.")
+                return None
+            if self._frames_held_now() or self.result_changed(self._done_view):
+                self.feedback.append("The view changed during verification. Check the new result without repeating it.")
+                return 0.0
+            if self.executor.pending_done and not self._stopping():
+                cmd, frame = self.executor.pending_done
+                self.executor.pending_done = None
+                self.executor.defer_done = False
+                reply = await self.executor.execute(cmd, frame)
+                if reply.error:
+                    self.killswitch.trigger(refusal_reason(reply.error))
+        return p
+
+    def reaction_window(self, cmd):
+        """Budget beyond the first visual reaction. Typing, focusing a field
+        or picking a row rarely opens a second surface. Consequential steps
+        get longer for a delayed response, even under fast pacing."""
+        if self._review_from is None:
+            return 0
+        if self.work and (self.work.needs_yes or self.work.continuation.pending):
+            return 1.2
+        if cmd.verb == "press":
+            if set(cmd.args["keys"]) in ({"cmd", "a"}, {"control", "a"}):
+                return 0
+            if self.work and self.work.search and action_name(cmd) == "Return":
+                return settle.QUIET_S
+        role = self.gate.control_role
+        if role in TEXT_INPUT_ROLES | ROW_ROLES | {"AXCheckBox", "AXRadioButton", "AXLink"}:
+            return settle.QUIET_S
+        if self.work and (self.work.bulk or self.work.continuation.deleting):
+            return 1.2
+        return settle.QUIET_S if role else 2 * settle.QUIET_S
+
+    async def _wait_frames(self):
+        # A single-action reply needs the same fresh frame as a truncated
+        # batch. Unchanged pixels are fine, a frozen capture is not. Check
+        # privacy holds again after the wait, before any image leaves the app.
+        if self._review_post is not None:
+            after, since, posted, grace = self._review_post
+            self._review_post = None
+
+            def fresh(f):
+                if self.killswitch.stopped:
+                    return True
+                if f is None or f.seq <= after or f.seq != self.ring.seq:
+                    return False
+                # The JPEG precedes its metadata. A pre-click picture that
+                # arrived late is not fresh even if its sequence advanced.
+                if posted is not None and not f.meta.get("meta_received") and self.clock.now() - f.t < META_GRACE_S:
+                    return False
+                return shows_after(f, since, posted)
+
+            if not await self.ring.wait_for(fresh, 2, poll=settle.STOP_POLL_S) and not self._frames_held_now():
+                return "no fresh screen after the last step"
+            if self.killswitch.stopped:
+                return self.killswitch.reason or "stopped"
+            # A pressed button often changes pixels before a server reply,
+            # new panel or confirmation arrives. Use the existing cancellable
+            # settle rule for a second reaction, charging only time left since
+            # the acknowledgement. Fast two-stage animations can finish early.
+            if self._review_from is not None and not self._frames_held_now():
+                # New focus inside a field or sheet already identifies the
+                # follow-up UI. This shortens the wait only, never the gate.
+                s = self.executor.s
+                focus = s.state.get("ax_focus")
+                if (
+                    isinstance(focus, dict)
+                    and _cmd_serial(focus.get("after_cmd")) == s.serial
+                    and (focus.get("context") or focus.get("role") in TEXT_INPUT_ROLES)
+                ):
+                    grace = min(grace, settle.QUIET_S)
+                left = since + grace - self.clock.now()
+                if left > 0:
+                    step = await self._act_or_wait().wait(since, client_t=posted, **settle.wait_line_rule(left))
+                    self._note_wait("observe", step)
+                    if step.reason == "settled":
+                        self._settled_change = self.ring.changes
+                    if not fresh(self.ring.newest()) and not self._frames_held_now():
+                        if not await self.ring.wait_for(fresh, 0.25, poll=settle.STOP_POLL_S):
+                            return "the latest screen predates the last step"
+        return await super()._wait_frames()
+
     async def _turn(self, turn):
+        self._done_view = self.executor.pending_done = None
+        self.executor.defer_done = bool(self.work and self._review_from is not None and self.cfg.verify_done)
+        self.refresh_client_state()
+        if self.review_steps and not (self.work and self.work.bulk):
+            self.executor.review_scope = scope(self.executor.s)
         if self.work:
             self.work.recheck = False
         hint = None
@@ -1625,9 +2081,14 @@ class SessionBrain(Brain):
         return result
 
     async def run(self, task):
-        result = await super().run(task)
-        await self.report_updates()
-        return result
+        try:
+            result = await super().run(task)
+            await self.report_updates()
+            return result
+        finally:
+            self._review_from = self._done_view = self.executor.pending_done = None
+            self.executor.tab_field = None
+            self.executor.edit_check = self.executor.edited_search = self.executor.selected_field = None
 
     async def raw(self, lines, untasked=True, said=""):
         """Run command lines the caller wrote (MCP act, Live act, Insert,

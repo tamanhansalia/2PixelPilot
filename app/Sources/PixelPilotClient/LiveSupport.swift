@@ -110,12 +110,12 @@ public enum AXSearch {
     /// The walk behind `elements` and the element table (`ElementReader`):
     /// each listed element with its AX handle.
     static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int,
-                        profilesOnly: Bool = false) -> (String?, [(AXNode, AXElementInfo)]) {
+                        profilesOnly: Bool = false, focusedWindow: AXNode? = nil) -> (String?, [(AXNode, AXElementInfo)]) {
         guard let a, let m = mapping else { return (nil, []) }
         if profilesOnly && !chromeBundles.contains(a.bundleIdentifier ?? "") { return (a.localizedName, []) }
         let root = AXNode.application(pid: a.processIdentifier)
         var out: [(AXNode, AXElementInfo)] = []
-        var windows = root.allWindows
+        var windows = focusedWindow.map { [$0] } ?? root.allWindows
         let front = profilesOnly ? root.node(kAXFocusedWindowAttribute) ?? root.node(kAXMainWindowAttribute) : nil
         let profile = profileButton(of: front)
         if let front, let i = windows.firstIndex(where: { CFEqual($0.element, front.element) }) {
@@ -124,7 +124,7 @@ public enum AXSearch {
         // Open menus, popovers, sheets and dialogs are walked first, so the
         // node and element caps never cut them for controls behind them.
         // Only this app's tree: the same root, the same secure-field rule.
-        let transient = transientRoots(root, windows: windows)
+        let transient = transientRoots(root, windows: windows, focusedWindow: focusedWindow)
         // Each node with the nearest named ancestor and the dialog text it
         // inherits (ElementContext), for the brain's safety gate, and the
         // open container it sits in (`layer`).
@@ -143,6 +143,7 @@ public enum AXSearch {
             if !isRoot, transient.contains(where: { CFEqual($0.node.element, n.element) }) { continue }
             let role = n.role, subrole = n.subrole
             if profilesOnly && (role == "AXWebArea" || isSecure(role: role, subrole: subrole)) { continue }
+            if focusedWindow != nil && AXSurface.skip(role: role, subrole: subrole, editable: AXSurface.editable(n)) { continue }
             if isSecure(role: role, subrole: subrole) {
                 // Listed by role and frame only (never a name or value), so
                 // the brain's gate can tell a click or typing lands in a
@@ -153,6 +154,12 @@ public enum AXSearch {
                 continue
             }
             let layer = ElementContext.layer(role: role, subrole: subrole) ?? inherited
+            if focusedWindow != nil, let notice = AXSurface.noticeRole(role: role, subrole: subrole),
+               let f = n.frame, f.width > 1, f.height > 1, let r = shotRect(f, m),
+               let text = AXSurface.notice(n, mapping: m, editable: AXSurface.editable) {
+                out.append((n, AXElementInfo(role: notice, value: text, x: r.x, y: r.y, w: r.w, h: r.h,
+                                              dialog: dialog.nilIfEmpty, layer: layer)))
+            }
             let title = n.title, label = n.label
             let menu = profile.map { CFEqual($0.element, n.element) } ?? false
             let other = profilesOnly && profileGroup(ancestor) && n.enabled && profileRow(ElementContext.chain(from: n), at: 0)
@@ -160,7 +167,9 @@ public enum AXSearch {
                 let id = n.identifier
                 let placeholder = n.string("AXPlaceholderValue") ?? ""
                 let help = String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
-                let value = String((n.value ?? "").prefix(120))
+                let search = subrole == "AXSearchField" || role == "AXSearchField" ||
+                    (role == "AXTextField" && [title, label, placeholder].contains { $0.lowercased().hasPrefix("search") })
+                let value = focusedWindow == nil || role == "AXStaticText" || search ? String((n.value ?? "").prefix(120)) : ""
                 let named = !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty)
                 if named || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: ancestor) {
                     let unnamed = title.isEmpty && label.isEmpty && placeholder.isEmpty && help.isEmpty && id.isEmpty
@@ -170,6 +179,7 @@ public enum AXSearch {
                                              x: r.x, y: r.y, w: r.w, h: r.h,
                                              help: help.nilIfEmpty, ancestor: unnamed ? ancestor.nilIfEmpty : nil,
                                              dialog: dialog.nilIfEmpty, layer: layer)
+                    if focusedWindow != nil, AXNode.pressRoles.contains(role), !n.enabled { info.enabled = false }
                     if menu { info.chrome_profile = "menu" }
                     if other { info.chrome_profile = "other" }
                     out.append((n, info))
@@ -209,6 +219,7 @@ public enum AXSearch {
     /// One hit test and a walk up a few parents, not a walk of the window:
     /// a mail list with thousands of nodes answers as fast as a dialog.
     public static func at(x: Int, y: Int, of a: NSRunningApplication?, mapping: Mapping?,
+                          hitWindow: ((AXNode?) -> Void)? = nil,
                           lands: (pid_t, CGPoint) -> Bool = AXSearch.clickLands) -> [AXElementInfo] {
         guard let a, let m = mapping, x >= 0, y >= 0, x < m.shotW, y < m.shotH else { return [] }
         let g = m.toGlobal(Double(x), Double(y))
@@ -219,6 +230,7 @@ public enum AXSearch {
         // An app that hangs answers late: the brain stopped waiting long before.
         AXUIElementSetMessagingTimeout(root.element, 0.5)
         guard let hit = root.elementOrDeepest(at: p, maxNodes: 300), hit.pid == pid else { return [] }
+        hitWindow?(hit.node(kAXWindowAttribute))
         let chrome = chromeBundles.contains(a.bundleIdentifier ?? "")
         var info = describe(hit, at: p, mapping: m, chrome: chrome)
         if chrome, info.last?.role == "AXButton", info.last?.chrome_profile == nil,
@@ -284,6 +296,7 @@ public enum AXSearch {
                                      id: id.nilIfEmpty, value: value.nilIfEmpty, x: r.x, y: r.y, w: r.w, h: r.h,
                                      help: help.nilIfEmpty, ancestor: unnamed ? e.ancestor.nilIfEmpty : nil,
                                      dialog: e.dialog.nilIfEmpty, layer: e.layer))
+            if AXNode.pressRoles.contains(e.role), !n.enabled { out[out.count - 1].enabled = false }
             if chrome, profileRow(chain, at: i), n.enabled { out[out.count - 1].chrome_profile = "other" }
             if controlRoles.contains(e.role) { break }
         }
@@ -321,7 +334,7 @@ public enum AXSearch {
     /// app (context and pop-up menus), the open menu of the menu bar, and
     /// the container the focused element sits in. Closed menus have no
     /// frame and are left out. Never another app: everything comes from `root`.
-    static func transientRoots(_ root: AXNode, windows: [AXNode]) -> [(node: AXNode, layer: String)] {
+    static func transientRoots(_ root: AXNode, windows: [AXNode], focusedWindow: AXNode? = nil) -> [(node: AXNode, layer: String)] {
         var out: [(node: AXNode, layer: String)] = []
         func add(_ n: AXNode) {
             guard let layer = ElementContext.layer(role: n.role, subrole: n.subrole) else { return }
@@ -329,18 +342,21 @@ public enum AXSearch {
             if out.contains(where: { CFEqual($0.node.element, n.element) }) { return }
             out.append((n, layer))
         }
-        root.children.forEach(add)  // context and pop-up menus
+        if focusedWindow == nil { root.children.forEach(add) }  // context and pop-up menus
         for w in windows {
             add(w)  // a dialog or alert window
             w.children.forEach(add)  // its sheet or popover
         }
         // An open menu bar menu hangs off its selected item.
-        if let bar = root.node(kAXMenuBarAttribute) {
+        if focusedWindow == nil, let bar = root.node(kAXMenuBarAttribute) {
             for item in bar.children where (item.attr(kAXSelectedAttribute) as? Bool) == true { item.children.forEach(add) }
         }
         // Focus sits in what just opened (a menu item, a popover's field).
         var p = root.focused
-        for _ in 0..<16 {
+        if let focusedWindow {
+            guard let owner = p?.node(kAXWindowAttribute), CFEqual(owner.element, focusedWindow.element) else { return out }
+        }
+        for _ in 0..<64 {
             guard let n = p else { break }
             let role = n.role
             if ElementContext.layer(role: role, subrole: n.subrole) != nil {
@@ -409,7 +425,15 @@ extension String {
 /// on as soon as the engine runs again. `flush` is the only way to drop it.
 public final class VoicePlayer {
     let engine = AVAudioEngine()
-    let node = AVAudioPlayerNode()
+    // Initializing a speech provider or cancelling an unused reply needs
+    // no audio component. Playback first accesses the node under lock.
+    private(set) var playerNode: AVAudioPlayerNode?
+    var node: AVAudioPlayerNode {
+        if let playerNode { return playerNode }
+        let new = AVAudioPlayerNode()
+        playerNode = new
+        return new
+    }
     let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
     /// Setup, scheduling and flushing never overlap: a node is attached before
     /// it is connected, and scheduling on it in between crashes.
@@ -530,7 +554,7 @@ public final class VoicePlayer {
     /// Forget what is waiting and stop the node. `lock` is held.
     private func drop() {
         listLock.withLock { round += 1; waiting.removeAll() }
-        if node.engine != nil { node.stop() }
+        if let playerNode, playerNode.engine != nil { playerNode.stop() }
     }
 
     /// Barge-in: drop whatever is still queued.

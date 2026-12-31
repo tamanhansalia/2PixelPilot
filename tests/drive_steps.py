@@ -59,6 +59,8 @@ async def _play(
     config = {"provider": "chatgpt:test", "decider": "local", "confirm_auto_s": auto, **(cfg or {})}
     async with client("drive", **config) as (ws, s):
         s.capabilities |= {"ax.query", "ax.at"}
+        if callable(dialog):
+            s.capabilities.add("ax.surface")
         if table is not None:
             s.target_app = "Safari"
 
@@ -90,6 +92,7 @@ async def _play(
                 elements=chain,
                 frame=[f.width, f.height],
                 at=d["at"],
+                **({"surface": "f00d"} if callable(dialog) else {}),
                 **(extra or {}),
             )
 
@@ -106,6 +109,18 @@ async def _play(
                     out.queries.append(d["at"])
                     if delay is not None:  # None: the app never answers
                         late.append(asyncio.create_task(answer(d)))
+                elif kind == "ax.query" and callable(dialog):
+                    f = s.ring.newest()
+                    await send(
+                        ws,
+                        "ax.result",
+                        query_id=d["query_id"],
+                        app=front[0],
+                        elements=dialog(out.lines),
+                        surface="f00d",
+                        windows=[],
+                        frame=[f.width, f.height],
+                    )
                 elif kind == "ax.query" and dialog != "no answer":
                     els = [dialog] if dialog else []
                     await send(ws, "ax.result", query_id=d["query_id"], elements=els, windows=[], frame=[128, 96])
@@ -168,7 +183,7 @@ def play(
     the Mac says are in front after an `open`, one per question (default: the
     one opened). `named`: the reply to `open` names the app. `dialog`: the one
     element the app lists when asked for all of them ("no answer": it does not
-    say)."""
+    say), or a function from posted lines to controls on a stable surface."""
     turns = [turns] if isinstance(turns, str) else turns
     chain = at if callable(at) else list(at)
     return asyncio.run(

@@ -77,14 +77,25 @@ public enum ElementContext {
     /// This cannot be undone."
     public static func dialogText<N: ContextNode>(of d: N, title: String, maxNodes: Int = 80) -> String {
         var texts: [String] = []
-        var stack = Array(d.children.reversed())
+        var stack = d.children.reversed().map { ($0, "") }
         var seen = 0
-        while let n = stack.popLast(), seen < maxNodes {
+        while seen < maxNodes, let (n, echo) = stack.popLast() {
             seen += 1
             let role = n.role
             if isSecure(role: role, subrole: n.subrole) { continue }
-            if role == "AXStaticText", let v = n.value, !v.isEmpty { texts.append(v) }
-            stack.append(contentsOf: n.children.reversed())
+            if role == "AXStaticText" {
+                // A value and its description can differ. Keep any warning
+                // even if a second attribute only echoes the button's name.
+                texts += [n.value ?? "", n.title, n.label].filter { !$0.isEmpty && $0 != echo }
+            }
+            let children = n.children
+            var repeated = ""
+            if role == "AXButton", children.count == 1 {
+                let title = n.title
+                let name = title.isEmpty ? n.label : title
+                if ["ok", "cancel", "continue"].contains(name.lowercased()) { repeated = name }
+            }
+            stack.append(contentsOf: children.reversed().map { ($0, repeated) })
         }
         return dialogText(title: title, texts: texts)
     }

@@ -151,3 +151,21 @@ def test_a_zero_random_block_still_starts_ids_at_one(monkeypatch):
     monkeypatch.setattr(server, "_HUB_TASK_BLOCKS", iter([0]))
     hub = Hub(Config())
     assert hub.task_ids() == 1
+
+
+@pytest.mark.parametrize("summary, needs_input", [("Which one?", True), ("I found none.", False)])
+def test_task_update_distinguishes_a_question_from_a_spoken_answer(summary, needs_input):
+    async def body(session):
+        task = session.tasks.add("Check it", activate=True)
+        session.current = task.id
+        await finish(session, task, "asked", summary)
+        session.ws = object()
+        try:
+            await session.publish_tasks()
+            update = session.emit.await_args.kwargs
+            assert update["state"] == "done"
+            assert update.get("outcome") == ("needs_input" if needs_input else None)
+        finally:
+            session.ws = None
+
+    with_session(body)

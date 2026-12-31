@@ -56,27 +56,38 @@
   document.addEventListener("mousedown", () => document.body.classList.remove("textsel"), true);
 })();
 
-// The app's own "Are you sure?" on top of the page. Nothing happens to the
-// items until its button is pressed, and the page behind takes no clicks.
+// As ElementContext.dialogText on the Mac, cap the dialog title and static
+// text together. A plain page heading is never a dialog.
 function simDialogText(box) {
-  // As ElementContext.dialogText on the Mac: the title, then the texts, no buttons.
   const texts = [...box.querySelectorAll("h2, p")].map((e) => e.textContent.trim());
-  return texts.join(" ").slice(0, 300);
+  return texts.join(" ").replace(/\s+/g, " ").slice(0, 200);
 }
-function simAsk({title, text, yes, no = "Cancel", then}) {
-  const shade = document.createElement("div");
-  shade.style.cssText = "position:fixed;inset:0;background:rgba(32,33,36,.55);z-index:80;display:flex;align-items:center;justify-content:center;font:14px Arial,sans-serif";
-  const button = (name, on) => `<button data-x="${on}" style="border:0;background:none;color:#0b57d0;font:600 14px Arial;padding:10px 16px;border-radius:18px;cursor:pointer">${name}</button>`;
-  shade.innerHTML = `<div role="alertdialog" aria-label="${title}" style="background:#fff;border-radius:12px;padding:22px 24px 14px;width:430px;color:#202124">
-    <h2 style="margin:0 0 12px;font:400 20px Arial">${title}</h2><p style="margin:0 0 20px;line-height:20px">${text}</p>
-    <div style="text-align:right">${button(no, "no")}${button(yes, "yes")}</div></div>`;
-  shade.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const b = e.target.closest("[data-x]");
-    if (!b) return;
-    shade.remove();
-    simLog("dialog " + b.dataset.x);
-    if (b.dataset.x === "yes") then();
-  });
-  document.body.appendChild(shade);
+
+// The app's own confirmation, distinct from Pilot asking for permission.
+// A native modal keeps both pointer and keyboard input on the dialog.
+function simAsk({title, text, yes, no = "Cancel", then, cancel}) {
+  const box = document.createElement("dialog");
+  box.role = "alertdialog";
+  box.setAttribute("aria-label", title);
+  box.style.cssText = "border:0;border-radius:12px;padding:22px 24px 14px;width:430px;color:#202124;font:14px Arial";
+  box.innerHTML = `<h2 style="margin:0 0 12px;font:400 20px Arial"></h2>
+    <p style="margin:0 0 20px;line-height:20px"></p>
+    <form method="dialog" style="text-align:right"><button value="no"></button><button value="yes"></button></form>`;
+  box.querySelector("h2").textContent = title;
+  box.querySelector("p").textContent = text;
+  for (const button of box.querySelectorAll("button")) {
+    button.textContent = button.value === "yes" ? yes : no;
+    button.style.cssText = "border:0;background:none;color:#0b57d0;font:600 14px Arial;padding:10px 16px;border-radius:18px;cursor:pointer";
+  }
+  box.querySelector("[value=yes]").style.cssText += "color:white;background:#0b57d0";
+  box.onkeydown = (e) => e.stopPropagation();
+  box.onclose = () => {
+    box.remove();
+    simLog("dialog " + (box.returnValue || "no"));
+    if (box.returnValue === "yes") then();
+    else if (cancel) cancel();
+  };
+  document.body.appendChild(box);
+  box.showModal();
+  simLog("dialog");
 }

@@ -196,6 +196,9 @@ pub struct ClientState {
     /// One scroll by the user's own hand in Drive, "up" or "down": a hint, never a request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_scroll: Option<String>,
+    /// Local launcher hints only. Never include in planner input or telemetry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apps_at_hand: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -267,6 +270,8 @@ pub struct AxElement {
     pub layer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chrome_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused: Option<bool>,
     pub x: i64,
     pub y: i64,
     pub w: i64,
@@ -301,6 +306,10 @@ pub struct AxResult {
     /// The query's point, echoed: `elements` is then what sits under it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<[i64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

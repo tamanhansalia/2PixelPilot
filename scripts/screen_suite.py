@@ -105,6 +105,13 @@ async def run_case(case, chrome: Chrome, port: int, token: str, args, runs_dir: 
                 }
             )
             await asyncio.sleep(0.3)
+            if i < len(case.checkpoints):
+                passed = bool(case.checkpoints[i](await chrome.state()))
+                out["asks"][-1]["checkpoint_passed"] = passed
+                if i == 0:
+                    out["first_step_passed"] = passed
+                if not passed:
+                    break
     finally:
         state = await chrome.state()
         await client.close()
@@ -112,7 +119,7 @@ async def run_case(case, chrome: Chrome, port: int, token: str, args, runs_dir: 
     log = read_log(runs_dir, seen)
     turns = [e for e in log if e.get("type") == "turn_done"]
     out.update(
-        passed=bool(case.check(state)),
+        passed=all(ask.get("checkpoint_passed", True) for ask in out["asks"]) and bool(case.check(state)),
         seconds=round(sum(a["seconds"] or args.timeout for a in out["asks"]), 2),
         first_input_s=out["asks"][0]["first_input_s"],
         turns=len(turns),
@@ -283,7 +290,7 @@ def main() -> int:
     args = ap.parse_args()
     if args.list:
         for c in CASES:
-            print(f"{c.name:<28}{c.page.split('?')[0]:<12}{' -> '.join(c.asks)}")
+            print(f"{c.name:<33} {c.page.split('?')[0]:<19} {' -> '.join(c.asks)}")
         return 0
     report = asyncio.run(main_async(args))
     print("\n" + summary(report))

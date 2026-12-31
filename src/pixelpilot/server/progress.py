@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from dataclasses import dataclass, replace
 
+from ..audio import steering
 from ..brain.loop import same_app
 from ..commands import MUTATING
 from ..decide.local import RISKY_HINGLISH, RISKY_I18N, RISKY_I18N_PLAIN, readings
+from ..safety.continuation import Continuation
 from ..safety.named_click import FOR_GOOD
 
 TTL_S = 120
@@ -112,22 +113,11 @@ def task_for_good(task: str) -> bool:
     return bool(_FOR_GOOD_TASK.search(asked) or FOR_GOOD.search(asked) or _GONE_TWICE.search(asked))
 
 
-def more_than_for_good(name: str, dialog: str) -> bool:
-    """Besides saying that it cannot be undone, this button or its dialog
-    sends, pays, signs or takes a secret."""
-
-    def rest(text):
-        for words in (_GONE_TWICE, _FOR_GOOD_TASK, FOR_GOOD):
-            text = words.sub(" ", text)
-        return text
-
-    return needs_a_yes(rest(name)) or task_needs_a_yes(rest(dialog))
-
-
 _DURATION = re.compile(r"\b(wait|pause|delay|sleep|countdown|seconds?|minutes?|hours?|ms|secs?)\b", re.I)
+_QUERY = re.compile(r"^(?:please +)?(?:search(?: for)?|find|look up|change (?:the|that|this) search to) +", re.I)
 # Only unambiguous, individually spelled capital letters. No corrections
 # between similar-sounding letters or substitution inside a literal string.
-_SPELLED = re.compile(r"(?<!\w)[A-Z](?:[ ]+[A-Z]){1,7}(?!\w)")
+_SPELLED = re.compile(r"(?<!\w)[A-Z](?:,?[ ]+[A-Z]){1,7}(?!\w)")
 _ACTIONS = {"click", "double", "type", "open", "drag", "scroll", "el_press", "el_type", "el_focus", "press"}
 _CHANGE = (MUTATING - {"scroll", "copy", "el_focus"}) | {"point"}
 _MODIFIERS = {"shift", "cmd", "control", "ctrl", "option", "alt", "win", "fn"}
@@ -142,24 +132,6 @@ def _only_holds(cmd) -> bool:
     back: the key would stay down."""
     key = str(cmd.args.get("key") or "").removeprefix("right")
     return cmd.verb == "release" or (cmd.verb == "hold" and key in _MODIFIERS)
-
-
-@dataclass
-class Agreed:
-    """The step the user last said yes to, or let run by not answering. Kept
-    until the task changes anything else, for the app's own "Are you sure?"
-    about that same step (WireGate.asks_again)."""
-
-    cmd_id: str
-    what: str  # the question as it was put to the user
-    name: str = ""  # the control it pressed
-    deletes: bool = False  # the question, or the key it pressed, deletes
-    dialog: str = ""  # the dialog that control sat in already
-    said_yes: bool = False  # a real yes, not a countdown that ran out
-    for_good: bool = False  # the question said that nobody can take it back
-    ran_t: float | None = None
-    looked: bool = False  # a dialog left open after it was looked for (SessionBrain._left_waiting)
-    popup: tuple[str, str] | None = None  # the click that answers the app's own dialog, and what that says
 
 
 def action_name(cmd):
@@ -220,6 +192,10 @@ class RecentWork:
         row = f"{label} {state}. Delivered in order: {evidence}."
         if work.blocked:
             row += f" {work.blocked} was NOT approved and did not run."
+        picked = work.continuation.view.selected
+        if status == "done" and work.continuation.selecting and picked and not work.continuation.deleting:
+            # Scope and count only, no labels, account, raw text or authority.
+            row += f" Observed selection: {picked.describe()}. Recheck the current view for manual changes."
         self.rows.append((s.clock.now(), work.search, row))
 
 
@@ -237,12 +213,16 @@ class Heard:
 class Progress:
     """For one planner job. Hints are private. Enforcement only adds checks."""
 
-    def __init__(self, s, task):
+    def __init__(self, s, task, *, auto_confirm=True):
         self.key = scope(s)
         self.task = task
+        self.auto_confirm = auto_confirm
+        self.continuation = Continuation(task)
         self.actions = deque(maxlen=8)
         self.blocked = None
         self.search = bool(_SEARCH.search(task))
+        self.search_id = None
+        self.wrong_query = False
         self.navigation = False
         self.explicit_wait = bool(_DURATION.search(task))
         self.recheck = False
@@ -252,15 +232,14 @@ class Progress:
         # may bring this to the front. See `current`.
         self.opening = None
         self.held = 0  # steps in a row held because the view changed (SessionBrain.look_again)
-        self.told = False  # the planner gave up on a held step once, and was told to go on
+        self.told = False  # distinguish a stale plan from a refused action, once
         self.last = None  # the last input that ran
-        self.agreed: Agreed | None = None
         rows = s.recent_work.sync(s)
         self.generation = s.recent_work.generation
         self.looks = self.search or self._looks_up(s, task, rows)
         related = any(search for _, search, _ in rows) and not self.search
         self.unsent_view = s.recent_work.unsent_view if related else None
-        self.bulk = bool(_DELETE.search(task) and (_BULK.search(task) or related))
+        self.bulk = self.continuation.selection_change or bool(_DELETE.search(task) and (_BULK.search(task) or related))
         self.needs_yes = task_needs_a_yes(task)  # the task itself sends, pays, signs or removes for good
         self.for_good = task_for_good(task)
         parts = []
@@ -277,10 +256,26 @@ class Progress:
                 "Prefer its visible Search button when available. "
                 "Submit if needed and check the results, including empty results, before done."
             )
-            if not any(q in task for q in ('"', "“", "”", "'")) and (letters := _SPELLED.search(task)):
+            # Session.correct appends each correction. The initial spelling
+            # must not win over a later correction, even if it was quoted.
+            _, correction, latest = task.rpartition(". Correction: ")
+            if prefix := _QUERY.match(latest):
+                self.search_id = steering.identifier(latest[prefix.end() :])
+            elif correction:
+                self.search_id = steering.corrected_identifier(latest)
+            if self.search_id:
+                parts.append(
+                    f"The requested search identifier reads as {self.search_id}. Type it exactly. "
+                    "Verify the search box and results use that identifier, or ask the user to spell it."
+                )
+            elif (
+                not any(q in latest for q in ('"', "“", "”", "'"))
+                and not re.search(r"\b(?:spaces?|spaced|separated|literal(?:ly)?|i meant?|correction)\b", latest, re.I)
+                and len(letters := _SPELLED.findall(latest)) == 1
+            ):
                 parts.append(
                     "Spelled initials in this search read as "
-                    + letters[0].replace(" ", "")
+                    + letters[0].replace(",", "").replace(" ", "")
                     + ". Preserve the letters exactly unless the user explicitly requests spaces."
                 )
         if related or self.bulk:
@@ -303,6 +298,13 @@ class Progress:
                 "Verify the selected set there before a bulk change. "
                 "Prefer a recoverable action. Never empty trash. Verify the result before done. "
                 "If the set is unclear, ask the user with say."
+            )
+        if self.bulk or self.continuation.selecting:
+            parts.append(
+                "Keep an existing selection, including one the user expanded manually. An offer to select all "
+                "matching results is NOT evidence that they are selected. Select all means this page unless "
+                "the user explicitly asks for all matches or points out the expansion control. Check the "
+                "resulting banner and count. Do not toggle a completed selection or repeat a destructive action."
             )
         self.hint = "\n".join(parts)
 
@@ -341,9 +343,12 @@ class Progress:
     def opened(self, name, now):
         self.opening = (name, now + OPENED_FRONT_S)
 
-    def delivered(self, cmd, frame):
+    def delivered(self, cmd, frame, *, cmd_id=None):
         if cmd.verb not in MUTATING:
             return
+        self.continuation.delivered(cmd_id)
+        if self.search_id and cmd.verb in ("type", "el_type") and cmd.args["text"] == self.search_id:
+            self.wrong_query = False
         self.opening = None
         self.last = cmd
         self.actions.append(action_name(cmd))
@@ -352,19 +357,6 @@ class Progress:
         if self.bulk and cmd.verb in _CHANGE and not _only_holds(cmd):
             self.recheck = True
             self.last_image = hash(frame.jpeg)
-
-    def ran(self, cmd, cmd_id, now):
-        """`cmd` went through: the step just agreed to, or one after it."""
-        agreed = self.agreed
-        if agreed is None or _only_holds(cmd):
-            return
-        if agreed.cmd_id == cmd_id:
-            agreed.ran_t = now
-        elif agreed.popup and agreed.popup[0] == cmd_id:
-            # One popup per yes: the next one is a question of its own.
-            self.agreed = replace(agreed, cmd_id=cmd_id, dialog=agreed.popup[1], ran_t=now, looked=False, popup=None)
-        else:
-            self.agreed = None
 
     def fills_search(self, cmd):
         """Words typed right after a click, and Return right after those.
@@ -379,6 +371,17 @@ class Progress:
         return action_name(cmd) == "Return" and self.last.verb in ("type", "el_type")
 
     def before(self, cmd, frame):
+        # Only a single, unambiguous identifier. Reject a planner substitution
+        # before input. Never silently replace what the planner tried to type.
+        if self.search_id and cmd.verb in ("type", "el_type") and cmd.args["text"] != self.search_id:
+            self.wrong_query = True
+            return "That text did not run. Type the requested search identifier exactly or ask for its spelling."
+        if self.wrong_query and (
+            cmd.verb in ("done", "answer", "el_answer")
+            or (cmd.verb == "say" and "?" not in cmd.args["text"])
+            or (cmd.verb == "press" and {"return", "enter"}.intersection(cmd.args["keys"]))
+        ):
+            return "The requested identifier was not entered. Check the field and correct it or ask for the spelling."
         if self.navigation and cmd.verb == "wait" and cmd.args["ms"] > 1200 and not self.explicit_wait:
             self.navigation = False
             return "Navigation already ran. Inspect a fresh view before deciding whether to wait again."
@@ -402,12 +405,11 @@ class Progress:
             if cmd.verb == "done" and not self.actions:
                 return "No input has run. Verify the result or ask the user. Do not claim success."
         if self.held and not self.told and cmd.verb == "say" and "?" not in cmd.args["text"]:
-            # "The delete was blocked because the screen changed" ended the
-            # request (30 Dec 2026). Nothing was blocked: the page was still
-            # loading. Once, so that a real problem is still said.
+            # A page still loading is not a user refusal. Allow a real question
+            # immediately, and a report that the planner is stuck on its next try.
             self.told = True
             return (
-                "That was not shown: nobody refused the step, it only waited for the page to settle. Do it now on this "
-                "view. Use say only to ask the user something you cannot find out."
+                "That was not shown: nobody refused the step. The screen changed before it ran. "
+                "Check the current view and take the step if its target and scope are still clear, or ask the user."
             )
         return None

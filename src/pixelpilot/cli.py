@@ -2150,7 +2150,13 @@ def cmd_serve(args):
         asyncio.run(serve(args.host, args.port, cfg, on_listening=listening))
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
-        if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
+        if "AF_UNIX path too long" in str(exc):
+            print(
+                "error: the control socket path is too long. Use a shorter home directory path for the brain.",
+                file=sys.stderr,
+            )
+            return 2
+        if exc.errno is not None and exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
             check = f"netstat -ano | findstr :{args.port}" if sys.platform == "win32" else f"lsof -i :{args.port}"
             print(
                 f"error: port {args.port} is in use by another program (another brain, or an app such as "

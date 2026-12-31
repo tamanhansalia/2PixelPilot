@@ -48,6 +48,27 @@ private func step(_ id: String, _ line: String) -> Step {
     #expect(TaskBook.stepIndex(cmd: "c_000000000001", session: "s_b", in: tasks)! == (0, 0))
 }
 
+@Test func aQuestionEndsTheTurnButDoesNotMarkTheUsersRequestComplete() throws {
+    let decoder = JSONDecoder()
+    let data = Data(#"{"task_id":3,"state":"done","title":"Move selected mail","outcome":"needs_input"}"#.utf8)
+    let question = try decoder.decode(TaskUpdated.self, from: data)
+    for existing in [true, false] {
+        var tasks: [TaskRecord] = []
+        if existing {
+            TaskBook.update(TaskUpdated(taskID: "3", state: "active", title: question.title),
+                            session: "test", mode: "drive", in: &tasks)
+        }
+        TaskBook.update(question, session: "test", mode: "drive", in: &tasks)
+        let saved = try #require(HistoryStore.encoded(tasks, session: "test"))
+        let record = try #require(try decoder.decode([TaskRecord].self, from: saved).first)
+        #expect(record.state == "done" && record.ended != nil && !record.landed)
+        #expect(record.result == "Needs input" && record.resultStatus == .waiting)
+        TaskBook.update(TaskUpdated(taskID: "3", state: "done", title: question.title),
+                        session: "test", mode: "drive", in: &tasks)
+        #expect(tasks[0].landed && tasks[0].result == "Done" && tasks[0].outcome == nil)
+    }
+}
+
 @Test func olderHistoryFilesStillLoad() throws {
     let json = """
     [{"id":"2","title":"open Google Chrome","state":"done","started":700000000,"ended":700000010,"mode":"background","notes":[],
@@ -182,4 +203,25 @@ private func step(_ id: String, _ line: String) -> Step {
     try done("c_3", ExecOutcome(ok: false, error: "stale_target", via: "none"))
     #expect(state.tasks[0].steps.map(\.waitedMs) == [nil, 3200, nil])
     #expect(state.tasks[0].steps.map(\.error) == [nil, nil, "stale_target"])
+}
+
+@Test func aQueuedStepInAMultiTaskRequestIsNotAStoppedTask() throws {
+    var tasks = [TaskRecord]()
+    func update(_ id: String, _ state: String) {
+        TaskBook.update(TaskUpdated(taskID: id, state: state, title: "Request " + id),
+                        session: "s", mode: "drive", in: &tasks)
+    }
+    update("a", "active")
+    update("b", "queued")
+    let next = try #require(HistoryView.detailTask(from: tasks, matching: "", selection: nil))
+    #expect(next.state == "queued" && next.ended == nil)
+    #expect(next.result == "Queued")
+    #expect(next.resultStatus == .waiting)
+    update("a", "done")
+    update("b", "active")
+    let running = try #require(tasks.first { $0.id == next.id })
+    #expect(running.result == "Running" && running.resultStatus == .active)
+    update("b", "stopped")
+    let stopped = try #require(tasks.first { $0.id == next.id })
+    #expect(stopped.result == "Stopped" && stopped.resultStatus == .failed)
 }

@@ -462,3 +462,14 @@ def test_voice_that_stays_on_this_mac_is_never_moved_to_deepseek(monkeypatch):
     cfg = Config(provider="deepseek:deepseek-flash", decider="local")
     serve_notes(cfg)
     assert cfg.stt == "off"  # nor OpenAI without its key (public #1250)
+
+
+def test_a_long_socket_path_does_not_blame_the_port(monkeypatch, capsys):
+    async def long_path(*args, **kwargs):
+        raise OSError("AF_UNIX path too long")
+
+    monkeypatch.setattr("pixelpilot.server.serve", long_path)
+    assert main(["serve", "--port", "8799", "--provider", "fake:demo"]) == 2
+    err = capsys.readouterr().err
+    assert "socket path" in err and "too long" in err
+    assert "port 8799 is in use" not in err

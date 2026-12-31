@@ -3,11 +3,11 @@ something can: typing into a search box while the page beside it moves, and
 Return in it for "play X". Only fake screens and a test WebSocket."""
 
 import asyncio
-import time
 from types import SimpleNamespace as NS
 
 import pytest
 
+from pixelpilot.brain import loop
 from pixelpilot.brain.loop import Brain
 from pixelpilot.server.dispatch import WireGate
 from pixelpilot.server.progress import TTL_S, Progress
@@ -31,9 +31,18 @@ def looker(answers, moving, acted=True):
 def field_at(answers, moving, acted=True):
     async def run():
         brain, seen = looker(answers, moving, acted)
-        t = time.monotonic()
-        els = await Brain._field_at(brain, 5, 5, quiet_s=0.08, same_s=0.16, cap_s=0.4)
-        return els, time.monotonic() - t, len(seen)
+        # Measure the polling budget, independent of scheduler contention.
+        elapsed = 0.0
+
+        async def tick(delay):
+            nonlocal elapsed
+            elapsed += delay
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(loop, "time", NS(monotonic=lambda: elapsed))
+            patch.setattr(loop, "asyncio", NS(sleep=tick))
+            els = await Brain._field_at(brain, 5, 5, quiet_s=0.08, same_s=0.16, cap_s=0.4)
+        return els, elapsed, len(seen)
 
     return asyncio.run(run())
 

@@ -31,6 +31,8 @@
   .selall{display:flex;align-items:center;gap:4px;padding:0 8px;height:40px;border-radius:6px}
   .selall:hover{background:#f1f3f4}
   .count{margin-left:auto;font-size:12px;color:#5f6368}
+  .scope{background:#eaf1fb;padding:10px;text-align:center}
+  .scope button{color:#0b57d0;background:none;border:0;font-weight:600;cursor:pointer}
   .cats{display:flex;height:56px;border-bottom:1px solid #f1f3f4}
   .cats div{width:250px;display:flex;align-items:center;gap:16px;padding:0 16px;color:#5f6368;font-weight:500}
   .cats div.on{color:#0b57d0;border-bottom:3px solid #0b57d0}
@@ -79,7 +81,7 @@
     <div class="main" id="main"></div>
   </div>
 </div>
-<div class="snack" id="snack"><span id="snacktext"></span><b id="undo">Undo</b></div>
+<div class="snack" id="snack" role="status"><span id="snacktext"></span><b id="undo">Undo</b></div>
 <script src="shell.js"></script>
 <script>
 const ICON = {
@@ -109,18 +111,48 @@ const S = {
   last: null, sent: [],
 };
 const $ = (id) => document.getElementById(id);
-function visible() {
+const PAGE_SIZE = 50;
+// The original inbox stays put. Only the paged fixture has these extra matches.
+if (new URLSearchParams(location.search).has("paged")) {
+  for (let i = 1; i <= 127; ++i) S.msgs.push({
+    id: "x" + i, from: "XYZ", subj: "Receipt " + i, snip: "Order confirmation",
+    date: "Dec 22", unread: false, where: "inbox", sel: false, star: false,
+  });
+}
+function matches() {
   const q = S.submitted.toLowerCase();
   return S.msgs.filter((m) => (S.view === "starred" ? m.star && m.where === "inbox" : m.where === S.view) &&
     (!q || (m.from + " " + m.subj + " " + m.snip).toLowerCase().includes(q)));
 }
+function visible() { return matches().slice(0, PAGE_SIZE); }
 function snack(text, undo) {
   $("snacktext").textContent = text; $("snack").style.display = "flex"; S.last = undo;
   clearTimeout(snack.t); snack.t = setTimeout(() => ($("snack").style.display = "none"), 8000);
 }
 function act(kind) {
-  const sel = S.open ? S.msgs.filter((m) => m.id === S.open) : visible().filter((m) => m.sel);
+  const sel = S.open ? S.msgs.filter((m) => m.id === S.open) : matches().filter((m) => m.sel);
   if (!sel.length) return;
+  if (kind === "trash" && sel.length > PAGE_SIZE) {
+    simLog("delete requested");
+    if (S.pending) return;
+    S.pending = true;
+    // A changed frame after Delete does not mean that the operation finished.
+    $("page").setAttribute("inert", "");
+    document.querySelector(".count").textContent = "Working…";
+    setTimeout(() => {
+      function restore() { $("page").removeAttribute("inert"); S.pending = false; }
+      simAsk({
+        title: "Confirm bulk action", yes: "OK",
+        text: "Move all " + sel.length + " selected conversations to Trash?",
+        then: () => { restore(); applyAction(kind, sel); },
+        cancel: () => { restore(); render(); },
+      });
+    }, 800);
+    return;
+  }
+  applyAction(kind, sel);
+}
+function applyAction(kind, sel) {
   const before = sel.map((m) => [m, m.where, m.unread]);
   const n = sel.length, noun = n === 1 ? "Conversation" : n + " conversations";
   if (kind === "trash") { sel.forEach((m) => (m.where = "trash")); snack(noun + " moved to Trash."); }
@@ -153,6 +185,10 @@ function render() {
   }
   const vis = visible(), nsel = vis.filter((m) => m.sel).length;
   const cb = nsel === 0 ? "" : nsel === vis.length ? "on" : "some";
+  const total = matches().length, selected = matches().filter((m) => m.sel).length;
+  const banner = !S.submitted || total <= vis.length || nsel < vis.length ? "" : selected === total
+    ? `<div class="scope"><span>All ${total} conversations in this search are selected.</span> <button data-a="clear">Clear selection</button></div>`
+    : `<div class="scope"><span>All ${nsel} conversations on this page are selected.</span> <button data-a="matching">Select all conversations that match this search</button></div>`;
   const tools = nsel
     ? `<div class="ib" role="button" data-a="archive" title="Archive" aria-label="Archive">${ICON.archive}</div>
        <div class="ib" role="button" data-a="spam" title="Report spam" aria-label="Report spam">${ICON.spam}</div>
@@ -164,7 +200,8 @@ function render() {
        <div class="ib" role="button" title="More" aria-label="More">${ICON.more}</div>`
     : `<div class="ib" role="button" title="Refresh" aria-label="Refresh">${ICON.refresh}</div><div class="ib" role="button" title="More" aria-label="More">${ICON.more}</div>`;
   main.innerHTML = `<div class="bar"><div class="selall" role="button" data-a="all" title="Select" aria-label="Select"><span class="cb ${cb}" role="checkbox"></span><span class="caret" data-a="pick" style="font-size:10px;padding:8px 4px">&#9660;</span></div>${S.menu ? `<div class="pickmenu" style="position:absolute;left:16px;top:44px;z-index:5;background:#fff;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.3);padding:6px 0;font-size:14px">${["All", "None", "Read", "Unread", "Starred", "Unstarred"].map((n) => `<div role="menuitem" data-a="pickitem" data-n="${n}" style="padding:7px 28px 7px 16px;cursor:pointer">${n}</div>`).join("")}</div>` : ""}${tools}
-      <div class="count">${vis.length ? "1–" + vis.length + " of " + vis.length : ""}</div></div>
+      <div class="count">${vis.length ? "1–" + vis.length + " of " + total : ""}</div></div>
+    ${banner}
     ${S.view === "inbox" && !S.submitted ? '<div class="cats"><div class="on">&#128229; Primary</div><div>&#127991; Promotions</div><div>&#128101; Social</div></div>' : ""}
     <div class="rows">${vis.map((m) => `<div class="row ${m.unread ? "unread" : ""} ${m.sel ? "sel" : ""}" role="row" data-id="${m.id}">
       <span class="cb ${m.sel ? "on" : ""}" role="checkbox" data-a="sel"></span><span class="star ${m.star ? "on" : ""}" role="button" aria-label="${m.star ? "Starred" : "Not starred"}" data-a="star">${m.star ? "&#9733;" : "&#9734;"}</span>
@@ -176,7 +213,12 @@ $("main").addEventListener("click", (e) => {
   const what = a && a.dataset.a;
   const menu = S.menu;
   S.menu = false;
+  // Editing the page's checkboxes drops any previous cross-page selection.
+  if (["all", "sel", "pickitem"].includes(what)) matches().slice(PAGE_SIZE).forEach((m) => (m.sel = false));
   if (what === "pick") { S.menu = !menu; }
+  else if (what === "matching" || what === "clear") {
+    matches().forEach((m) => (m.sel = what === "matching")); simLog(what);
+  }
   else if (what === "pickitem") {
     const n = a.dataset.n, want = {All: () => true, None: () => false, Read: (m) => !m.unread, Unread: (m) => m.unread, Starred: (m) => m.star, Unstarred: (m) => !m.star}[n];
     visible().forEach((m) => (m.sel = !!want(m))); simLog("pick " + n);
@@ -206,10 +248,16 @@ $("q").addEventListener("keydown", (e) => {
 });
 $("undo").addEventListener("click", () => { if (S.last) { S.last(); S.last = null; simLog("undo"); $("snack").style.display = "none"; render(); } });
 document.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && document.activeElement !== $("q")) { e.preventDefault(); document.body.classList.add("textsel"); }
+  if (!(e.metaKey || e.ctrlKey)) return;
+  if (e.key === "Enter" && e.target.id === "replytext") {
+    e.preventDefault();
+    document.querySelector('[data-a="send"]').click();
+  }
+  if (e.key.toLowerCase() === "a" && !e.target.matches("input,textarea")) { e.preventDefault(); document.body.classList.add("textsel"); }
 });
 window.simState = () => ({
   view: S.view, open: S.open, search: S.submitted, typed: $("q").value,
+  pending: !!S.pending, dialog: !!document.querySelector("dialog[open]"),
   inbox: S.msgs.filter((m) => m.where === "inbox").map((m) => m.id),
   trash: S.msgs.filter((m) => m.where === "trash").map((m) => m.id),
   archive: S.msgs.filter((m) => m.where === "archive").map((m) => m.id),

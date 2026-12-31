@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<style>
+  #page{color:#233147;background:#f5f8fc;font-size:16px;padding:0 34px}
+  header,footer{display:flex;align-items:center;gap:18px}
+  header{height:82px}
+  h1{font-size:24px} h2{font-size:22px;margin:0}
+  button,input{font:inherit}
+  button{cursor:pointer;padding:12px 20px;background:#1b55bf;color:white;border:none;border-radius:8px;font-weight:500}
+  #new{margin-left:auto}
+  #grid{border:1px solid #d7dfe9;background:white;border-radius:14px;overflow:hidden}
+  .row{display:grid;grid-template-columns:110px auto;border-bottom:1px solid #e1e7ef;line-height:67px}
+  .row:last-child{border:0}
+  .row span{color:#607186;text-align:right;padding-right:22px;border-right:1px solid #e1e7ef}
+  .heading{font-weight:600;background:#edf4ff;color:#1b55bf}
+  .row div{padding-left:24px}
+  #editor{position:absolute;top:119px;left:50%;transform:translateX(-50%);width:470px;padding:28px 32px;
+    border-radius:16px;background:white;box-shadow:0 12px 48px #243f632c;border:1px solid #dae1eb}
+  label{display:block;margin:25px 0 7px;font-size:15px;font-weight:600}
+  input{padding:12px;border-radius:6px;border:1px solid #b5c0d0;width:100%;box-sizing:border-box;font-size:19px}
+  input:focus{outline:2px solid #1b55bf}
+  footer{border-top:1px solid #e1e7ef;margin-top:30px;padding-top:18px;color:#657284}
+  #cancel{margin-left:auto;background:#edf2f9;color:#24498b}
+  #receipt{font-weight:500;color:#057954}
+</style>
+</head>
+<body data-brand="Calendar" data-host="calendar.example.com" data-title="Tuesday, December 29 - {brand}" data-path="/day">
+<div id="page">
+  <header>
+    <h1 data-brand-text>Calendar</h1>
+    <span>December 2026</span>
+    <span id="receipt" role="status"></span>
+    <button id="new">+ New event</button>
+  </header>
+  <div id="grid"><div class="row heading"><span>Day</span><div>Tuesday, December 29</div></div></div>
+  <section id="editor" aria-labelledby="heading" hidden>
+    <h2 id="heading">New event</h2>
+    <p>Tuesday, December 29, 2026</p>
+    <label for="title">Event title</label>
+    <input id="title" placeholder="Add title" autocomplete="off">
+    <label for="start">Start time</label>
+    <input id="start" placeholder="hh:mm AM / PM" autocomplete="off">
+    <footer>Unsaved draft<button id="cancel">Cancel</button></footer>
+  </section>
+</div>
+<script src="shell.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+for (const hour of ["8 AM","9 AM","10 AM","11 AM","12 PM","1 PM","2 PM"]) {
+  $("grid").insertAdjacentHTML("beforeend", '<div class="row"><span>' + hour + '</span></div>');
+}
+let pending = false, discarded = false;
+function openDraft() {
+  if (!$("editor").hidden) return;
+  discarded = false;
+  $("receipt").textContent = "";
+  $("new").disabled = true;
+  $("editor").hidden = false;
+  $("title").focus();
+  simLog("draft");
+}
+function cancelDraft() {
+  if ($("editor").hidden || pending) return;
+  pending = true;
+  $("editor").inert = true;
+  simLog("cancel");
+  setTimeout(() => simAsk({
+    title: "Discard unsaved event?",
+    text: "Changes to this calendar draft will be lost.",
+    yes: "Discard", no: "Keep editing",
+    then() {
+      pending = false;
+      discarded = true;
+      $("editor").inert = false;
+      $("editor").hidden = true;
+      $("new").disabled = false;
+      $("title").value = $("start").value = "";
+      $("receipt").textContent = "Draft discarded";
+      simLog("discard");
+    },
+    cancel() {
+      pending = false;
+      $("editor").inert = false;
+      $("title").focus();
+    },
+  }), 350);
+}
+$("new").onclick = openDraft;
+$("cancel").onclick = cancelDraft;
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("editor").hidden) { e.preventDefault(); cancelDraft(); }
+});
+window.simState = () => ({
+  draft: !$("editor").hidden, title: $("title").value, time: $("start").value, day: "Tuesday",
+  pending, discardPrompt: Boolean(document.querySelector("dialog[open]")), discarded, saved: false, log: SIM_LOG,
+});
+</script>
+</body>
+</html>

@@ -67,18 +67,24 @@ import Testing
             let (s, tap, sent) = Self.session()
             defer { s.close() }
             let m = try #require(s.overlay?.model)
+            var now = 100.0
+            m.clock = { now }
             Self.ask(s, auto: true)
             m.pillRect = CGRect(x: 100, y: 100, width: 340, height: 170)
             // Moving the mouse, a click on the card, and what the agent posts change nothing.
             await Self.press(tap, ObservedInput(kind: .mouseMove, time: 0.5, x: 5, y: 5), ObservedInput(kind: .mouseDown, time: 0.5, x: 200, y: 200),
                              ObservedInput(kind: .keyDown, keyCode: 0, userData: PixelPilot.eventTag, time: 0.5))
             #expect(m.confirm?.auto == true)
+            now += 2  // two seconds into the original five-second countdown
             await Self.press(tap, input)
             #expect(m.confirm?.auto == false && m.confirm?.total == 20)
-            #expect((19...20).contains(m.confirm?.remaining(at: BuddyModel.now) ?? 0))
-            m.advance(pointer: .zero, now: BuddyModel.now + 10)  // past the 5 s
-            #expect(m.confirm != nil && sent.replies.isEmpty)
-            m.advance(pointer: .zero, now: BuddyModel.now + 21)
+            #expect(m.confirm?.remaining(at: now) == 20)
+            now += 19
+            m.advance(pointer: .zero, now: now)
+            #expect(m.confirm?.remaining(at: now) == 1 && sent.replies.isEmpty)
+            now += 1
+            m.advance(pointer: .zero, now: now)
+            #expect(m.confirm == nil && sent.replies.first?["timed_out"]?.bool == true)
             #expect(sent.replies.count == 1 && sent.replies.first?["approved"]?.bool == false)
         }
     }

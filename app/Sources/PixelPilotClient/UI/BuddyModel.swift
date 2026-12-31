@@ -33,6 +33,7 @@ public final class BuddyModel: ObservableObject {
         public var text: String
         public var style: Style
         public var start: Double
+        var approvalNotice = false
         /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
         public func visible(at time: Double) -> Int {
             guard style == .say else { return text.count }
@@ -127,6 +128,10 @@ public final class BuddyModel: ObservableObject {
     }
     // Hiding the companion must never hide a pending decision.
     var showsPill: Bool { (visible && showsTag) || confirm != nil }
+    var displayedBubble: Bubble? {
+        guard let bubble, bubble.approvalNotice || (visible && (bubble.style == .say || showsPointer)) else { return nil }
+        return bubble
+    }
     /// The name tag, or the question in its place: nothing while it rests.
     var showsTag: Bool { confirm != nil || (state != .idle && !labelText.isEmpty) }
     @Published public private(set) var burstStart: Double?
@@ -240,6 +245,11 @@ public final class BuddyModel: ObservableObject {
     public func showError(_ text: String) { set(state: .error, text: CompanionNotice.fit(text)) }
 
     public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
+    func approvalExpired() {
+        let text = "Approval expired. That step didn't run. Ask again and choose Allow to continue."
+        bubble = Bubble(text: text, style: .say, start: Self.now, approvalNotice: true)
+        Announcer.shared.announce(text, high: true)
+    }
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
 
     /// Who answered the confirmation pill; logged with every approval.
@@ -274,6 +284,11 @@ public final class BuddyModel: ObservableObject {
     }
 
     public func requestConfirm(id: String, summary: String, countdown: Double, voice: Bool = false, auto: Bool = false) {
+        if let previous = confirm {
+            guard previous.id != id else { return }  // redelivery cannot restart the timer
+            answerConfirm(false)
+        }
+        if bubble?.approvalNotice == true { bubble = nil }
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock(), voice: voice, auto: auto)
         set(state: .waiting, text: "Waiting for you")
         Announcer.shared.announce(Self.confirmAnnouncement(summary: summary, seconds: Int(countdown), auto: auto), high: true)
@@ -288,10 +303,12 @@ public final class BuddyModel: ObservableObject {
 
     /// A "no" always counts. A "yes" counts only from the user: never in the
     /// first `approveSettle` seconds, never from input 2PixelPilot posted.
-    public func answerConfirm(_ approved: Bool, source: ConfirmSource = .program) {
-        guard let c = confirm else { return }
+    public func answerConfirm(_ approved: Bool, source: ConfirmSource = .program, id: String? = nil) {
+        guard let c = confirm, id == nil || c.id == id else { return }
         if approved {
-            if let why = Self.approvalRefusal(sinceShown: clock() - c.start, injected: injectedReason()) {
+            let now = clock()
+            guard c.remaining(at: now) > 0 else { expire(c); return }
+            if let why = Self.approvalRefusal(sinceShown: now - c.start, injected: injectedReason()) {
                 onLog?("confirmation \(c.id): approval by \(source.rawValue) ignored: \(why)")
                 return
             }
@@ -301,6 +318,14 @@ public final class BuddyModel: ObservableObject {
         if !approved { cancelPreview() }  // declined or timed out: the previewed line will not run
         onConfirm?(c.id, approved)
         set(state: approved ? .working : .idle)
+    }
+
+    private func expire(_ c: Confirm) {
+        guard let onConfirmExpired else { answerConfirm(false); return }
+        confirm = nil
+        cancelPreview()
+        set(state: .idle)
+        onConfirmExpired(c.id)
     }
 
     /// A step that was about to go ahead by itself waits `seconds` for a yes,
@@ -317,9 +342,9 @@ public final class BuddyModel: ObservableObject {
         onLog?("confirmation \(c.id) waits for an answer: the user typed or clicked")
     }
 
-    public func hoverConfirm(_ inside: Bool) {
-        guard var c = confirm else { return }
-        let t = Self.now
+    public func hoverConfirm(_ inside: Bool, id: String? = nil) {
+        guard var c = confirm, id == nil || c.id == id else { return }
+        let t = clock()
         if inside, c.hoverStart == nil { c.hoverStart = t }
         if !inside, let h = c.hoverStart { c.pausedFor += t - h; c.hoverStart = nil }
         confirm = c
@@ -597,14 +622,7 @@ public final class BuddyModel: ObservableObject {
                 set(state: .idle)
             }
         } else if let c = confirm, c.remaining(at: t) <= 0 {
-            if let onConfirmExpired {
-                confirm = nil
-                cancelPreview()
-                onConfirmExpired(c.id)
-                set(state: .idle)
-            } else {
-                answerConfirm(false)
-            }
+            expire(c)
         }
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }

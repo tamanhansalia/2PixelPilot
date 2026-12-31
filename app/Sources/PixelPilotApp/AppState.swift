@@ -31,13 +31,23 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var run: String?
     var title: String
     var state: String  // active | queued | done | stopped
+    var outcome: String?
     var started: Date
     var ended: Date?
     var mode: String
     var notes: [String] = []
     var steps: [Step] = []
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
-    var landed: Bool { state == "done" }
+    var needsInput: Bool { state == "done" && outcome == "needs_input" }
+    var landed: Bool { state == "done" && !needsInput }
+    var result: String {
+        if state == "queued" { return "Queued" }
+        return needsInput ? "Needs input" : state == "active" ? "Running" : landed ? "Done" : "Stopped"
+    }
+    var resultStatus: Step.Status {
+        if state == "queued" || needsInput { return .waiting }
+        return state == "active" ? .active : landed ? .done : .failed
+    }
 }
 
 /// A request waiting for the brain. A string literal is a typed request.
@@ -61,12 +71,14 @@ enum TaskBook {
         let key = run(session: session, task: t.task_id)
         if let i = tasks.firstIndex(where: { $0.run == key }) {
             tasks[i].state = t.state
+            tasks[i].outcome = t.needsInput ? t.outcome : nil
             tasks[i].title = t.title
             if let n = t.notes { tasks[i].notes = n }
             if t.state == "done" || t.state == "stopped" { tasks[i].ended = tasks[i].ended ?? now }
         } else {
             let ended: Date? = t.state == "done" || t.state == "stopped" ? now : nil
-            tasks.insert(TaskRecord(id: UUID().uuidString, run: key, title: t.title, state: t.state, started: now, ended: ended,
+            tasks.insert(TaskRecord(id: UUID().uuidString, run: key, title: t.title, state: t.state,
+                                    outcome: t.needsInput ? t.outcome : nil, started: now, ended: ended,
                                     mode: mode, notes: t.notes ?? []), at: 0)
         }
         tasks = retainingHistory(tasks, session: session)

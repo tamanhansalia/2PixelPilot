@@ -70,10 +70,10 @@ struct HistoryView: View {
 
     func row(_ t: TaskRecord) -> some View {
         HStack(spacing: 8) {
-            StepGlyph(status: t.state == "active" ? .active : t.landed ? .done : .failed)
+            StepGlyph(status: t.resultStatus)
             VStack(alignment: .leading, spacing: 1) {
                 Text(t.title).lineLimit(1)
-                Text("\(t.started.formatted(date: .omitted, time: .shortened)) · \(formatDuration(t.duration))")
+                Text("\(t.started.formatted(date: .omitted, time: .shortened)) · \(t.resultStatus == .waiting ? t.result : formatDuration(t.duration))")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -82,6 +82,13 @@ struct HistoryView: View {
     }
 
     func detail(_ t: TaskRecord) -> some View {
+        let resultSymbol = switch t.resultStatus {
+        case .waiting: t.needsInput ? "questionmark.circle.fill" : "clock.fill"
+        case .active: "circle.dotted"
+        case .done: "checkmark.circle.fill"
+        case .failed: "xmark.circle.fill"
+        case .todo: "circle"
+        }
         let scale = max(1, t.steps.map(\.totalMs).max() ?? 1)
         let waited = t.steps.compactMap(\.waitedMs).reduce(0, +)
         let numbered = Array(t.steps.enumerated()).map { NumberedStep(n: $0.offset + 1, step: $0.element) }
@@ -108,9 +115,8 @@ struct HistoryView: View {
             .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 14)
             Grid(horizontalSpacing: 10) {
                 GridRow {
-                    stat("Result", t.state == "active" ? "Running" : t.landed ? "Done" : "Stopped",
-                         symbol: t.landed ? "checkmark.circle.fill" : t.state == "active" ? "circle.dotted" : "xmark.circle.fill",
-                         tint: t.landed ? P.landed : t.state == "active" ? P.hold : P.cutaway)
+                    stat("Result", t.result, symbol: resultSymbol,
+                         tint: t.landed ? P.landed : t.resultStatus == .failed ? P.cutaway : P.hold)
                     stat("Duration", String(format: "%.1f s", t.duration), symbol: "timer", tint: .secondary)
                     stat("Actions", "\(t.steps.count)", symbol: "cursorarrow.click.2", tint: .secondary)
                     stat("Waited for you", waited > 0 ? String(format: "%.1f s", waited / 1000) : "None",

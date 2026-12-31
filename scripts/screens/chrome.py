@@ -18,6 +18,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 CANDIDATES = (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -53,12 +54,38 @@ KEYS = {
 # What a Mac browser does itself for these chords in a text field.
 EDIT_COMMANDS = {
     frozenset({"cmd", "a"}): "selectAll",
-    frozenset({"cmd", "c"}): "copy",
-    frozenset({"cmd", "x"}): "cut",
-    frozenset({"cmd", "v"}): "paste",
     frozenset({"cmd", "z"}): "undo",
     frozenset({"cmd", "shift", "z"}): "redo",
 }
+PAGES = Path(__file__).resolve().parent / "pages"
+
+
+def allowed_press(keys, held=0) -> bool:
+    """No system clipboard, browser shortcuts or external file pickers.
+    Include modifiers delivered as separate hold commands."""
+    mods = held
+    main = []
+    for key in keys:
+        if key in MODS:
+            mods |= MODS[key]
+        else:
+            main.append(key)
+    if len(main) != 1:
+        return False
+    key = main[0]
+    if mods & (META | CTRL | ALT):
+        if mods & SHIFT:
+            return mods in (META | SHIFT, CTRL | SHIFT) and key == "z"
+        return mods in (META, CTRL) and key in ("a", "z", "return", "enter")
+    if mods & SHIFT and key in ("delete", "forwarddelete"):
+        return False  # Shift+Delete can cut to the clipboard
+    return key in KEYS or len(key) == 1
+
+
+def fixture_url(url: str) -> bool:
+    parts = urlsplit(url)
+    path = Path(unquote(parts.path)).resolve()
+    return parts.scheme == "file" and not parts.netloc and path.parent == PAGES and path.suffix == ".html"
 
 
 def find_chrome() -> str | None:
@@ -94,7 +121,8 @@ class Chrome:
                 "--no-default-browser-check",
                 "--disable-extensions",
                 "--disable-background-networking",
-                "--allow-file-access-from-files",
+                "--disable-sync",
+                "--host-resolver-rules=MAP * ~NOTFOUND",
                 "about:blank",
             ],
             stdout=subprocess.DEVNULL,
@@ -116,6 +144,9 @@ class Chrome:
         self.ws = await connect(pages[0]["webSocketDebuggerUrl"], max_size=64 << 20)
         self._reader = asyncio.create_task(self._read())
         await self.send("Page.enable")
+        await self.send("Network.enable")
+        await self.send("Network.setBlockedURLs", urls=["http:*", "https:*", "ftp:*", "ws:*", "wss:*"])
+        await self.send("Browser.setDownloadBehavior", behavior="deny")
         await self.send("Emulation.setDeviceMetricsOverride", width=W, height=H, deviceScaleFactor=1, mobile=False)
 
     async def _read(self) -> None:
@@ -161,6 +192,8 @@ class Chrome:
 
     # ------------------------------------------------------------------ page
     async def goto(self, url: str) -> None:
+        if not fixture_url(url):
+            raise ValueError("the screen suite only opens its local fixture pages")
         await self.send("Page.navigate", url=url)
         for _ in range(200):
             if await self.js("document.readyState === 'complete' && typeof window.simState === 'function'"):
@@ -176,6 +209,8 @@ class Chrome:
         return json.loads(await self.js("JSON.stringify(window.simState())"))
 
     async def screenshot(self, quality: int = 70) -> bytes:
+        if not fixture_url(await self.js("location.href")):
+            raise RuntimeError("the browser left its local fixture")
         r = await self.send("Page.captureScreenshot", format="jpeg", quality=quality)
         return base64.b64decode(r["data"])
 
@@ -220,6 +255,8 @@ class Chrome:
                 await self.press(["return"])
 
     async def press(self, keys: list[str], held: int = 0) -> None:
+        if not allowed_press(keys, held):
+            raise ValueError("shortcut unavailable on the isolated page")
         mods = held
         main = []
         for k in keys:

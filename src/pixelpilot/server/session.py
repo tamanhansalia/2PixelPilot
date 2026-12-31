@@ -393,7 +393,7 @@ class Session:
         self.modes = {"dry-run"}
         self.consent = False
         self._publish_lock = asyncio.Lock()
-        self._published_tasks: dict[int, tuple[str, bool, bool]] = {}
+        self._published_tasks: dict[int, tuple[str, bool, bool, bool]] = {}
         self._last_note_id = 0
         self.serial = 0
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
@@ -1357,8 +1357,7 @@ class Session:
         )
 
     def describe_mcp(self, t):
-        """`describe` plus `outcome`, for MCP clients only (the app's
-        task.updated schema stays as it is): how a finished task ended.
+        """`describe` plus a full outcome for MCP clients.
         "needs_input" when its last run ended on a question to the user (a
         say line, public #1164): the caller should bring the question back,
         not read the task as done. "completed", "stopped", and None while it
@@ -1384,11 +1383,20 @@ class Session:
                     self._published_tasks.pop(key, None)
                 self._last_note_id = note_id
             for t in self.tasks.list():
-                version = (t.status, t.id in self.stopped, t.id in self.user_tasks)
+                version = (t.status, t.id in self.stopped, t.id in self.user_tasks, t.id in self.asked)
                 routine = t.id == completed and candidate is not None
                 if not routine and self._published_tasks.get(t.id) == version:
                     continue
                 data = self.describe(t)
+                # Keep the terminal state for older clients. A question is
+                # the end of this run but still needs the user's answer.
+                if (
+                    data["state"] == "done"
+                    and t.id in self.asked
+                    and data["notes"]
+                    and _QUESTION.search(_QUOTED.sub(" ", data["notes"][-1]))
+                ):
+                    data["outcome"] = "needs_input"
                 if routine and data["state"] == "done":
                     # Always sent, even when "done" already went out without it.
                     data["routine"] = candidate.payload()
@@ -1465,6 +1473,9 @@ class Session:
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
             config=self.brain_config(),
         )
+        b.review_steps = (
+            planning and model is None and self.mac_acting() and not scripted(getattr(b.provider, "name", ""))
+        )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
         if planning and isinstance(self.live, hands_free.HandsFree):
@@ -1472,12 +1483,7 @@ class Session:
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
-        # ax_focus (app text: a name and dialog text) is for the safety gate
-        # only; the planner sees the app through the screenshot and the
-        # element table. drive_consent is not the planner's business either.
-        state_hint = {k: v for k, v in self.state.items() if k not in ("ax_focus", "drive_consent")}
-        if state_hint:
-            b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
+        b.refresh_client_state()
         if planning and self.memory:
             hint = memory_hint(self.memory)
             b.hints.append(hint)
@@ -1671,6 +1677,24 @@ class Session:
         await self.start(f"{request.rstrip('.')}. Correction: {said}", user=True, carry=b, corrected=hint)
         return True
 
+    def mac_acting(self, mode=None):
+        return (
+            self.owner
+            and not self.local
+            and (mode or self.mode) in ("drive", "background")
+            and resolve_platform(self.platform) == "macos"
+        )
+
+    def contextual(self, intent, text, mode=None):
+        """Use the same routing decision now and while another task is running."""
+        return (
+            intent is not None
+            and self.mac_acting(mode)
+            and bool(self.target_app or self.state.get("frontmost_app"))
+            and instant.needs_screen(intent, text, (*self.seen_apps, *self.apps_at_hand))
+            and self.planner_ready()
+        )
+
     async def start(
         self, text, mode=None, provider=None, decider=None, key=None, user=False, carry=None, corrected=None
     ):
@@ -1745,6 +1769,8 @@ class Session:
                 apps=tuple(self.seen_apps),
                 at_hand=self.apps_at_hand,
             )
+            if user and self.contextual(intent, text, mode):
+                intent = None
             if user and intent is None and chrome_profiles.incomplete(text) and chrome_profiles.is_chrome(app):
                 intent = instant.Intent("say", text="Did you mean to switch Chrome profiles?")
             if user and self.profile_question:
@@ -1932,10 +1958,10 @@ class Session:
         # spoken=False: "okay, go down" or "hello" said while a task runs
         # waits for it like any other request, as it did before those ran
         # at once; only the commands themselves ("scroll down") do not wait.
-        return (
-            instant.match(text, last_scroll=self.last_scroll, now=now, platform=self.platform, app=app, spoken=False)
-            is None
+        intent = instant.match(
+            text, last_scroll=self.last_scroll, now=now, platform=self.platform, app=app, spoken=False
         )
+        return intent is None or self.contextual(intent, text)
 
     async def queue_next(self, text, mode=None, provider=None, decider=None, user=False):
         """A request that arrives while a task or a task list runs: the next
@@ -2157,6 +2183,19 @@ class Session:
             await self.label("Listening")
             await self.publish_tasks()
 
+    def track_planner(self, b, t, *, handoff=False):
+        """Track user requests across planner turns, including a routine handoff.
+
+        Observing more planners must not opt them into timed approvals. Never
+        use a task written by another model or an MCP caller as authorization.
+        """
+        if not (self.owner and t.id in self.user_tasks and self.mode in ("drive", "background")):
+            return
+        if isinstance(b, SessionBrain):
+            chatgpt = getattr(b.provider, "name", "").startswith("chatgpt:")
+            if chatgpt or b.review_steps:
+                b.track(Progress(self, t.title, auto_confirm=chatgpt and not handoff))
+
     async def plan(self, b, t, routine=None, first=None):
         candidate = None
         self.plans(t, b)
@@ -2175,14 +2214,7 @@ class Session:
                             and planner_name.startswith("chatgpt:")
                         ):
                             b.revisit = await self.scroll_context.lookup(t.title)
-                        if (
-                            self.owner
-                            and t.id in self.user_tasks
-                            and self.mode in ("drive", "background")
-                            and planner_name.startswith("chatgpt:")
-                            and isinstance(b, SessionBrain)
-                        ):
-                            b.track(Progress(self, t.title))
+                        self.track_planner(b, t)
                         if first is not None:
                             await self.first_step(b, t, first)
                         result = await b.run(t.title)
@@ -2200,6 +2232,7 @@ class Session:
                             b.hints.append(hint)
                             b.private_hints.append(hint)
                             self.recall.remind(b, routine.request, True)
+                            self.track_planner(b, t, handoff=True)
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
@@ -2756,6 +2789,10 @@ class Session:
         def clean(e, box):
             role = _clean_text(e.get("role")) or ""
             el = {"role": role[:64], "x": box[0], "y": box[1], "w": box[2], "h": box[3]}
+            if "ax.surface" in self.capabilities:
+                el["surface"] = reply.get("surface") if isinstance(reply.get("surface"), str) else None
+            if e.get("enabled") is False:
+                el["enabled"] = False
             # As parse_table: a password field by role and frame only.
             for k in () if role in SECURE_ROLES else TEXT_KEYS:
                 v = _clean_text(e.get(k))
@@ -2825,6 +2862,40 @@ class Session:
         None when it did not answer in time."""
         key = "ax_" + uuid.uuid4().hex
         return await self.request(key, "ax.query", timeout, query_id=key, at=[x, y])
+
+    async def focused_view(self, frame):
+        """Local evidence for follow-up checks only. Never pass this read to the planner."""
+        if self.local or self.frame_hold(frame) is not None or "ax.surface" not in self.capabilities:
+            return None, []
+        key = "ax_" + uuid.uuid4().hex
+        reply = await self.request(key, "ax.query", 1.0, query_id=key, focused_only=True)
+        app = self.target_app or self.state.get("frontmost_app")
+        if (
+            not isinstance(reply, dict)
+            or reply.get("app") != app
+            or reply.get("frame") != [frame.width, frame.height]
+            or not isinstance(reply.get("elements"), list)
+            or self.frame_hold(frame) is not None
+            or self.stopping
+        ):
+            return None, []
+        surface = reply.get("surface")
+        if not isinstance(surface, str) or not re.fullmatch(r"[0-9a-f]{1,16}", surface):
+            surface = None
+        visible = []
+        for el in reply["elements"][:300]:
+            if not isinstance(el, dict) or not isinstance(el.get("role"), str) or el["role"] in SECURE_ROLES:
+                continue
+            bounds = [el.get(k) for k in ("x", "y", "w", "h")]
+            if not all(type(v) is int for v in bounds):
+                continue
+            x, y, w, h = bounds
+            if w > 0 and h > 0 and 0 <= x + w // 2 < frame.width and 0 <= y + h // 2 < frame.height:
+                item = {k: v for k in ("role", "layer", *TEXT_KEYS) if (v := _clean_text(el.get(k)))}
+                if el.get("focused") is True and el.get("enabled", True) is True and not el.get("owner"):
+                    item.update(focused=True, x=x, y=y, w=w, h=h)
+                visible.append(item)
+        return surface, visible
 
     async def ax_query(self, timeout=2.0, *, chrome_profiles=False):
         """Actionable elements of the session's target app (only that app when
@@ -2919,6 +2990,8 @@ class Session:
                 # The toolbar can stay put even when one selected row changes.
                 # Guard confirmed Live deletes independently of the speech model.
                 brain.executor.live_delete_view = self.ring.changes
+            elif self.mac_acting():
+                brain.executor.review_scope = scope(self)
             # A batch comes here line by line, each with a brain of its own:
             # where an earlier line of it put the caret goes along, so Return
             # after typing in a search box is known to be in that box.

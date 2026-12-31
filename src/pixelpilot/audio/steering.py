@@ -59,7 +59,7 @@ _CORRECTS = re.compile(
     r"longer|way|issues?|sound|audio|results?|such)\b))(?!thank|(?:thats|its) (?:fine|ok|okay|good|right|all)\b)\w"
     # "Wait, use my work email"; not "wait for the page to load".
     rf"|(?:wait|hold on){_GAP}(?!(?:for|until|till|a|an|some|to|and|then|here|there|one|two|three|five|ten|\d+)\b)\w"
-    r"|i meant\s+\w|i mean\s+(?:the|this|that|these|those|my|in|on|from|to|not|a|an)\b"
+    rf"|i meant{_GAP}[“\"]?\w|i mean\s+(?:the|this|that|these|those|my|in|on|from|to|not|a|an)\b"
     # "Not that button, the one below": the second half says which.
     rf"|not\s+(?:{_IT}|the|my|in|on|from|to|here|there)\b.*?(?:[,.;]\s*|\s(?=the\b|this\b|that\b|but\b))\w+\s+\w"
     rf"|(?:dont|do not)\s+{_NOT_A_STEP}\w+\s+\w"
@@ -94,13 +94,33 @@ def bare_no(text: str) -> bool:
     return bool(_NO.fullmatch(_plain(text)))
 
 
+_IDENTIFIER = re.compile(r"[A-Z](?:[-_]?[A-Z0-9]){1,15}|[A-Z](?:,? +[A-Z]){1,7}")
+_RESTATED = re.compile(rf"{_START}(?:i mean|i meant|correction){_GAP}", re.I)
+
+
+def identifier(text: str) -> str | None:
+    """Only an entire compact code or separately dictated initials.
+    Keep the letters as transcribed. Never guess a similar-sounding code.
+    """
+    token = text.strip().removesuffix(".")
+    if _IDENTIFIER.fullmatch(token):
+        return token.replace(",", "").replace(" ", "")
+    return None
+
+
+def corrected_identifier(text: str) -> str | None:
+    if prefix := _RESTATED.match(text):
+        return identifier(text[prefix.end() :])
+    return None
+
+
 def corrects(text: str) -> bool:
     if stops(text) or holds(text) or bare_no(text):
         return False
     words = [w for w in _plain(text).split() if w != "please"]
     if len(words) > 2 and words[-1] == "instead":  # not "honey instead of sugar"
         return True
-    return bool(_CORRECTS.match(_marked(text)))
+    return bool(_CORRECTS.match(_marked(text)) or corrected_identifier(clean_transcript(text)))
 
 
 def adds(text: str) -> bool:
